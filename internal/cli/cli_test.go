@@ -1,0 +1,513 @@
+package cli
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// world is a throwaway home with its own list of sources and its own clock.
+type world struct {
+	*testing.T
+	dir string
+}
+
+func newWorld(t *testing.T) *world {
+	w := &world{t, t.TempDir()}
+	t.Setenv("KEEP_SOURCES", w.p("cfg/sources.yaml"))
+	t.Setenv("KEEP_ROOT", w.p("root"))
+	w.clock("2026-12-26T20:00:00Z")
+	for _, v := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
+		t.Setenv(v, "")
+		os.Unsetenv(v)
+	}
+	return w
+}
+
+func (w *world) p(s string) string { return filepath.Join(w.dir, s) }
+func (w *world) clock(s string)    { w.Setenv("KEEP_NOW", s) }
+
+func (w *world) write(name, body string) string {
+	w.Helper()
+	p := w.p(name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		w.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		w.Fatal(err)
+	}
+	return p
+}
+
+func (w *world) keep(want int, args ...string) (stdout, stderr string) {
+	w.Helper()
+	var o, e bytes.Buffer
+	if got := Execute(args, &o, &e); got != want {
+		w.Fatalf("keep %s: exit %d, want %d\n%s%s", strings.Join(args, " "), got, want, o.String(), e.String())
+	}
+	return o.String(), e.String()
+}
+
+func (w *world) has(text, want string) {
+	w.Helper()
+	if !strings.Contains(text, want) {
+		w.Fatalf("no %q in:\n%s", want, text)
+	}
+}
+
+func (w *world) edit(source, add string) {
+	w.Helper()
+	f, err := os.OpenFile(w.p("root/"+source+"/source.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		w.Fatal(err)
+	}
+	defer f.Close()
+	fmt.Fprint(f, add)
+}
+
+func (w *world) chat() {
+	w.Helper()
+	w.keep(0, "declare", "chat", "--what", "messages", "--who", "people", "--kind", "rows", "--every", "1d", "--quiet", "30h", "--id", "id,ts", "--time", "ts")
+}
+
+func (w *world) set(every, quiet string) {
+	w.Helper()
+	w.keep(0, "declare", "bank", "--what", "statements", "--who", "finance", "--kind", "files", "--every", every, "--quiet", quiet)
+}
+
+// tree gives hash, mode, size and time of every file under a folder.
+func tree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	m := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		i, _ := d.Info()
+		h := sha256.Sum256(b)
+		m[p] = fmt.Sprint(hex.EncodeToString(h[:]), i.Mode(), i.Size(), i.ModTime().UnixNano())
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func ts(s string) int64 {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		panic(err)
+	}
+	return t.Unix()
+}
+
+func msg(id int, at, text string) string {
+	return fmt.Sprintf(`{"id":%d,"ts":%d,"text":%q}`+"\n", id, ts(at), text)
+}
+
+func TestSameBytes(t *testing.T) { // INV-1
+	w := newWorld(t)
+	w.chat()
+	odd := []string{`{"ts":1798300000,"id":1,"b":1.0,"a":1e2,"n":12345678901234567890}`, `{ "id" : 2, "ts":1798300001,  "t":"中 \u4e2d \/ "}`, "{\"id\":3,\"ts\":1798300002,\"t\":\"\xff\xfe\"}"}
+	w.keep(0, "put", "chat", w.write("in/a.jsonl", strings.Join(odd, "\n")))
+	got, err := os.ReadFile(w.p("root/chat/arrivals/000001/files/a.jsonl"))
+	if err != nil || string(got) != strings.Join(odd, "\n")+"\n" {
+		t.Fatalf("stored %q (%v)", got, err)
+	}
+	out, _ := w.keep(0, "latest", "chat", "a")
+	if out != string(got) {
+		t.Fatalf("latest gave %q", out)
+	}
+	w.set("31d", "none")
+	body := "\x00\x01\xff odd \r\n"
+	w.keep(0, "put", "bank", w.write("in/x.pdf", body))
+	if b, _ := os.ReadFile(w.p("root/bank/arrivals/000001/files/x.pdf")); string(b) != body {
+		t.Fatalf("stored %q", b)
+	}
+}
+
+func TestCreatedOnceAndAgainIsFree(t *testing.T) { // INV-2, INV-7
+	w := newWorld(t)
+	w.chat()
+	w.set("31d", "none")
+	a := w.write("in/a.jsonl", msg(1, "2026-12-26T01:00:00Z", "x")+msg(2, "2026-12-26T02:00:00Z", "y"))
+	b := w.write("in/x.pdf", "one")
+	w.keep(0, "put", "chat", a)
+	w.keep(0, "put", "bank", b)
+	before := tree(t, w.p("root"))
+	w.write("in/a.jsonl", msg(2, "2026-12-26T02:00:00Z", "y")+msg(1, "2026-12-26T01:00:00Z", "x")) // other order
+	t.Setenv("TZ", "Asia/Shanghai")
+	out, _ := w.keep(0, "put", "chat", a)
+	w.has(out, "0 new rows, 2 already kept")
+	out, _ = w.keep(0, "put", "bank", b)
+	w.has(out, "0 new files, 1 already kept")
+	w.keep(1, "put", "chat", w.write("in/b.txt", "no"))
+	w.keep(0, "latest", "chat", "a")
+	w.keep(0, "check")
+	after := tree(t, w.p("root"))
+	for p, h := range before {
+		if after[p] != h {
+			t.Errorf("changed: %s", p)
+		}
+	}
+	kept, _ := filepath.Glob(w.p("root/*/arrivals/*/files/*"))
+	if len(kept) != 2 {
+		t.Errorf("a second copy was stored: %v", kept)
+	}
+}
+
+func TestPathSurvives(t *testing.T) { // INV-3
+	w := newWorld(t)
+	w.set("31d", "none")
+	w.write("in/s/a/x", "1")
+	w.write("in/s/b/x", "2")
+	w.keep(0, "put", "bank", w.p("in/s"))
+	w.keep(0, "latest", "bank", "--to", w.p("out"))
+	for p, want := range map[string]string{"out/s/a/x": "1", "out/s/b/x": "2"} {
+		if b, _ := os.ReadFile(w.p(p)); string(b) != want {
+			t.Errorf("%s: %q", p, b)
+		}
+	}
+}
+
+func TestAccidentsShow(t *testing.T) { // INV-5
+	for name, c := range map[string]struct {
+		do   func(w *world) error
+		want string
+	}{
+		"missing file":  {func(w *world) error { return os.Remove(w.p("root/chat/arrivals/000001/files/a.jsonl")) }, "arrival 1: files missing: 1"},
+		"extra file":    {func(w *world) error { return os.WriteFile(w.p("root/chat/arrivals/000001/files/z"), nil, 0o600) }, "arrival 1: files not put there by keep: 1"},
+		"extra beside":  {func(w *world) error { return os.WriteFile(w.p("root/chat/dump.jsonl"), nil, 0o600) }, "something in its folder was not put there by keep"},
+		"whole arrival": {func(w *world) error { return os.RemoveAll(w.p("root/chat/arrivals/000001")) }, "arrival 1 is missing"},
+		"changed file": {func(w *world) error {
+			p := w.p("root/chat/arrivals/000001/files/a.jsonl")
+			_ = os.Chmod(p, 0o600)
+			return os.WriteFile(p, []byte("{}\n"), 0o600)
+		}, "arrival 1: files changed: 1"},
+		"changed record": {func(w *world) error {
+			p := w.p("root/chat/arrivals/000001/record.json")
+			b, _ := os.ReadFile(p)
+			_ = os.Chmod(p, 0o600)
+			return os.WriteFile(p, bytes.Replace(b, []byte(`"handed": 1`), []byte(`"handed": 9`), 1), 0o600)
+		}, "arrival 1: its record was changed"},
+		"folder gone": {func(w *world) error { return os.RemoveAll(w.p("root/chat")) }, "its folder or source.yaml is gone"},
+		"off the list": {func(w *world) error {
+			return os.WriteFile(w.p("cfg/sources.yaml"), []byte("bank: "+w.p("root/bank")+"\n"), 0o600)
+		}, "chat: it is not in the list of sources"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.chat()
+			w.set("31d", "none")
+			w.keep(0, "put", "bank", w.write("in/x.pdf", "1"))
+			w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, "2026-12-26T01:00:00Z", "x")))
+			w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(2, "2026-12-26T02:00:00Z", "y")))
+			w.keep(0, "check")
+			if err := c.do(w); err != nil {
+				t.Fatal(err)
+			}
+			out, _ := w.keep(1, "check")
+			w.has(out, c.want)
+			w.has(out, "bank: ok") // INV-14: the other source is still looked at
+		})
+	}
+}
+
+func TestReadableWithoutKeep(t *testing.T) { // INV-6
+	w := newWorld(t)
+	w.chat()
+	w.keep(0, "put", "chat", w.write("in/a b\\c.jsonl", msg(1, "2026-12-26T01:00:00Z", "x")))
+	w.keep(0, "put", "chat", w.write("in/a b\\c.jsonl", msg(2, "2026-12-26T02:00:00Z", "y")))
+	sh := func(s string) (string, error) {
+		c := exec.Command("/bin/sh", "-c", s)
+		c.Dir = w.p("root/chat/arrivals")
+		b, err := c.CombinedOutput()
+		return string(b), err
+	}
+	prove := `for a in *; do (cd "$a" && shasum -a 256 -c SHA256SUMS) || exit 1; done; cat */files/*.jsonl | grep -c ts`
+	if out, err := sh(prove); err != nil || !strings.HasSuffix(out, "2\n") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if out, err := sh(`for f in 000001/files/*; do chmod u+w "$f" && echo z >> "$f"; done; ` + prove); err == nil {
+		t.Fatalf("a changed file passed:\n%s", out)
+	}
+}
+
+func TestVersionsAndTheOneWayOut(t *testing.T) { // INV-8, INV-9, INV-10
+	w := newWorld(t)
+	w.chat()
+	put := func(want int, text string, extra ...string) string {
+		out, _ := w.keep(want, append([]string{"put", "chat", w.write("in/a.jsonl", text)}, extra...)...)
+		return out
+	}
+	const at = "2026-12-26T01:00:00Z"
+	put(0, msg(1, at, "first")+msg(2, "2026-12-26T00:30:00Z", "other"))
+	w.has(put(0, msg(1, at, "second")), "1 new rows (1 are new versions)")
+	latest := func(want string) {
+		t.Helper()
+		out, _ := w.keep(0, "latest", "chat", "a")
+		if out != msg(2, "2026-12-26T00:30:00Z", "other")+msg(1, at, want) {
+			t.Fatalf("want %q, got:\n%s", want, out)
+		}
+	}
+	latest("second")
+	put(0, msg(1, at, "first")) // edited back
+	latest("first")
+	w.clock("2026-12-26T21:00:00Z")
+	put(0, msg(1, at, "from an old export"), "--taken", "2026-12-26T02:00:00Z")
+	latest("first")
+	put(0, msg(1, at, "wrong"))
+	latest("wrong")
+	yaml, _ := os.ReadFile(w.p("root/chat/source.yaml"))
+	w.edit("chat", "void:\n  - {arrival: 5, why: test}\n")
+	latest("first")
+	w.keep(0, "check")
+	if err := os.WriteFile(w.p("root/chat/source.yaml"), yaml, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	latest("wrong")
+	w.has(put(0, `{"text":"wrong", "ts":`+fmt.Sprint(ts(at))+`,"id":1}`), "0 new rows") // only the order of keys differs
+}
+
+func TestSetStaysWhole(t *testing.T) { // INV-9
+	w := newWorld(t)
+	w.set("31d", "none")
+	for i := range 7 {
+		w.write(fmt.Sprintf("in/s/f%d", i), fmt.Sprint("body ", i))
+	}
+	w.keep(0, "put", "bank", w.p("in/s"))
+	w.write("in/s/f3", "changed body")
+	out, _ := w.keep(0, "put", "bank", w.p("in/s"))
+	w.has(out, "1 new files, 6 already kept")
+	w.keep(0, "latest", "bank", "--to", w.p("out"))
+	got, _ := filepath.Glob(w.p("out/s/*"))
+	if b, _ := os.ReadFile(w.p("out/s/f3")); len(got) != 7 || string(b) != "changed body" {
+		t.Fatalf("%d files, f3 = %q", len(got), b)
+	}
+}
+
+func TestShrunkSetIsKeptAndMarked(t *testing.T) { // belief 6
+	w := newWorld(t)
+	w.set("31d", "none")
+	w.keep(0, "put", "bank", w.write("in/daily.csv", strings.Repeat("row\n", 864)))
+	_, e := w.keep(3, "put", "bank", w.write("in/daily.csv", "row\n"))
+	w.has(e, "less than half")
+	w.keep(3, "put", "bank", w.p("in/daily.csv")) // the same bad file again must not slip through as nothing new
+	out, e := w.keep(0, "latest", "bank", "daily.csv")
+	if len(out) != 864*4 {
+		t.Fatalf("latest gave %d bytes", len(out))
+	}
+	w.has(e, "marked as doubtful")
+	out, _ = w.keep(1, "check")
+	if strings.Count(out, "is marked") != 1 {
+		t.Fatalf("one problem, more than one line:\n%s", out)
+	}
+	w.edit("bank", "explained:\n  - {arrival: 2, why: the bank really did reset it}\n")
+	w.keep(0, "check")
+	if out, _ = w.keep(0, "latest", "bank", "daily.csv"); out != "row\n" {
+		t.Fatalf("accepted, but latest gave %d bytes", len(out))
+	}
+}
+
+func TestThreeSilences(t *testing.T) { // INV-11, INV-12
+	w := newWorld(t)
+	w.chat()
+	a := w.write("in/a.jsonl", msg(1, "2026-12-26T19:00:00Z", "x"))
+	w.keep(0, "put", "chat", a)
+	w.keep(0, "check")
+	w.clock("2026-12-28T10:00:00Z")
+	out, _ := w.keep(1, "check")
+	w.has(out, "chat: nobody looked since 2026-12-26T")
+	for _, d := range []string{"27", "28"} { // the collector runs, its source is frozen
+		w.clock("2026-12-" + d + "T20:00:00Z")
+		w.keep(0, "put", "chat", a)
+	}
+	out, _ = w.keep(1, "check")
+	w.has(out, "chat: silent from 2026-12-26T")
+	if strings.Contains(out, "nobody looked") {
+		t.Fatalf("wrong kind of silence:\n%s", out)
+	}
+	w.keep(0, "put", "chat", w.write("in/b.jsonl", msg(9, "2026-12-28T19:00:00Z", "back")), "--failed", "c1", "--failed", "c2")
+	out, _ = w.keep(1, "check")
+	w.has(out, "parts not read: 2")
+	w.has(out, "chat: silent from 2026-12-26T")
+	w.keep(0, "put", "chat", "--nothing", "--partial") // a look at one chat does not clear it
+	out, _ = w.keep(1, "check")
+	w.has(out, "parts not read: 2")
+	w.keep(0, "put", "chat", "--nothing")
+	out, _ = w.keep(1, "check")
+	if strings.Contains(out, "parts") {
+		t.Fatalf("still failing:\n%s", out)
+	}
+	w.keep(0, "put", "chat", w.write("in/c.jsonl", msg(5, "2020-01-01T00:00:00Z", "old")))
+	out, _ = w.keep(1, "check")
+	w.has(out, "chat: silent from 2026-12-26T")
+	w.keep(0, "put", "chat", w.write("in/c.jsonl", msg(6, "2026-12-27T19:00:00Z", "found")))
+	out, _ = w.keep(1, "check")
+	w.has(out, "chat: silent from 2019-12-31T") // six years between the old row and the next are a hole too, until from says otherwise
+	if strings.Contains(out, "from 2026-12-26T") {
+		t.Fatalf("filled, but still red:\n%s", out)
+	}
+}
+
+func TestGreenCannotBeBought(t *testing.T) { // INV-13
+	w := newWorld(t)
+	w.chat()
+	w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, "2026-12-10T00:00:00Z", "a")+msg(2, "2026-12-14T00:00:00Z", "b")+msg(3, "2026-12-20T00:00:00Z", "c")+msg(4, "2026-12-26T19:00:00Z", "d")))
+	out, _ := w.keep(1, "check")
+	if strings.Count(out, "silent from") != 3 {
+		t.Fatalf("want three holes:\n%s", out)
+	}
+	src := w.p("root/chat/source.yaml")
+	was, _ := os.ReadFile(src)
+	from, to, _ := strings.Cut(strings.TrimSuffix(strings.SplitAfter(out, "silent from ")[1], " (quiet 30h)\nchat: silent from "), " to ")
+	w.edit("chat", "explained:\n  - {from: \""+from+"\", to: \""+to+"\", why: phone was off}\n")
+	out, _ = w.keep(1, "check")
+	if strings.Count(out, "silent from") != 2 {
+		t.Fatalf("one hole explained, want two left:\n%s", out)
+	}
+	_ = os.WriteFile(src, append(was, "explained:\n  - {from: 2026-01-01, to: 2030-01-01, why: whatever}\n"...), 0o600)
+	out, _ = w.keep(1, "check")
+	w.has(out, "covers more than one hole")
+	loose := bytes.Replace(was, []byte("quiet: 30h"), []byte("quiet: 30d"), 1)
+	_ = os.WriteFile(src, loose, 0o600)
+	out, _ = w.keep(1, "check")
+	w.has(out, "quiet went from 30h to 30d without")
+	_ = os.WriteFile(src, append(loose, "changed:\n  - {what: quiet, from: 30h, to: 30d, on: 2026-12-26, why: a test}\n"...), 0o600)
+	_, e := w.keep(0, "check")
+	w.has(e, "quiet was changed from 30h to 30d")
+}
+
+func TestPeriods(t *testing.T) { // INV-11 for files
+	w := newWorld(t)
+	w.set("400d", "1d")
+	_, e := w.keep(2, "put", "bank", w.write("in/jan.pdf", "jan"))
+	w.has(e, "--covers")
+	for _, m := range []string{"2026-01", "2026-02", "2026-04..2026-11", "2026-12"} {
+		w.keep(0, "put", "bank", w.write("in/"+m+".pdf", m), "--covers", m)
+	}
+	out, _ := w.keep(1, "check")
+	if strings.Count(out, "silent") != 1 {
+		t.Fatalf("want one hole:\n%s", out)
+	}
+	w.has(out, "silent from 2026-03-01T")
+	w.keep(0, "put", "bank", w.p("in/2026-02.pdf"), "--covers", "2026-03") // the same statement as another month
+	w.keep(1, "check")
+	w.keep(0, "put", "bank", w.write("in/2026-03.pdf", "march"), "--covers", "2026-03")
+	w.keep(0, "check")
+}
+
+func TestSameProblemSameLine(t *testing.T) { // INV-16
+	w := newWorld(t)
+	w.chat()
+	w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, "2026-12-20T00:00:00Z", "a")))
+	one, _ := w.keep(1, "check")
+	w.clock("2026-12-27T19:00:00Z")
+	t.Setenv("TZ", "Asia/Shanghai")
+	if two, _ := w.keep(1, "check"); one != two {
+		t.Fatalf("%s\nis not\n%s", one, two)
+	}
+}
+
+func TestNothingPrivateIsPrinted(t *testing.T) { // INV-15
+	w := newWorld(t)
+	w.chat()
+	w.set("31d", "none")
+	var all strings.Builder
+	add := func(a, b string) { all.WriteString(a + b) }
+	add(w.keep(0, "put", "chat", w.write("in/SECRETNAME.jsonl", msg(1, "2026-12-01T00:00:00Z", "SECRETTEXT")), "--failed", "SECRETPART"))
+	add(w.keep(3, "put", "chat", w.write("in/SECRETNAME.jsonl", "SECRETTEXT\n")))
+	add(w.keep(0, "put", "bank", w.write("in/SECRETFILE.pdf", strings.Repeat("SECRETTEXT", 9))))
+	add(w.keep(3, "put", "bank", w.write("in/SECRETFILE.pdf", "SECRETTEXT")))
+	_ = os.Remove(w.p("root/chat/arrivals/000001/files/SECRETNAME.jsonl"))
+	add(w.keep(1, "check"))
+	add(w.keep(0, "ls"))
+	if strings.Contains(all.String(), "SECRET") {
+		t.Fatalf("private text printed:\n%s", all.String())
+	}
+}
+
+func TestCredentials(t *testing.T) { // INV-17
+	w := newWorld(t)
+	w.chat()
+	w.set("31d", "none")
+	value := strings.Repeat("z9", 8)
+	for i, body := range []string{
+		`{"rows":[1],"session":{"accessToken":"` + value + `"}}`, `[{"name":"Cookie","value":"` + value + `"}]`, `{"cookies":[{"n":1}]}`,
+		"GET /\nSet-Cookie: " + value + "\n", "export API_KEY=" + value + "\n", "title,username,password\nx,y,z\n",
+	} {
+		_, e := w.keep(1, "put", "bank", w.write(fmt.Sprintf("in/%d", i), body))
+		w.has(e, "login credential")
+		if strings.Contains(e, value) {
+			t.Fatalf("the value was printed: %s", e)
+		}
+	}
+	w.keep(1, "put", "chat", w.write("in/a.jsonl", `{"id":1,"ts":1798300000,"refresh_token":"`+value+`"}`))
+	if got, _ := filepath.Glob(w.p("root/*/arrivals/*")); len(got) != 0 {
+		t.Fatalf("something was stored: %v", got)
+	}
+	w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, "2026-12-26T19:00:00Z", `my password: `+value+` and "token":"`+value+`"`)))
+	w.keep(0, "put", "bank", w.write("in/ok.json", `{"next_page_token":"`+value+`","token":3,"password":""}`))
+}
+
+func TestPlainTextInGit(t *testing.T) { // INV-18
+	w := newWorld(t)
+	repo := w.p("root")
+	_ = os.MkdirAll(repo, 0o755)
+	if b, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, b)
+	}
+	w.set("31d", "none")
+	x := w.write("in/x.pdf", "1")
+	_, e := w.keep(1, "put", "bank", x)
+	w.has(e, "plain text")
+	w.write("root/.gitattributes", "bank/** filter=git-crypt diff=git-crypt\n")
+	w.keep(0, "put", "bank", x)
+	w.keep(0, "check")
+	w.write("root/.gitattributes", "")
+	out, _ := w.keep(1, "check")
+	w.has(out, "git would hold its files in plain text")
+	w.write("root/.gitignore", "bank/\n")
+	w.keep(0, "check")
+	t.Setenv("PATH", t.TempDir()) // git cannot answer
+	w.keep(1, "check")
+	w.keep(1, "put", "bank", w.write("in/y.pdf", "2"))
+}
+
+func TestWholeOrNothing(t *testing.T) { // INV-4: refused halfway, and what a killed run leaves behind
+	w := newWorld(t)
+	w.set("31d", "none")
+	w.write("in/s/a", "fine")
+	if err := os.Symlink("/etc/hosts", w.p("in/s/b")); err != nil {
+		t.Fatal(err)
+	}
+	w.keep(1, "put", "bank", w.p("in/s"))
+	if got, _ := filepath.Glob(w.p("root/bank/arrivals/*")); len(got) != 0 {
+		t.Fatalf("half stored: %v", got)
+	}
+	w.write("root/bank/.incoming/000001/files/half", "x")
+	w.keep(1, "check") // nobody looked yet, and no crash
+	_ = os.Remove(w.p("in/s/b"))
+	w.keep(0, "put", "bank", w.p("in/s"))
+	w.keep(0, "check")
+}
+
+func TestFirstCallSaysHowToDeclare(t *testing.T) {
+	w := newWorld(t)
+	_, e := w.keep(1, "put", "alipay", w.write("in/x.csv", "1"))
+	w.has(e, "keep declare alipay --kind files")
+	w.keep(1, "check") // nothing declared is not green
+}

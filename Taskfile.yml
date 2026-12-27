@@ -1,0 +1,26 @@
+version: "3"
+
+tasks:
+  ci:
+    desc: Everything that must pass before a commit; the parts run side by side
+    deps: [lint, test:fast, test:kill, offline]
+
+  lint:
+    cmds:
+      - test -z "$(gofmt -l .)"
+      - go vet ./...
+
+  test:fast:
+    cmds: [go test -count=1 -skip 'Killed|TwoWriters' ./...]
+
+  test:kill:
+    desc: kill -9 at random moments, and twelve writers at once
+    cmds: [go test -count=1 -run 'Killed|TwoWriters' ./internal/cli]
+
+  offline:
+    desc: INV-19, no network package is linked in
+    cmds:
+      - '! go list -deps ./cmd/keep | grep -qxE "net|net/http|crypto/tls"'
+
+  build:
+    cmds: [go build -o bin/keep ./cmd/keep]

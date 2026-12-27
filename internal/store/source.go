@@ -1,0 +1,365 @@
+// Package store is the on-disk contract of docs/format.md: sources, arrivals, and the rules for reading them.
+package store
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	Rows  = "rows"
+	Files = "files"
+)
+
+type Explained struct {
+	From    string `yaml:"from,omitempty"`
+	To      string `yaml:"to,omitempty"`
+	Arrival int    `yaml:"arrival,omitempty"`
+	Why     string `yaml:"why"`
+}
+
+type Void struct {
+	Arrival int    `yaml:"arrival"`
+	Why     string `yaml:"why"`
+}
+
+type Changed struct {
+	What string `yaml:"what"`
+	From string `yaml:"from"`
+	To   string `yaml:"to"`
+	On   string `yaml:"on"`
+	Why  string `yaml:"why"`
+}
+
+// Source is one source.yaml. keep writes it once, at declare; after that it is edited by hand.
+type Source struct {
+	Name      string      `yaml:"name"`
+	What      string      `yaml:"what"`
+	Who       string      `yaml:"who"`
+	Kind      string      `yaml:"kind"`
+	Every     string      `yaml:"every"`
+	Quiet     string      `yaml:"quiet"`
+	Zone      string      `yaml:"zone"`
+	ID        []string    `yaml:"id,omitempty,flow"`
+	Time      string      `yaml:"time,omitempty"`
+	From      string      `yaml:"from,omitempty"`
+	Explained []Explained `yaml:"explained,omitempty"`
+	Void      []Void      `yaml:"void,omitempty"`
+	Changed   []Changed   `yaml:"changed,omitempty"`
+
+	Folder string         `yaml:"-"`
+	Loc    *time.Location `yaml:"-"`
+}
+
+var nameRule = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// validate reports the first thing in a declaration that cannot be used.
+func (s *Source) validate() (err error) {
+	miss := func(field, v string) error {
+		if strings.TrimSpace(v) == "" {
+			return fmt.Errorf("%s is missing", field)
+		}
+		return nil
+	}
+	if !nameRule.MatchString(s.Name) {
+		return fmt.Errorf("the name %q can only hold a-z, 0-9 and -", s.Name)
+	}
+	if err = errors.Join(miss("what", s.What), miss("who", s.Who), miss("every", s.Every), miss("quiet", s.Quiet), miss("zone", s.Zone)); err != nil {
+		return err
+	}
+	if s.Loc, err = time.LoadLocation(s.Zone); err != nil {
+		return fmt.Errorf("zone: %w", err)
+	}
+	if _, _, err = ParseSpan(s.Every); err != nil {
+		return fmt.Errorf("every: %w", err)
+	}
+	if _, _, err = ParseSpan(s.Quiet); err != nil {
+		return fmt.Errorf("quiet: %w", err)
+	}
+	if s.From != "" {
+		if _, err = ParseMoment(s.From, s.Loc); err != nil {
+			return fmt.Errorf("from: %w", err)
+		}
+	}
+	switch s.Kind {
+	case Rows:
+		if len(s.ID) == 0 || s.Time == "" {
+			return errors.New("a rows source needs id (the fields that make two rows the same item) and time (the field that says when)")
+		}
+	case Files:
+		if len(s.ID) > 0 || s.Time != "" {
+			return errors.New("id and time belong to a rows source")
+		}
+	default:
+		return fmt.Errorf("kind is %q; it can be rows (things that keep growing) or files (a set taken again from time to time)", s.Kind)
+	}
+	for _, v := range s.Void {
+		if v.Arrival < 1 || v.Why == "" {
+			return errors.New("each void line needs an arrival number and why")
+		}
+	}
+	for _, e := range s.Explained {
+		if e.Why == "" || (e.Arrival > 0) == (e.From != "" || e.To != "") || (e.Arrival == 0 && (e.From == "" || e.To == "")) {
+			return errors.New("each explained line needs why, and either from and to, or an arrival number")
+		}
+		if e.Arrival == 0 {
+			a, err := ParseMoment(e.From, s.Loc)
+			b, err2 := ParseMoment(e.To, s.Loc)
+			if err = errors.Join(err, err2); err != nil {
+				return fmt.Errorf("explained: %w", err)
+			}
+			if !b.After(a) {
+				return errors.New("explained: a line ends before it starts")
+			}
+		}
+	}
+	for _, c := range s.Changed {
+		if c.What == "" || c.To == "" || c.Why == "" {
+			return errors.New("each changed line needs what, from, to, on and why")
+		}
+		if _, err := ParseMoment(c.On, s.Loc); err != nil {
+			return fmt.Errorf("changed: on: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *Source) voided(n int) bool {
+	for _, v := range s.Void {
+		if v.Arrival == n {
+			return true
+		}
+	}
+	return false
+}
+
+func readSource(folder string) (*Source, error) {
+	b, err := os.ReadFile(filepath.Join(folder, "source.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	s := &Source{Folder: folder}
+	d := yaml.NewDecoder(bytes.NewReader(b))
+	d.KnownFields(true)
+	if err := d.Decode(s); err != nil {
+		return nil, fmt.Errorf("source.yaml: %w", err)
+	}
+	if err := s.validate(); err != nil {
+		return nil, fmt.Errorf("source.yaml: %w", err)
+	}
+	return s, nil
+}
+
+// Home knows where the list of sources is and what time it is.
+type Home struct {
+	List string // sources.yaml
+	Root string // where a source goes when declare is not told
+	Now  func() time.Time
+}
+
+func NewHome() (*Home, error) {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	home := &Home{List: os.Getenv("KEEP_SOURCES"), Root: os.Getenv("KEEP_ROOT"), Now: time.Now}
+	if home.List == "" {
+		home.List = filepath.Join(h, ".config", "keep", "sources.yaml")
+	}
+	if home.Root == "" {
+		home.Root = filepath.Join(h, ".local", "share", "keep")
+	}
+	if v := os.Getenv("KEEP_NOW"); v != "" { // tests only; the CLI says so on every run
+		t, err := ParseMoment(v, time.Local)
+		if err != nil {
+			return nil, fmt.Errorf("KEEP_NOW: %w", err)
+		}
+		home.Now = func() time.Time { return t }
+	}
+	return home, nil
+}
+
+func (h *Home) folders() (map[string]string, error) {
+	b, err := os.ReadFile(h.List)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]string{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	m := map[string]string{}
+	if err := yaml.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("%s: %w", h.List, err)
+	}
+	return m, nil
+}
+
+// Names lists the declared sources in order.
+func (h *Home) Names() ([]string, error) {
+	m, err := h.folders()
+	out := make([]string, 0, len(m))
+	for n := range m {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out, err
+}
+
+// ErrUndeclared carries the text that says how to declare a source.
+type ErrUndeclared struct{ Name, Known string }
+
+func (e ErrUndeclared) Error() string {
+	return fmt.Sprintf(`no source is called %q. Nothing was stored. Known: %s
+Declare it once, then put again:
+  keep declare %s --kind files --what "monthly statements" --who "finance" --every 31d --quiet 1d
+  keep declare %s --kind rows --id id --time timestamp --what "chat messages" --who "people" --every 1d --quiet 30h
+files is a set taken again from time to time; rows is something that keeps growing, one JSON object per line.`, e.Name, e.Known, e.Name, e.Name)
+}
+
+// Open reads the declaration of one source.
+func (h *Home) Open(name string) (*Source, error) {
+	m, err := h.folders()
+	if err != nil {
+		return nil, err
+	}
+	folder, ok := m[name]
+	if !ok {
+		names, _ := h.Names()
+		known := strings.Join(names, ", ")
+		if known == "" {
+			known = "none yet"
+		}
+		return nil, ErrUndeclared{name, known}
+	}
+	s, err := readSource(folder)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, errors.New("its folder or source.yaml is gone")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if s.Name != name {
+		return nil, fmt.Errorf("source.yaml says its name is %q", s.Name)
+	}
+	return s, nil
+}
+
+// Declare creates the folder and source.yaml and adds the source to the list.
+func (h *Home) Declare(s *Source) error {
+	if s.Zone == "" {
+		s.Zone = localZone()
+	}
+	if err := s.validate(); err != nil {
+		return err
+	}
+	if s.Folder == "" {
+		s.Folder = filepath.Join(h.Root, s.Name)
+	}
+	folder, err := filepath.Abs(s.Folder)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(h.List), 0o700); err != nil {
+		return err
+	}
+	unlock, err := lock(h.List + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m, err := h.folders()
+	if err != nil {
+		return err
+	}
+	if at, ok := m[s.Name]; ok {
+		return fmt.Errorf("%s is declared already; edit %s", s.Name, filepath.Join(at, "source.yaml"))
+	}
+	if old, err := readSource(folder); err == nil && old.Name != s.Name {
+		return fmt.Errorf("%s already belongs to %s", folder, old.Name)
+	} else if err == nil {
+		return h.addToList(m, s.Name, folder) // the folder was declared before and dropped off the list; its source.yaml stands
+	}
+	if left, err := os.ReadDir(folder); err == nil && len(left) > 0 {
+		return fmt.Errorf("%s is not empty; a source needs a folder of its own", folder)
+	}
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return err
+	}
+	b, err := yaml.Marshal(s)
+	if err != nil {
+		return err
+	}
+	if err := writeNew(filepath.Join(folder, "source.yaml"), b, 0o600); err != nil {
+		return err
+	}
+	return h.addToList(m, s.Name, folder)
+}
+
+func (h *Home) addToList(m map[string]string, name, folder string) error {
+	m[name] = folder
+	b, err := yaml.Marshal(m)
+	if err != nil {
+		return err
+	}
+	list := h.List
+	if real, err := filepath.EvalSymlinks(list); err == nil {
+		list = real
+	}
+	tmp := fmt.Sprintf("%s.%d", list, os.Getpid())
+	if err := writeNew(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, list)
+}
+
+// unlisted gives folders under the default root that hold a source nobody will check.
+func (h *Home) unlisted() (names []string) {
+	m, err := h.folders()
+	if err != nil {
+		return nil
+	}
+	in := map[string]bool{}
+	for _, f := range m {
+		in[f] = true
+	}
+	found, _ := filepath.Glob(filepath.Join(h.Root, "*", "source.yaml"))
+	for _, f := range found {
+		if d := filepath.Dir(f); !in[d] {
+			names = append(names, filepath.Base(d))
+		}
+	}
+	return names
+}
+
+func lock(path string) (func(), error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { f.Close() }, nil
+}
+
+// writeNew creates a file that must not exist yet and makes sure it reached the disk.
+func writeNew(path string, b []byte, mode fs.FileMode) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	return errors.Join(err, f.Sync(), f.Close())
+}

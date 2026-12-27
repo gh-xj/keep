@@ -44,6 +44,7 @@ from: 2025-01-01                  # optional: silences before this are not repor
 
 explained:                        # one hole each; start and end as `check` prints them
   - {from: 2026-07-22T06:20-07:00, to: 2026-07-25T17:59-07:00, why: ...}
+  - {arrival: 5, why: ...}        # or one marked arrival that is right after all
 void:                             # skipped by readers; delete the line to bring it back
   - {arrival: 3, why: ...}
 changed:                          # needed when every or quiet grows, or id, time, kind change
@@ -59,7 +60,7 @@ read at the source; earlier than `put` for a backfill), `declared` (the
 declaration in force), `covers` (files: the period this set claims), `failed`
 (parts the collector could not read), `partial` (it did not look at everything),
 `handed`, `kept`, `new_versions` (counts), `doubts` (why it was marked),
-`set` (files: `path`, `modified`, `at`), `sums` (hash of `SHA256SUMS`),
+`set` (files: `path`, `modified`, `at`, `sha256`, `bytes`), `sums` (hash of `SHA256SUMS`),
 `previous` (hash of the record before it).
 
 ## Rules a reader would otherwise have to know
@@ -71,5 +72,8 @@ declaration in force), `covers` (files: the period this set claims), `failed`
   in `doubts`, and its bytes are its identity.
 - `covers` counts only when the arrival brought something new: the same
   statement handed over as another month does not fill that month.
+- A file set in which something came back at less than half its size is kept and
+  marked; readers get the set before it until `explained` names the arrival.
+- `.DS_Store` is ignored everywhere. Empty lines are not rows.
 
 `keep latest` applies all of this. Read through it, not around it.

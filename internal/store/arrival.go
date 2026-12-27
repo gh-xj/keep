@@ -1,0 +1,208 @@
+package store
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Member is one file of a set. At says where its bytes are, relative to arrivals/.
+type Member struct {
+	Path     string    `json:"path"`
+	Modified time.Time `json:"modified"`
+	At       string    `json:"at"`
+	SHA256   string    `json:"sha256"`
+	Bytes    int64     `json:"bytes"`
+}
+
+type Doubt struct {
+	What  string `json:"what"`
+	Count int    `json:"count"`
+}
+
+type Declared struct {
+	Kind  string   `json:"kind"`
+	Every string   `json:"every"`
+	Quiet string   `json:"quiet"`
+	ID    []string `json:"id,omitempty"`
+	Time  string   `json:"time,omitempty"`
+}
+
+// Record is one record.json. It is written once, together with the files it describes.
+type Record struct {
+	Arrival  int       `json:"arrival"`
+	Source   string    `json:"source"`
+	Put      time.Time `json:"put"`
+	Taken    time.Time `json:"taken"`
+	Declared Declared  `json:"declared"`
+	Covers   string    `json:"covers,omitempty"`
+	Failed   []string  `json:"failed,omitempty"`
+	Partial  bool      `json:"partial,omitempty"`
+	Handed   int       `json:"handed"`
+	Kept     int       `json:"kept"`
+	Versions int       `json:"new_versions,omitempty"`
+	Doubts   []Doubt   `json:"doubts,omitempty"`
+	Set      []Member  `json:"set,omitempty"`
+	Sums     string    `json:"sums"`
+	Previous string    `json:"previous,omitempty"`
+}
+
+type arrival struct {
+	Record
+	dir  string
+	raw  []byte            // record.json as it is on disk
+	sums map[string]string // path under the arrival -> hash
+	void bool
+}
+
+var numberRule = regexp.MustCompile(`^\d{6,}$`)
+
+func number(n int) string { return fmt.Sprintf("%06d", n) }
+
+func (s *Source) arrivalsDir() string { return filepath.Join(s.Folder, "arrivals") }
+
+// problem is something wrong with what is kept; arrival 0 means the source as a whole.
+type problem struct {
+	arrival int
+	text    string
+}
+
+// load reads every record. What cannot be read is a problem, never a reason to stop.
+func (s *Source) load() (all []*arrival, bad []problem, err error) {
+	entries, err := os.ReadDir(s.arrivalsDir())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, e := range entries {
+		if e.Name() == ".DS_Store" {
+			continue
+		}
+		n, _ := strconv.Atoi(e.Name())
+		if !e.IsDir() || !numberRule.MatchString(e.Name()) || number(n) != e.Name() {
+			bad = append(bad, problem{0, "something in arrivals/ was not put there by keep"})
+			continue
+		}
+		a := &arrival{dir: filepath.Join(s.arrivalsDir(), e.Name()), void: s.voided(n)}
+		a.raw, err = os.ReadFile(filepath.Join(a.dir, "record.json"))
+		if err == nil {
+			err = json.Unmarshal(a.raw, &a.Record)
+		}
+		if err == nil && a.Arrival != n {
+			err = errors.New("wrong number")
+		}
+		a.Arrival = n
+		if err != nil {
+			bad = append(bad, problem{n, "its record cannot be read"})
+			a.Record = Record{Arrival: n}
+			a.raw = nil
+			all = append(all, a)
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(a.dir, "SHA256SUMS"))
+		if err != nil || hash(b) != a.Sums {
+			bad = append(bad, problem{n, "its list of files was changed or is gone"})
+		}
+		a.sums = parseSums(b)
+		all = append(all, a)
+	}
+	return all, bad, nil
+}
+
+// inOrder gives the arrivals that count for reading, oldest reading of the source first.
+func inOrder(all []*arrival) (out []*arrival) {
+	for _, a := range all {
+		if !a.void && a.raw != nil {
+			out = append(out, a)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].Taken.Equal(out[j].Taken) {
+			return out[i].Taken.Before(out[j].Taken)
+		}
+		return out[i].Arrival < out[j].Arrival
+	})
+	return out
+}
+
+func hash(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func hashFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// readKept reads a kept file and refuses to hand on bytes that are not the ones that were stored.
+func (a *arrival) readKept(path string) ([]byte, error) {
+	b, err := os.ReadFile(filepath.Join(a.dir, filepath.FromSlash(path)))
+	if err != nil || hash(b) != a.sums[path] {
+		return nil, fmt.Errorf("arrival %d: a kept file is missing or was changed; run keep check", a.Arrival)
+	}
+	return b, nil
+}
+
+// The format of shasum: a name with a newline or a backslash is escaped and the line starts with a backslash.
+var escape = strings.NewReplacer("\\", "\\\\", "\n", "\\n", "\r", "\\r")
+var unescape = strings.NewReplacer("\\\\", "\\", "\\n", "\n", "\\r", "\r")
+
+func formatSums(m map[string]string) []byte {
+	paths := make([]string, 0, len(m))
+	for p := range m {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	var b bytes.Buffer
+	for _, p := range paths {
+		if e := escape.Replace(p); e != p {
+			fmt.Fprintf(&b, "\\%s  %s\n", m[p], e)
+		} else {
+			fmt.Fprintf(&b, "%s  %s\n", m[p], p)
+		}
+	}
+	return b.Bytes()
+}
+
+func parseSums(b []byte) map[string]string {
+	m := map[string]string{}
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		l := sc.Text()
+		esc := strings.HasPrefix(l, "\\")
+		h, p, ok := strings.Cut(strings.TrimPrefix(l, "\\"), "  ")
+		if !ok {
+			continue
+		}
+		if esc {
+			p = unescape.Replace(p)
+		}
+		m[p] = h
+	}
+	return m
+}

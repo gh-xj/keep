@@ -1,0 +1,100 @@
+package store
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Printed is how every time leaves keep: to the minute, with its offset, in the source's own zone.
+const Printed = "2006-01-02T15:04Z07:00"
+
+// ParseSpan reads "30h", "90m", "1d", "2w". "none" is a span that never ends and gives ok=false.
+func ParseSpan(s string) (d time.Duration, ok bool, err error) {
+	if s == "none" {
+		return 0, false, nil
+	}
+	unit := map[byte]time.Duration{'m': time.Minute, 'h': time.Hour, 'd': 24 * time.Hour, 'w': 7 * 24 * time.Hour}
+	if len(s) > 1 {
+		if u, known := unit[s[len(s)-1]]; known {
+			if n, e := strconv.ParseFloat(s[:len(s)-1], 64); e == nil && n >= 0 && n < 1e6 {
+				return time.Duration(n * float64(u)), true, nil
+			}
+		}
+	}
+	return 0, false, fmt.Errorf("%q is not a length of time; write 90m, 30h, 1d or 2w", s)
+}
+
+// parseUnit reads a year, month, day or moment and gives its first instant and the first instant after it.
+func parseUnit(s string, zone *time.Location) (from, to time.Time, err error) {
+	s = strings.TrimSpace(s)
+	for _, l := range []string{time.RFC3339Nano, Printed} {
+		if t, e := time.Parse(l, s); e == nil {
+			return t, t, nil
+		}
+	}
+	for _, l := range []string{"2006-01-02T15:04:05", "2006-01-02 15:04:05", "2006-01-02T15:04", "2006-01-02 15:04"} {
+		if t, e := time.ParseInLocation(l, s, zone); e == nil {
+			return t, t, nil
+		}
+	}
+	if t, e := time.ParseInLocation("2006-01-02", s, zone); e == nil {
+		return t, t.AddDate(0, 0, 1), nil
+	}
+	if t, e := time.ParseInLocation("2006-01", s, zone); e == nil {
+		return t, t.AddDate(0, 1, 0), nil
+	}
+	if t, e := time.ParseInLocation("2006", s, zone); e == nil {
+		return t, t.AddDate(1, 0, 0), nil
+	}
+	return from, to, fmt.Errorf("%q is not a date or time; write 2026-03, 2026-03-31 or 2026-03-31T18:00-07:00", s)
+}
+
+// ParseMoment reads one point in time; a bare date means its start.
+func ParseMoment(s string, zone *time.Location) (time.Time, error) {
+	t, _, err := parseUnit(s, zone)
+	return t, err
+}
+
+// ParsePeriod reads "2026-03" or "2026-03-05..2026-03-31", both ends included.
+func ParsePeriod(s string, zone *time.Location) (from, to time.Time, err error) {
+	a, b, two := strings.Cut(s, "..")
+	from, to, err = parseUnit(a, zone)
+	if err == nil && two {
+		_, to, err = parseUnit(b, zone)
+	}
+	if err == nil && to.Before(from) {
+		err = fmt.Errorf("%q ends before it starts", s)
+	}
+	return from, to, err
+}
+
+// itemTime reads the time field of a row: unix seconds, milliseconds or microseconds, or a written time.
+func itemTime(raw string, zone *time.Location) (time.Time, bool) {
+	s := strings.Trim(raw, `"`)
+	if n, err := strconv.ParseFloat(s, 64); err == nil && len(s) >= 9 {
+		switch {
+		case n >= 1e14 && n < 1e17:
+			return time.UnixMicro(int64(n)), true
+		case n >= 1e11 && n < 1e14:
+			return time.UnixMilli(int64(n)), true
+		case n >= 1e8 && n < 1e11:
+			return time.UnixMilli(int64(n * 1000)), true
+		}
+		return time.Time{}, false
+	}
+	t, _, err := parseUnit(s, zone)
+	return t, err == nil && !strings.HasPrefix(raw, "{") && len(s) >= 10
+}
+
+// localZone is the name behind /etc/localtime; $TZ is ignored because it goes stale.
+func localZone() string {
+	if p, err := os.Readlink("/etc/localtime"); err == nil {
+		if _, name, ok := strings.Cut(p, "zoneinfo/"); ok {
+			return name
+		}
+	}
+	return "UTC"
+}

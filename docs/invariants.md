@@ -1,9 +1,8 @@
 # Invariants
 
-What must stay true, each with the way to find out. No code exists yet
-(2026-12-26): these are the tests the first version has to pass, and none has
-been run. They are tests of behaviour, on real folders; searching the source
-code proves little. File and field names are settled with the format, not here.
+What must stay true, each with the way to find out. The tests are in
+`internal/cli/`, named after the number they check; they run commands and look
+at the disk, because searching the source code proves little.
 
 ## On disk
 
