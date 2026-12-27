@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -69,12 +70,28 @@ type putCmd struct {
 	Failed  []string `sep:"none" placeholder:"PART" help:"A part (a chat, a file) that could not be read this time; repeat for each. Needs no PATH if nothing else was read. It rings until the next put without it, which says that everything was read, also what this one missed."`
 	Partial bool     `help:"You did not look at everything, so this does not count as a look at the whole source."`
 	Nothing bool     `help:"You looked and there was nothing to hand over."`
+	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as the number of a work item."`
+	Note    []string `sep:"none" placeholder:"KEY=VALUE" help:"Something worth knowing about this arrival that nobody can find out later, such as from=https://example.org/page; repeat for more. What may be a login is taken out of an address."`
+	By      string   `env:"KEEP_BY,WORK_ACTOR" help:"Who hands this over (default: $KEEP_BY or $WORK_ACTOR)."`
+	Refs    bool     `help:"Print one line per file or row by which to cite it. Paste it into the report; keep latest opens it, keep check --refs-in verifies it."`
+	JSON    bool     `help:"Answer with one JSON object."`
 }
 
 func (c *putCmd) Run(g *cli) error {
-	r, err := g.home.Put(c.Source, store.PutOptions{Paths: c.Paths, Covers: c.Covers, Taken: c.Taken, Failed: c.Failed, Partial: c.Partial, Nothing: c.Nothing})
+	r, err := g.home.Put(c.Source, store.PutOptions{Paths: c.Paths, Covers: c.Covers, Taken: c.Taken, Failed: c.Failed, Partial: c.Partial, Nothing: c.Nothing,
+		Under: c.Under, Notes: c.Note, By: c.By})
 	if r == nil {
 		return err
+	}
+	for _, d := range r.Doubts {
+		fmt.Fprintf(g.err, "%s: arrival %d is stored but marked: %s: %d. keep check stays red until source.yaml explains or voids it\n", r.Source, r.Arrival, d.What, d.Count)
+		g.code = exitMarked
+	}
+	if !c.Refs {
+		r.Refs = nil
+	}
+	if c.JSON {
+		return errors.Join(err, g.json(map[string]any{"source": r.Source, "arrival": r.Arrival, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs}))
 	}
 	unit := "files"
 	if r.Declared.Kind == store.Rows {
@@ -95,26 +112,47 @@ func (c *putCmd) Run(g *cli) error {
 		fmt.Fprint(g.out, "; partial, so it does not count as a look and fills no period")
 	}
 	fmt.Fprintln(g.out)
-	for _, d := range r.Doubts {
-		fmt.Fprintf(g.err, "%s: arrival %d is stored but marked: %s: %d. keep check stays red until source.yaml explains or voids it\n", r.Source, r.Arrival, d.What, d.Count)
-		g.code = exitMarked
+	for _, l := range r.Refs {
+		fmt.Fprintln(g.out, l)
 	}
 	return err
 }
 
 type latestCmd struct {
-	Source string `arg:""`
-	Object string `arg:"" optional:"" help:"One chat, account or file, written to standard output. Put -- before a name that begins with a dash."`
-	To     string `type:"path" help:"Write everything into this empty folder."`
+	Source string `arg:"" help:"A source; or a reference, such as 'keep:bank/a.pdf sha256:0123456789abcdef', to get exactly those bytes."`
+	Object string `arg:"" optional:"" help:"One chat, account or file, written to standard output. With a / at its end: everything in that folder. Put -- before a name that begins with a dash."`
+	To     string `type:"path" help:"Write everything, or everything in that folder, into this empty folder."`
+	Since  int    `placeholder:"ARRIVAL" help:"Only what came in, or in a newer version, after this arrival. The answer says which arrival to give next time."`
+	JSON   bool   `help:"The list as one JSON object per line: name, reference, arrival, who, notes, where it came from."`
 }
 
 func (c *latestCmd) Run(g *cli) error {
-	if c.Object != "" && c.To != "" {
-		return store.ErrUsage{Text: "--to is for everything; leave out " + c.Object + ", or leave out --to and redirect the output"}
+	if strings.HasPrefix(c.Source, "keep:") {
+		ref, ok := store.ParseRef(strings.TrimSpace(c.Source + " " + c.Object))
+		if !ok || c.To != "" || c.Since > 0 || c.JSON {
+			return store.ErrUsage{Text: "a reference looks like 'keep:bank/a.pdf sha256:0123456789abcdef', in quotes, with nothing else; its bytes go to standard output"}
+		}
+		return g.home.Finder().Open(ref, g.out)
 	}
-	l, err := g.home.Latest(c.Source, c.Object, c.To, g.out)
+	one := c.Object != "" && !strings.HasSuffix(c.Object, "/")
+	if one && c.To != "" {
+		return store.ErrUsage{Text: "--to is for everything or for a folder; leave out " + c.Object + ", or leave out --to and redirect the output"}
+	}
+	if c.JSON && (one || c.To != "") {
+		return store.ErrUsage{Text: "--json is for the list; leave out --to and the name of a single object"}
+	}
+	l, err := g.home.Latest(c.Source, store.LatestOptions{Object: c.Object, To: c.To, Since: c.Since}, g.out)
 	if err != nil {
 		return err
+	}
+	for _, e := range l.List {
+		if c.JSON {
+			if err := g.json(e); err != nil {
+				return err
+			}
+		} else {
+			fmt.Fprintln(g.out, e.Name)
+		}
 	}
 	if l.Passed > 0 {
 		fmt.Fprintf(g.err, "%s: files whose newest version is marked as doubtful, so you get the one before it: %d\n", c.Source, l.Passed)
@@ -128,6 +166,9 @@ func (c *latestCmd) Run(g *cli) error {
 			fmt.Fprintf(g.out, ", %d rows", l.Items)
 		}
 		fmt.Fprintln(g.out)
+	}
+	if c.Since > 0 {
+		fmt.Fprintf(g.err, "%s: after arrival %d, up to arrival %d\n", c.Source, c.Since, l.Newest)
 	}
 	return nil
 }
@@ -165,10 +206,14 @@ func (c *lsCmd) Run(g *cli) error {
 
 type checkCmd struct {
 	Sources []string `arg:"" optional:"" name:"source" help:"Default: every declared source."`
+	RefsIn  []string `type:"path" placeholder:"FILE" help:"Instead: open every reference in this text and say which ones do not hold; repeat for more."`
 	Full    bool     `help:"Read every byte. Otherwise a file of 64 MB or more that was read within 30 days passes by its size and time. A TB on a USB disk takes about 20 minutes. Do this on a copy."`
 }
 
 func (c *checkCmd) Run(g *cli) error {
+	if len(c.RefsIn) > 0 {
+		return c.refs(g)
+	}
 	rs, err := g.home.CheckAll(c.Sources, c.Full)
 	if err != nil {
 		return err
@@ -195,6 +240,45 @@ func (c *checkCmd) Run(g *cli) error {
 		}
 	}
 	return nil
+}
+
+// refs opens every reference in the given texts. A text without any is no success: somebody expected some.
+func (c *checkCmd) refs(g *cli) error {
+	if len(c.Sources) > 0 {
+		return store.ErrUsage{Text: "--refs-in looks wherever the references point; leave out the sources"}
+	}
+	f := g.home.Finder()
+	for _, file := range c.RefsIn {
+		refs, err := store.RefsIn(file)
+		if err != nil {
+			return err
+		}
+		bad := 0
+		for _, r := range refs {
+			if err := f.Open(r, io.Discard); err != nil {
+				bad++
+				fmt.Fprintf(g.out, "%s:%d: keep:%s/... sha256:%.16s: %s\n", file, r.Line, r.Source, r.Sum, err)
+			}
+		}
+		switch {
+		case len(refs) == 0:
+			fmt.Fprintf(g.out, "%s: holds no reference\n", file)
+			g.code = exitProblem
+		case bad > 0:
+			fmt.Fprintf(g.out, "%s: references: %d, of which %d do not hold\n", file, len(refs), bad)
+			g.code = exitProblem
+		default:
+			fmt.Fprintf(g.out, "%s: ok; references: %d, all bytes are there and unchanged\n", file, len(refs))
+		}
+	}
+	return nil
+}
+
+// json writes one object on one line.
+func (g *cli) json(v any) error {
+	e := json.NewEncoder(g.out)
+	e.SetEscapeHTML(false)
+	return e.Encode(v)
 }
 
 // reach says what an ok covers, so that nobody reads more into it.
@@ -273,6 +357,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	if g.home, err = store.NewHome(); err == nil {
+		g.home.Program = "keep " + version
 		if now := os.Getenv("KEEP_NOW"); now != "" {
 			fmt.Fprintf(stderr, "keep: KEEP_NOW is set, pretending it is %s\n", now)
 		}

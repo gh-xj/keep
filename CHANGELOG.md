@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `put --refs` prints a line to cite each file or row by. `latest '<that line>'`
+  gives exactly those bytes, `check --refs-in report.md` opens every one in a text.
+- `put --under FOLDER` keeps things of many hands apart in one source, and
+  `latest SOURCE FOLDER/` gives one of these folders back.
+- `put --note key=value`, `--by`: where it came from and who brought it. Each arrival
+  also records the program and its version, the machine, the path of new files, the
+  address macOS noted on a download, and `source.yaml` when it changed.
+- `latest --since ARRIVAL`: only what is new. `latest --json`, `put --json`.
+
 - A book or a page about programs is no longer refused because its example says
   `client_secret=os.getenv(...)` or `api_key=your_key`. A real value still is.
 

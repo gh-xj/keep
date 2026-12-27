@@ -23,6 +23,9 @@ type PutOptions struct {
 	Failed  []string
 	Partial bool
 	Nothing bool
+	Under   string   // files: the folder they go into
+	Notes   []string // key=value
+	By      string
 }
 
 // ErrUsage is a call that cannot be understood; nothing was looked at.
@@ -174,6 +177,18 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 			return nil, ErrUsage{"--covers: " + err.Error()}
 		}
 	}
+	notes, err := readNotes(o.Notes)
+	if err != nil {
+		return nil, err
+	}
+	if o.Under != "" {
+		if s.Kind == Rows {
+			return nil, ErrUsage{"--under is for files; a rows source takes the name of the object from the name of the file"}
+		}
+		if o.Under, err = underFolder(o.Under); err != nil {
+			return nil, err
+		}
+	}
 	now := h.Now()
 	taken := now
 	for _, f := range o.Failed {
@@ -203,6 +218,14 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	if o.Under != "" {
+		for i := range in {
+			in[i].path = path.Join(o.Under, in[i].path)
+		}
+		for i := range folders {
+			folders[i] = path.Join(o.Under, folders[i])
+		}
+	}
 	if len(o.Paths) == 0 && len(o.Failed) > 0 {
 		o.Nothing = true // the whole message is that a part could not be read
 	}
@@ -220,7 +243,12 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		return nil, err
 	}
 	r := &Record{Arrival: s.lastNumber + 1, Previous: s.lastSum, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers,
-		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared()}
+		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared(),
+		Format: 1, By: o.By, Program: h.Program, Notes: notes}
+	r.Machine, _ = os.Hostname()
+	if b, err := os.ReadFile(s.yaml()); err == nil && string(b) != lastDeclaration(all) {
+		r.Declaration = string(b)
+	}
 	for _, a := range all {
 		if a.raw != nil && a.Declared.Kind != s.Kind {
 			return nil, fmt.Errorf("this source holds %s, and its declaration now says %s; that cannot change, declare a new source instead. %s", a.Declared.Kind, s.Kind, nothingStored)
@@ -335,6 +363,16 @@ func syncDir(p string) error {
 	return errors.Join(f.Sync(), f.Close())
 }
 
+// lastDeclaration gives source.yaml as an arrival last wrote it down.
+func lastDeclaration(all []*arrival) (text string) {
+	for _, a := range all {
+		if a.Declaration != "" {
+			text = a.Declaration
+		}
+	}
+	return text
+}
+
 func (s *Source) declared() Declared {
 	return Declared{Kind: s.Kind, Every: s.Every, Quiet: s.Quiet, From: s.From, Zone: s.Zone, ID: s.ID, Time: s.Time}
 }
@@ -376,7 +414,10 @@ func (s *Source) stageRows(r *Record, all []*arrival, in []input, stage string, 
 		if err != nil {
 			return err
 		}
-		add, again, versions, twice := sift(past, bytesOf, handed)
+		add, again, order, versions, twice := sift(past, bytesOf, handed)
+		for n, l := range handed {
+			r.Refs = append(r.Refs, reference(s.Name, object+"#"+l.name(r.Declared.ID), order[n]))
+		}
 		r.Versions += versions
 		r.doubt("items handed over twice in different words, so id may not name a row", twice)
 		var out []byte
@@ -454,10 +495,12 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 			where[sum] = m.At
 			sums[p] = sum
 			r.Kept++
+			m.Origin, m.Loaded = i.from, downloadedFrom(i.from)
 		} else if err := os.Remove(to); err != nil {
 			return err
 		}
 		r.Set = append(r.Set, m)
+		r.Refs = append(r.Refs, reference(s.Name, m.Path, sum))
 	}
 	r.Handed = len(in)
 	order := inOrder(all)

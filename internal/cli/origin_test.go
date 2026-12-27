@@ -1,0 +1,143 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+)
+
+func (w *world) papers() {
+	w.Helper()
+	w.keep(0, "declare", "work", "--what", "what the work items rest on", "--who", "whoever works on it", "--kind", "files", "--every", "none")
+}
+
+func TestCiteAndOpen(t *testing.T) { // INV-20
+	w := newWorld(t)
+	w.papers()
+	out, _ := w.keep(0, "put", "work", "--under", "repo/W-0012", "--refs", w.write("in/page 1.html", "first"), w.write("in/table.csv", "a,b\n"))
+	refs := strings.Split(strings.TrimSpace(out), "\n")[1:]
+	if len(refs) != 2 {
+		t.Fatalf("want two references: %q", out)
+	}
+	w.has(refs[0], "keep:work/repo/W-0012/page 1.html sha256:")
+	if got, _ := w.keep(0, "latest", refs[0]); got != "first" {
+		t.Fatalf("got %q", got)
+	}
+	// a later version does not change what the reference stands for
+	w.keep(0, "put", "work", "--under", "repo/W-0012", w.write("in/page 1.html", "second"))
+	if got, _ := w.keep(0, "latest", refs[0]); got != "first" {
+		t.Fatalf("got %q", got)
+	}
+	report := w.write("report.md", "We saw it ("+refs[0]+") and `"+refs[1]+"`.\n")
+	out, _ = w.keep(0, "check", "--refs-in", report)
+	w.has(out, "references: 2, all bytes are there")
+	w.has(first(w.keep(1, "check", "--refs-in", w.write("empty.md", "nothing here"))), "holds no reference")
+	bad := w.write("bad.md", "x\nkeep:work/page SECRETNAME.html sha256:0000000000000000\nkeep:elsewhere/a sha256:"+refs[0][len(refs[0])-16:]+"\n")
+	out, _ = w.keep(1, "check", "--refs-in", bad)
+	w.has(out, "bad.md:2: keep:work/... sha256:0000000000000000: nothing that is kept has that hash")
+	w.has(out, "references: 2, of which 1 do not hold") // the hash decides, not the name of the source
+	if strings.Contains(out, "SECRET") {
+		t.Fatalf("a name was printed: %s", out)
+	}
+	// damage is not handed on
+	kept := w.p("root/work/arrivals/000001/files/repo/W-0012/page 1.html")
+	_ = os.Chmod(kept, 0o600)
+	_ = os.WriteFile(kept, []byte("fIrst"), 0o600)
+	if got, _ := w.keep(1, "latest", refs[0]); got != "" {
+		t.Fatalf("damaged bytes were given: %q", got)
+	}
+	out, _ = w.keep(1, "check", "--refs-in", report)
+	w.has(out, "were changed")
+}
+
+func TestCiteARow(t *testing.T) { // INV-20
+	w := newWorld(t)
+	w.chat()
+	w.keep(0, "put", "chat", w.write("in/a#b.jsonl", msg(1, "2026-12-26T19:00:00Z", "one")+msg(2, "2026-12-26T19:01:00Z", "two")))
+	// the same row with its keys in another order is kept already; the reference is to the line that is kept
+	out, _ := w.keep(0, "put", "chat", "--refs", w.write("in/a#b.jsonl", msg(2, "2026-12-26T19:01:00Z", "two")))
+	ref := strings.Split(strings.TrimSpace(out), "\n")[1]
+	w.has(ref, "keep:chat/a#b#2,")
+	if got, _ := w.keep(0, "latest", ref); got != msg(2, "2026-12-26T19:01:00Z", "two") {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestWhereItCameFrom(t *testing.T) { // INV-21
+	w := newWorld(t)
+	w.papers()
+	t.Setenv("KEEP_BY", "tester")
+	value := strings.Repeat("z9", 24)
+	w.keep(0, "put", "work", "--note", "from=https://me:"+value+"@example.org/doc?id=7&access_token=abc&x="+value+"#"+value, "--note", "for=W-0012", w.write("in/a.pdf", "1"))
+	b, err := os.ReadFile(w.p("root/work/arrivals/000001/record.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), value) || strings.Contains(string(b), "abc") {
+		t.Fatalf("a login was written down: %s", b)
+	}
+	var r struct {
+		Format               int
+		By, Program, Machine string
+		Declaration          string
+		Notes                map[string]string
+		Set                  []struct{ Origin string }
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Format != 1 || r.By != "tester" || !strings.HasPrefix(r.Program, "keep ") || r.Machine == "" || !strings.Contains(r.Declaration, "whoever works on it") ||
+		r.Notes["from"] != "https://example.org/doc?id=7" || r.Notes["for"] != "W-0012" || !strings.HasSuffix(r.Set[0].Origin, "/in/a.pdf") {
+		t.Fatalf("%+v", r)
+	}
+	// the declaration is written again only when it changed
+	w.keep(0, "put", "work", w.write("in/b.pdf", "2"))
+	w.edit("work", "void:\n  - {arrival: 1, why: a trial}\n")
+	w.keep(0, "put", "work", w.write("in/c.pdf", "3"))
+	for n, want := range map[string]bool{"000002": false, "000003": true} {
+		b, _ := os.ReadFile(w.p("root/work/arrivals/" + n + "/record.json"))
+		if strings.Contains(string(b), `"declaration"`) != want {
+			t.Fatalf("arrival %s: %s", n, b)
+		}
+	}
+	for _, bad := range []string{"from", "=x", "From=x", "token=" + value, "from="} {
+		w.keep(2, "put", "work", "--note", bad, w.write("in/d.pdf", "4"))
+	}
+	for _, bad := range []string{"/abs", "../up", ".", "a/../.."} {
+		w.keep(2, "put", "work", "--under", bad, w.write("in/d.pdf", "4"))
+	}
+}
+
+func TestFolderAndSince(t *testing.T) { // INV-22
+	w := newWorld(t)
+	w.papers()
+	w.chat()
+	for i, id := range []string{"W-1", "W-2", "W-1", "W-10"} {
+		w.keep(0, "put", "work", "--under", id, w.write("in/"+string(rune('a'+i))+".txt", id+string(rune('a'+i))))
+	}
+	if out, _ := w.keep(0, "latest", "work", "W-1/"); out != "W-1/a.txt\nW-1/c.txt\n" {
+		t.Fatalf("got %q", out)
+	}
+	w.keep(0, "latest", "work", "W-1/", "--to", w.p("out"))
+	if m := tree(t, w.p("out")); len(m) != 2 {
+		t.Fatalf("%v", m)
+	}
+	w.keep(1, "latest", "work", "W-3/")
+	out, e := w.keep(0, "latest", "work", "--since", "2", "--json")
+	w.has(e, "up to arrival 4")
+	if strings.Count(out, "\n") != 2 || strings.Contains(out, "W-2/") {
+		t.Fatalf("got %s", out)
+	}
+	w.keep(2, "latest", "work", "--since", "9")
+	w.keep(0, "put", "chat", w.write("in/x.jsonl", msg(1, "2026-12-26T18:00:00Z", "one")))
+	w.keep(0, "put", "chat", w.write("in/x.jsonl", msg(1, "2026-12-26T18:00:00Z", "one")+msg(2, "2026-12-26T19:00:00Z", "two")))
+	if out, _ := w.keep(0, "latest", "chat", "x", "--since", "1"); out != msg(2, "2026-12-26T19:00:00Z", "two") {
+		t.Fatalf("got %q", out)
+	}
+	if out, _ := w.keep(0, "latest", "chat", "--since", "2"); out != "" {
+		t.Fatalf("got %q", out)
+	}
+}
+
+func first(a, _ string) string { return a }

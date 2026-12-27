@@ -164,6 +164,21 @@ func seenPath(object string) string { return "seen/" + object + ".txt" }
 
 func (r row) mark() string { return hash(r.line)[:16] }
 
+// name is the id as a person would write it: several fields joined with commas.
+func (r row) name(fields []string) string {
+	var m map[string]json.RawMessage
+	_ = json.Unmarshal(r.line, &m)
+	var out []string
+	for _, f := range fields {
+		var t string
+		if json.Unmarshal(m[f], &t) != nil {
+			t = string(m[f])
+		}
+		out = append(out, t)
+	}
+	return strings.Join(out, ",")
+}
+
 // objects lists what a rows source holds.
 func objects(all []*arrival) (out []string) {
 	seen := map[string]bool{}
@@ -236,8 +251,8 @@ func (s *Source) history(all []*arrival, object string, strict bool) (out []read
 
 // sift splits what was handed over into lines to store and marks of lines that are kept already.
 // When one item comes twice in different words, the marks are the whole hand-over in its order,
-// new lines too, because the last one is the current one.
-func sift(past []reading, bytesOf map[string]row, handed []row) (add []row, again []string, versions, twice int) {
+// new lines too, because the last one is the current one. order is the mark of each line handed over.
+func sift(past []reading, bytesOf map[string]row, handed []row) (add []row, again, order []string, versions, twice int) {
 	key := func(r row) string { return r.id + "\x00" + r.same }
 	kept := map[string]string{} // id and wording -> mark
 	for m, r := range bytesOf {
@@ -250,7 +265,6 @@ func sift(past []reading, bytesOf map[string]row, handed []row) (add []row, agai
 		}
 	}
 	marks := map[string]string{}
-	var order []string
 	for _, r := range handed {
 		m, old := kept[key(r)]
 		if _, done := marks[key(r)]; !done {
@@ -273,7 +287,7 @@ func sift(past []reading, bytesOf map[string]row, handed []row) (add []row, agai
 	if len(add) == 0 {
 		twice = 0 // said when those lines first came
 	}
-	return add, again, versions, twice
+	return add, again, order, versions, twice
 }
 
 // differing counts the ids that stand for rows in different words.

@@ -92,6 +92,18 @@ in, says so), `folders` (files: the folders handed over, also empty ones),
 `shrunk`), `sums` (hash of `SHA256SUMS`),
 `previous` (hash of the record before it).
 
+Since 0.3.0 it also says where things came from, because nobody can find that out
+later: `format` (1), `program` (name and version), `machine`, `by` (`--by`,
+`$KEEP_BY` or `$WORK_ACTOR`), `notes` (`--note key=value`; use `from` for an
+address, `for` for a work item), `declaration` (the text of `source.yaml`, when it
+is not the one an earlier arrival wrote down), and in `set`, for new bytes,
+`origin` (the path they were read from) and `downloaded_from` (the addresses macOS
+noted on the file). Addresses lose what may be a login: a name before the host,
+what follows `#`, and parameters that are long or sound like one. An arrival
+without these fields is from an older program and means the same. A reader passes
+over fields it does not know. One source is written by one machine: numbers and
+hashes of two cannot be joined.
+
 ## Pointing at something kept
 
 A note, a table or another source that speaks of something kept gives its name and
@@ -129,8 +141,11 @@ a backslash or a line break in it is printed escaped, after a backslash.) No row
 Try again with `''` for `'v1'`, because an id can be written in another way, and with
 `*.jsonl`, because the object can have a new name; every row is then tried, which
 takes minutes. The example is a file with the one line `first edition` and a line
-break, and the row `{"id":"v1","title":"Café \"one\"","n":1.0}`. To make a reference,
-hash what `keep latest` gives.
+break, and the row `{"id":"v1","title":"Café \"one\"","n":1.0}`.
+
+`keep put ... --refs` prints these lines, `keep latest '<the line>'` gives the bytes,
+and `keep check --refs-in report.md` opens all of them in a text. The commands above
+are for a day without `keep`.
 
 More than one line with the same whole hash is the same bytes stored more than
 once, and any of them will do. Two different whole hashes, or no line after all of

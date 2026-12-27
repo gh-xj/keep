@@ -177,6 +177,8 @@ type Home struct {
 	Root  string // where a source goes when declare is not told
 	State string // when large files were last read; can be thrown away
 	Now   func() time.Time
+
+	Program string // name and version, written into each arrival
 }
 
 func NewHome() (*Home, error) {

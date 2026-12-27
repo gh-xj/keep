@@ -101,7 +101,7 @@ is a problem, not an absence, and so is one on a disk that is not attached.
 **INV-15  Nothing private is printed.** Output holds source names, dates, counts
 and arrival numbers. File and object names often carry a person's name, so they
 are not printed, with two exceptions: a refused `put` names the file that caused
-it to whoever handed it over, and `latest` gives what was asked for.
+it to whoever handed it over, and `latest` and `put --refs` give what was asked for.
 *Test:* marked strings in content and in file names, searched for in all output.
 
 **INV-16  The same problem is the same line.** `check` prints one line per
@@ -130,3 +130,19 @@ broken `git`.
 **INV-19  Offline and nameless.** No network package is linked in, and no source
 is named in the code.
 *Test:* the import list; a search for the declared source names.
+
+## Citing
+
+**INV-20  A reference stays good, or says that it is not.** It stands for the bytes
+it was made for, whatever came in under that name since. Bytes that are gone or
+changed are never given; a text without any reference is not called fine.
+*Test:* a newer version, a damaged file, another source name, an empty report.
+
+**INV-21  Where it came from is written down at once.** Each arrival says who
+handed it over, with which program, on which machine, and under which declaration;
+new files say where they lay. No login is written down with it.
+*Test:* an address with a login in every place that can hold one.
+
+**INV-22  What is new since last time can be asked for.** `latest --since N` leaves
+out nothing that came in after arrival N, and says which number to give next.
+*Test:* a new file, a new version, a new row, and nothing new.

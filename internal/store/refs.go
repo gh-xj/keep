@@ -1,0 +1,190 @@
+package store
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// A reference is the line by which something kept is cited: see docs/format.md. The hash decides,
+// the source and the name say where to look first.
+var refRule = regexp.MustCompile(`keep:([a-z0-9][a-z0-9-]*)/([^\n]*?) sha256:([0-9a-f]{16,64})\b`)
+
+type Ref struct {
+	Source, Name, Sum string
+	Line              int
+}
+
+func ParseRef(text string) (Ref, bool) {
+	m := refRule.FindStringSubmatch(text)
+	if m == nil {
+		return Ref{}, false
+	}
+	return Ref{Source: m[1], Name: m[2], Sum: m[3]}, true
+}
+
+// RefsIn gives the references in a text file.
+func RefsIn(file string) (out []Ref, err error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	r := bufio.NewReader(f)
+	for n := 1; ; n++ {
+		l, err := r.ReadString('\n')
+		for _, m := range refRule.FindAllStringSubmatch(l, -1) {
+			out = append(out, Ref{m[1], m[2], m[3], n})
+		}
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+// ErrNoBytes says that no kept bytes have that hash.
+var ErrNoBytes = errors.New("nothing that is kept has that hash")
+
+// Finder opens references. It remembers what it hashed, so a report with many of them is read once.
+type Finder struct {
+	home   *Home
+	loaded map[string]*shelf
+}
+
+type shelf struct {
+	source *Source
+	all    []*arrival
+	files  map[string][]string // first 16 characters of the hash -> arrival/path
+	rows   map[string][][]byte // the same for rows, for the objects read so far
+	read   map[string]bool
+}
+
+func (h *Home) Finder() *Finder { return &Finder{h, map[string]*shelf{}} }
+
+func (f *Finder) shelf(name string) (*shelf, error) {
+	if s, ok := f.loaded[name]; ok {
+		return s, nil
+	}
+	src, err := f.home.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	all, _, err := src.load()
+	if err != nil {
+		return nil, err
+	}
+	s := &shelf{src, all, map[string][]string{}, map[string][][]byte{}, map[string]bool{}}
+	for _, a := range all {
+		for p, sum := range a.sums {
+			if src.Kind == Files && len(sum) == 64 {
+				s.files[sum[:16]] = append(s.files[sum[:16]], number(a.Arrival)+"/"+p)
+			}
+		}
+	}
+	f.loaded[name] = s
+	return s, nil
+}
+
+func (s *shelf) readRows(object string) {
+	if s.read[object] {
+		return
+	}
+	s.read[object] = true
+	for _, a := range s.all {
+		if _, ok := a.sums[rowsPath(object)]; !ok {
+			continue
+		}
+		b, err := a.readKept(rowsPath(object))
+		if err != nil {
+			continue // check says so; here it is bytes that are not there
+		}
+		for _, l := range bytes.Split(b, []byte{'\n'}) {
+			if len(bytes.TrimSpace(l)) > 0 {
+				k := hash(l)[:16]
+				s.rows[k] = append(s.rows[k], l)
+			}
+		}
+	}
+}
+
+// Open writes the bytes a reference stands for. Nothing is written unless they are the right ones.
+func (f *Finder) Open(r Ref, w io.Writer) error {
+	names, err := f.home.Names()
+	if err != nil {
+		return err
+	}
+	var last error
+	for i, n := range append([]string{r.Source}, names...) {
+		if i > 0 && n == r.Source {
+			continue
+		}
+		s, err := f.shelf(n)
+		if err != nil {
+			if i == 0 {
+				last = err
+			}
+			continue
+		}
+		if err := s.open(r, w); err == nil {
+			return nil
+		} else if !errors.Is(err, ErrNoBytes) {
+			last = err
+		}
+	}
+	var gone ErrUndeclared
+	if last != nil && !errors.As(last, &gone) {
+		return last
+	}
+	return ErrNoBytes
+}
+
+func (s *shelf) open(r Ref, w io.Writer) error {
+	if s.source.Kind == Rows {
+		for i := len(r.Name); i > 0 && s.rows[r.Sum[:16]] == nil; i = strings.LastIndexByte(r.Name[:i], '#') { // both may hold a #
+			s.readRows(r.Name[:i])
+		}
+		if s.rows[r.Sum[:16]] == nil && s.source.Name == r.Source { // the object may have another name by now
+			for _, o := range objects(s.all) {
+				s.readRows(o)
+			}
+		}
+		for _, l := range s.rows[r.Sum[:16]] {
+			if strings.HasPrefix(hash(l), r.Sum) {
+				_, err := w.Write(append(l[:len(l):len(l)], '\n'))
+				return err
+			}
+		}
+		return ErrNoBytes
+	}
+	bad := false
+	for _, at := range s.files[r.Sum[:16]] {
+		p := filepath.Join(s.source.arrivalsDir(), filepath.FromSlash(at))
+		if sum, err := hashFile(p); err != nil || !strings.HasPrefix(sum, r.Sum) {
+			bad = true
+			continue
+		}
+		if w == io.Discard {
+			return nil
+		}
+		k, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer k.Close()
+		_, err = io.Copy(w, k)
+		return err
+	}
+	if bad {
+		return fmt.Errorf("%s keeps it, but its bytes are missing or were changed; run keep check %s", s.source.Name, s.source.Name)
+	}
+	return ErrNoBytes
+}

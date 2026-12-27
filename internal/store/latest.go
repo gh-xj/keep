@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // shrink is one event: a file that came back small, and stayed so for as long as it was handed over
@@ -73,15 +74,42 @@ func (s *Source) current(all []*arrival) map[string]kept {
 	return now
 }
 
+// LatestOptions says what of a source is wanted; nothing given means the list of what there is.
+type LatestOptions struct {
+	Object string // one file or object, or with a / at its end everything in that folder
+	To     string // an empty folder that gets it all
+	Since  int    // only what came in, or came in a newer version, after this arrival
+}
+
+// Entry is one file or object in the list of what there is.
+type Entry struct {
+	Name       string            `json:"name"`
+	Ref        string            `json:"ref,omitempty"`
+	Bytes      int64             `json:"bytes,omitempty"`
+	Modified   *time.Time        `json:"modified,omitempty"`
+	Arrival    int               `json:"arrival"` // the newest one that brought something of it
+	Taken      time.Time         `json:"taken"`
+	By         string            `json:"by,omitempty"`
+	Notes      map[string]string `json:"notes,omitempty"`
+	Origin     string            `json:"origin,omitempty"`
+	Downloaded []string          `json:"downloaded_from,omitempty"`
+}
+
 type Latest struct {
+	List           []Entry
+	Newest         int // the newest arrival; give it to Since next time
 	Objects, Items int
 	Left           int // lines that are not JSON, which a reader cannot use
 	Passed         int // files whose newest version is doubtful, so an older one was given
 }
 
 // Latest gives the current state of a source: one object to w, everything into an empty folder,
-// or, with neither, the names of what there is.
-func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error) {
+// or, with neither, the list of what there is.
+func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err error) {
+	object, folder, to := o.Object, "", o.To
+	if strings.HasSuffix(object, "/") {
+		object, folder = "", object
+	}
 	s, err := h.Open(name)
 	if err != nil {
 		return l, err
@@ -106,6 +134,13 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 		if err := os.MkdirAll(to, 0o700); err != nil {
 			return l, err
 		}
+	}
+	l.Newest = s.lastNumber
+	if len(all) > 0 {
+		l.Newest = max(l.Newest, all[len(all)-1].Arrival)
+	}
+	if o.Since < 0 || o.Since > l.Newest {
+		return l, ErrUsage{fmt.Sprintf("--since %d: the newest arrival is %d", o.Since, l.Newest)}
 	}
 	put := func(name string, from io.Reader) error {
 		if to == "" {
@@ -143,15 +178,28 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 		sort.Strings(paths)
 		for _, path := range paths {
 			m := now[path]
-			if list {
-				fmt.Fprintln(w, path)
-				continue
-			}
-			if object != "" && path != object {
+			n, p, _ := strings.Cut(m.At, "/")
+			if object != "" && path != object || !strings.HasPrefix(path, folder) {
 				continue
 			}
 			found = true
-			n, p, _ := strings.Cut(m.At, "/")
+			came := at[n]
+			if came != nil && came.Arrival <= o.Since {
+				continue
+			}
+			if list {
+				e := Entry{Name: path, Ref: reference(s.Name, path, m.SHA256), Bytes: m.Bytes, Modified: &m.Modified}
+				if came != nil {
+					e.Arrival, e.Taken, e.By, e.Notes = came.Arrival, came.Taken, came.By, came.Notes
+					for _, x := range came.Set {
+						if x.At == m.At && x.Origin != "" {
+							e.Origin, e.Downloaded = x.Origin, x.Loaded
+						}
+					}
+				}
+				l.List = append(l.List, e)
+				continue
+			}
 			if at[n] == nil || at[n].sums[p] != m.SHA256 {
 				return l, errors.New("a kept file is missing or was changed; run keep check")
 			}
@@ -164,15 +212,25 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 			}
 		}
 	} else {
+		since := o.Since
 		for _, o := range objects(all) {
-			if list {
-				fmt.Fprintln(w, o)
-				continue
-			}
-			if object != "" && o != object {
+			if object != "" && o != object || !strings.HasPrefix(o, folder) {
 				continue
 			}
 			found = true
+			e := Entry{Name: o}
+			for _, a := range all {
+				if a.sums[rowsPath(o)] != "" && !a.void {
+					e.Arrival, e.Taken, e.By, e.Notes = a.Arrival, a.Taken, a.By, a.Notes
+				}
+			}
+			if e.Arrival <= since {
+				continue
+			}
+			if list {
+				l.List = append(l.List, e)
+				continue
+			}
 			past, _, lost, err := s.history(all, o, true)
 			if err != nil {
 				return l, err
@@ -181,6 +239,17 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 				return l, errors.New("rows that were seen again are no longer there; run keep check")
 			}
 			rows, left := currentRows(past)
+			if since > 0 {
+				before := map[string]bool{}
+				for _, a := range all {
+					if b, err := a.readKept(rowsPath(o)); a.Arrival <= since && err == nil {
+						for _, x := range bytes.Split(b, []byte{'\n'}) {
+							before[string(x)] = true
+						}
+					}
+				}
+				rows = slices.DeleteFunc(rows, func(r row) bool { return before[string(r.line)] })
+			}
 			var b []byte
 			for _, r := range rows {
 				b = append(append(b, r.line...), '\n')
@@ -193,7 +262,8 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 			l.Left += left
 		}
 	}
-	if object != "" && !found {
+	if o.Object != "" && !found {
+		object = o.Object
 		return l, fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is", s.Name, object, s.Name)
 	}
 	return l, nil

@@ -27,6 +27,8 @@ type Member struct {
 	SHA256   string    `json:"sha256"`
 	Bytes    int64     `json:"bytes"`
 	Shrunk   bool      `json:"shrunk,omitempty"`
+	Origin   string    `json:"origin,omitempty"`          // new bytes: the path they were read from
+	Loaded   []string  `json:"downloaded_from,omitempty"` // and the addresses macOS noted on the file
 }
 
 type Doubt struct {
@@ -62,6 +64,15 @@ type Record struct {
 	Set      []Member  `json:"set,omitempty"`
 	Sums     string    `json:"sums"`
 	Previous string    `json:"previous,omitempty"`
+
+	Format      int               `json:"format,omitempty"` // 1; missing before 0.3.0, which wrote the same without the fields below
+	By          string            `json:"by,omitempty"`
+	Program     string            `json:"program,omitempty"`
+	Machine     string            `json:"machine,omitempty"`
+	Notes       map[string]string `json:"notes,omitempty"`
+	Declaration string            `json:"declaration,omitempty"` // source.yaml as it was, when it was not the one before
+
+	Refs []string `json:"-"` // how to cite what was handed over
 }
 
 type arrival struct {
