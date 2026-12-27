@@ -1,0 +1,36 @@
+# keep
+
+Source of `keep`: one door for data that comes in from outside. One Go binary,
+no service, no index. The contract is on disk, not in the flags.
+
+Read before changing anything: [`docs/core-belief.md`](docs/core-belief.md)
+(what it is), [`docs/anti-patterns.md`](docs/anti-patterns.md) (NO-1 to NO-10,
+cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test),
+[`docs/format.md`](docs/format.md) (what is on disk).
+
+## Where things are
+
+- `internal/cli/cli.go`: five verbs, all output, exit codes (0 fine, 1 refused or
+  a problem, 2 not understood, 3 stored but marked).
+- `internal/store/source.go`: `source.yaml`, the list of sources, `declare`.
+- `internal/store/put.go`: one arrival, from files handed over to one rename.
+- `internal/store/rows.go`: when two rows are the same item, and what is new.
+- `internal/store/door.go`: credential fields, plain text in git.
+- `internal/store/latest.go`: the only place that merges versions.
+- `internal/store/check.go`: everything `check` can say.
+- `internal/store/arrival.go`, `times.go`: records, `SHA256SUMS`, spans, periods.
+
+## Rules for changes
+
+- Nothing under `arrivals/` is opened for writing. The only removals in the code
+  are inside `.incoming/`, which never holds a finished arrival.
+- A problem is one line, without a name of a file or object, and it changes only
+  when the problem does.
+- No source is named in the code. What differs is declared.
+- Old arrivals must stay readable. A new field in `record.json` is optional.
+- Real data never becomes a test. Tests make up their rows.
+
+## Verify
+
+`task ci` (about 20 s, parts run side by side). Commit only when it exits 0.
+Private repository: do not push, publish or create a remote without xj.
