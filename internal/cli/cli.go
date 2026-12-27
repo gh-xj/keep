@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -208,13 +209,17 @@ func (c *latestCmd) gone(g *cli) error {
 }
 
 type lsCmd struct {
-	JSON bool `name:"json" help:"One JSON object per source and line, the same as check --json. docs/format.md lists its fields."`
+	Sources []string `arg:"" optional:"" name:"source" help:"Default: every declared source."`
+	JSON    bool     `name:"json" help:"One JSON object per source and line, the same as check --json. docs/format.md lists its fields."`
 }
 
 func (c *lsCmd) Run(g *cli) error {
-	rs, err := g.home.Overview()
+	rs, err := g.home.Overview(c.Sources)
 	if err != nil {
 		return err
+	}
+	if len(c.Sources) > 0 && slices.ContainsFunc(rs, func(r *store.Report) bool { return r.Blind }) {
+		g.code = exitUnreached // it was asked for by name
 	}
 	if c.JSON {
 		return g.reports(rs)

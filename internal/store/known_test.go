@@ -30,7 +30,7 @@ func TestListAfterAReaderFoundDamage(t *testing.T) { // INV-27
 		}
 		problems := func(want int) {
 			t.Helper()
-			rs, err := h.Overview()
+			rs, err := h.Overview(nil)
 			if err != nil {
 				t.Fatal(err)
 			}

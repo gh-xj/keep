@@ -64,9 +64,9 @@ func (h *Home) mark(name string) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-// Overview gives every source as the last check found it, and checks those that are not as they were then.
-func (h *Home) Overview() ([]*Report, error) {
-	return h.each(nil, 4, func(name string) *Report {
+// Overview gives the sources, all when none is named, as the last check found it, and checks those that are not as they were then.
+func (h *Home) Overview(names []string) ([]*Report, error) {
+	return h.each(names, 4, func(name string) *Report {
 		if r := h.known(name); r != nil {
 			return r
 		}

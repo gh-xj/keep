@@ -13,7 +13,7 @@ For programs and agents that ask before they fetch.
   too**: it is given when one source could not be looked at, and the others were.
 - `ls` takes under a second instead of 40: it gives what the last check of a source
   found, with the date in `CHECKED`, while every file there is the very same one, and
-  reads the others again. `check` reads everything as before.
+  reads the others again. `check` reads everything as before. `ls SOURCE` lists only that.
 - `due` in `source.yaml`, and `declare --due`: how long after the end of a period the
   next one may take to arrive, apart from how often somebody looks. Without it nothing
   changes. keep 0.3.0 and older refuse a source that has a `due`; they read all others.

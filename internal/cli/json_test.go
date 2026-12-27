@@ -131,7 +131,7 @@ func TestExitCodes(t *testing.T) {
 		want int
 		args string
 	}{
-		{0, "ls"}, {1, "check"}, {1, "check bank chat"}, {4, "check nobody"}, {4, "check bank nobody"},
+		{0, "ls"}, {1, "check"}, {1, "check bank chat"}, {4, "check nobody"}, {4, "check bank nobody"}, {0, "ls bank"}, {4, "ls bank nobody"},
 		{4, "put nobody " + x}, {2, "put bank " + x}, {1, "put chat " + x}, {4, "latest nobody"}, {4, "latest bank nothing"}, {0, "latest bank"}, {2, "latest"},
 	} {
 		w.keep(c.want, strings.Fields(c.args)...)
@@ -152,6 +152,9 @@ func TestExitCodes(t *testing.T) {
 	w.keep(4, "check", "bank")
 	w.keep(4, "put", "bank", x, "--covers", "none")
 	w.keep(0, "ls")
+	if out, _ := w.keep(0, "ls", "chat"); strings.Count(out, "\n") != 2 || !strings.Contains(out, "\nchat ") {
+		t.Errorf("ls chat: %s", out)
+	}
 	w.write("cfg/sources.yaml", "a list\n- that: is none")
 	for _, args := range []string{"ls", "check", "check chat", "put chat --nothing", "latest chat", "declare new --what w --who w --kind files --every none"} {
 		w.keep(4, strings.Fields(args)...)
