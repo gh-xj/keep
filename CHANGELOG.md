@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 — 2026-12-27
 
 - When several `ls` run at once, one of them reads a changed source again and the others
   wait for it.
