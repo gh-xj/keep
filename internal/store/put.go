@@ -160,7 +160,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if o.Nothing && len(o.Paths) > 0 {
 		return nil, ErrUsage{"--nothing says there was nothing to hand over, but files were given"}
 	}
-	if s.Kind == Files && !o.Nothing && o.Covers == "" {
+	if s.Kind == Files && !o.Nothing && o.Covers == "" && s.Every != "none" && len(o.Paths) > 0 {
 		return nil, ErrUsage{"which period does this cover? Add --covers 2026-03 or --covers 2026-03-05..2026-03-31, or --covers none if it has no period. Missing months are found by it"}
 	}
 	if o.Covers == "none" {
@@ -467,6 +467,9 @@ func (s *Source) stageFiles(r *Record, all []*arrival, in []input, stage string,
 	small, clash := 0, 0
 	for i, m := range r.Set {
 		was, ok := now[m.Path]
+		if ok && was.SHA256 != m.SHA256 {
+			r.Versions++
+		}
 		if ok && m.Bytes*2 < was.Bytes {
 			r.Set[i].Shrunk = true
 			small++

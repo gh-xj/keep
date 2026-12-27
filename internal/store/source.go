@@ -80,7 +80,12 @@ func (s *Source) validate() (err error) {
 	if !nameRule.MatchString(s.Name) {
 		return fmt.Errorf("the name %q can only hold a-z, 0-9 and -", s.Name)
 	}
-	if err = errors.Join(miss("what", s.What), miss("who", s.Who), miss("every", s.Every), miss("zone", s.Zone)); err != nil {
+	err = errors.Join(miss("what", s.What), miss("who", s.Who), miss("every", s.Every), miss("zone", s.Zone))
+	if s.Kind == Rows {
+		err = errors.Join(err, miss("id (the fields that make two rows the same item)", strings.Join(s.ID, "")),
+			miss("time (the field that says when an item happened)", s.Time), miss("quiet (the longest silence that is still normal, or none)", s.Quiet))
+	}
+	if err != nil {
 		return err
 	}
 	if s.Loc, err = time.LoadLocation(s.Zone); err != nil {
@@ -96,11 +101,8 @@ func (s *Source) validate() (err error) {
 	}
 	switch s.Kind {
 	case Rows:
-		if len(s.ID) == 0 || s.Time == "" {
-			return errors.New("a rows source needs id (the fields that make two rows the same item) and time (the field that says when)")
-		}
 		if _, _, err = ParseSpan(s.Quiet); err != nil {
-			return fmt.Errorf("a rows source needs quiet, its longest normal silence: %w", err)
+			return fmt.Errorf("quiet: %w", err)
 		}
 	case Files:
 		if len(s.ID) > 0 || s.Time != "" || s.Quiet != "" {
@@ -229,10 +231,10 @@ type ErrUndeclared struct{ Name, Known string }
 
 func (e ErrUndeclared) Error() string {
 	return fmt.Sprintf(`no source is called %q. Nothing was stored. Known: %s
-Declare it once, then put again:
-  keep declare %s --kind files --what "monthly statements" --who "finance" --every 31d
-  keep declare %s --kind rows --id id --time timestamp --what "chat messages" --who "people" --every 1d --quiet 30h
-files is an export, a statement or a folder that comes again from time to time; rows is something that keeps growing, one JSON object per line.`, e.Name, e.Known, e.Name, e.Name)
+Declare it once, with your own words for the capitals, then put again:
+  keep declare %s --kind files --what WHAT-IT-IS --who WHO-FETCHES-IT --every HOW-OFTEN
+  keep declare %s --kind rows --what WHAT-IT-IS --who WHO-FETCHES-IT --every HOW-OFTEN --quiet LONGEST-NORMAL-SILENCE --id FIELDS --time FIELD
+files is an export, a statement or a folder that comes again from time to time; rows is something that keeps growing, one JSON object per line. Lengths of time look like 30h, 1d or 31d; none if nothing is expected.`, e.Name, e.Known, e.Name, e.Name)
 }
 
 // Open reads the declaration of one source.

@@ -30,7 +30,15 @@ knows which version is current.
      list if it has one: `keep` cannot see one chat that goes missing;
    - `--nothing` when it looked and there was nothing.
    Pass the exit code on. 1 and 2: nothing was stored. 3: stored, look at it.
-5. Break it once on purpose, on a copy, and see `keep check` ring.
+5. Break it once on purpose and see `keep check` ring. For that, set `KEEP_SOURCES`
+   (a file) and `KEEP_ROOT` (a folder) to a scratch place; `KEEP_NOW` pretends it
+   is another day.
+
+## One thing worth keeping that belongs to no source
+
+`keep put inbox FILE`, under a name that says what it is. Storage is cheap here
+and xj wants it kept: when in doubt, put it in. When the third of its kind
+arrives, declare a source for it.
 
 ## When check rings
 

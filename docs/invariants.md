@@ -105,7 +105,7 @@ can ring on new lines only, so an old hole does not cover a new one.
 
 **INV-17  Listed credential fields are refused.** An arrival with a field on the
 list (token, cookie, password and the like) is refused whole; the field is
-named, the value is not. A field with another name, or a token pasted into the
+named, the value is not. A value under eight characters, a field with another name, or a token pasted into the
 text of a chat, gets through: the list lowers the risk and proves nothing.
 *Test:* one per listed field, and a chat message that merely talks about a
 password, which must be stored.

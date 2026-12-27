@@ -13,6 +13,9 @@ and only a person or an agent edits `source.yaml`.
 <folder>/.last                         number and record hash of the newest arrival
 ```
 
+`KEEP_SOURCES` (a file) and `KEEP_ROOT` (a folder) put the list and the default
+folder elsewhere, for trying things out; `KEEP_NOW` pretends it is another moment.
+
 An arrival is one folder. It is built under `<folder>/.incoming/` and moved into
 place with one rename, so it is there whole or not at all. Numbers go up by one,
 so a missing arrival shows. Files are read-only, and nothing in `arrivals/` is
@@ -41,7 +44,8 @@ Hand over what is new plus some overlap, not everything every day.
 **files**: an export, a statement, or a folder of system files that comes again
 from time to time. Only files with new bytes are stored; the record lists every
 file handed over and says in which arrival its bytes are. Each one says which
-period it covers (or `none`), and missing months are found by that.
+period it covers (or `none`), and missing months are found by that. A source with
+`every: none` expects nothing, so there it can be left out.
 
 ## source.yaml
 

@@ -291,7 +291,7 @@ func TestSetStaysWhole(t *testing.T) { // INV-9
 	w.keep(0, "put", "bank", "--covers", "none", w.p("in/s"))
 	w.write("in/s/f3", "changed body")
 	out, _ := w.keep(0, "put", "bank", "--covers", "none", w.p("in/s"))
-	w.has(out, "1 new files, 6 already kept")
+	w.has(out, "1 new files (1 are new versions), 6 already kept")
 	w.keep(0, "latest", "bank", "--to", w.p("out"))
 	got, _ := filepath.Glob(w.p("out/s/*"))
 	if b, _ := os.ReadFile(w.p("out/s/f3")); len(got) != 7 || string(b) != "changed body" {

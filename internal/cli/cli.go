@@ -15,7 +15,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.1.0"
+var version = "0.1.1"
 
 const (
 	exitOK = iota
@@ -64,7 +64,7 @@ func (c *declareCmd) Run(g *cli) error {
 type putCmd struct {
 	Source  string   `arg:""`
 	Paths   []string `arg:"" optional:"" name:"path" help:"Files or folders. For rows: one OBJECT.jsonl per chat or account, or a folder of them."`
-	Covers  string   `help:"files: the period this covers, such as 2026-03 or 2026-03-05..2026-03-31, or none. Missing months are found by it."`
+	Covers  string   `help:"files: the period this covers, such as 2026-03 or 2026-03-05..2026-03-31, or none. Missing months are found by it. Not needed for a source declared with --every none."`
 	Taken   *string  `help:"When this was read at the source, if not now. For old exports."`
 	Failed  []string `sep:"none" placeholder:"PART" help:"A part (a chat, a file) that could not be read this time; repeat for each. Needs no PATH if nothing else was read. It rings until the next put without it, which says that everything was read, also what this one missed."`
 	Partial bool     `help:"You did not look at everything, so this does not count as a look at the whole source."`
@@ -87,6 +87,9 @@ func (c *putCmd) Run(g *cli) error {
 	fmt.Fprintf(g.out, ", %d already kept", r.Handed-r.Kept)
 	if len(r.Failed) > 0 {
 		fmt.Fprintf(g.out, ", %d parts not read", len(r.Failed))
+	}
+	if r.Covers != "" && r.Kept == 0 {
+		fmt.Fprintf(g.out, "; nothing in it is new, so it does not show that %s is there", r.Covers)
 	}
 	if r.Partial {
 		fmt.Fprint(g.out, "; partial, so it does not count as a look and fills no period")

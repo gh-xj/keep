@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 — 2026-12-26
+
+- A source with `every: none` takes files without `--covers`.
+- `put` says when files that are kept already do not show that a period is there,
+  and counts new versions of files too.
+- The first-time hint has blanks instead of an example; `declare` names all that
+  is missing at once.
+
 ## 0.1.0 — 2026-12-26
 
 First version: `declare`, `put`, `latest`, `ls`, `check`.
