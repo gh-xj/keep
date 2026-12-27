@@ -4,39 +4,66 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"syscall"
 )
 
-// accepted holds the doubtful files that source.yaml says are right after all, by path and bytes.
-func (s *Source) accepted(all []*arrival) map[string]bool {
-	ok := map[string]bool{}
-	for _, a := range all {
-		for _, e := range s.Explained {
-			for _, m := range a.Set {
-				if e.Arrival == a.Arrival && m.Shrunk {
-					ok[m.key()] = true
-				}
-			}
-		}
-	}
-	return ok
+// shrink is one event: a file that came back small, and stayed so for as long as it was handed over
+// with the same bytes. Explaining one of its arrivals settles this event and no later one.
+type shrink struct {
+	sum   string
+	first int
+	fine  bool
 }
 
-func (m Member) key() string { return m.Path + "\x00" + m.SHA256 }
+type memberOf struct {
+	arrival int
+	path    string
+}
+
+func (s *Source) shrinks(all []*arrival) map[memberOf]*shrink {
+	out, open := map[memberOf]*shrink{}, map[string]*shrink{}
+	for _, a := range inOrder(all) {
+		for _, m := range a.Set {
+			if !m.Shrunk {
+				delete(open, m.Path)
+				continue
+			}
+			e := open[m.Path]
+			if e == nil || e.sum != m.SHA256 {
+				e = &shrink{sum: m.SHA256, first: a.Arrival}
+				open[m.Path] = e
+			}
+			e.fine = e.fine || s.explains(a.Arrival)
+			out[memberOf{a.Arrival, m.Path}] = e
+		}
+	}
+	return out
+}
+
+// explains says that source.yaml accepts a marked arrival.
+func (s *Source) explains(arrival int) bool {
+	return slices.ContainsFunc(s.Explained, func(e Explained) bool { return e.Arrival == arrival })
+}
+
+type kept struct {
+	Member
+	by *arrival
+}
 
 // current gives every file once, by path, as last read; a doubtful version is passed over.
 // A file that is no longer at the source is still here: that is what it was kept for.
-func (s *Source) current(all []*arrival) map[string]Member {
-	fine := s.accepted(all)
-	now := map[string]Member{}
+func (s *Source) current(all []*arrival) map[string]kept {
+	small := s.shrinks(all)
+	now := map[string]kept{}
 	for _, a := range inOrder(all) {
 		for _, m := range a.Set {
-			if !m.Shrunk || fine[m.key()] {
-				now[m.Path] = m
+			if e := small[memberOf{a.Arrival, m.Path}]; e == nil || e.fine {
+				now[m.Path] = kept{m, a}
 			}
 		}
 	}
@@ -56,17 +83,12 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 	if err != nil {
 		return l, err
 	}
-	all, _, err := s.load()
+	all, bad, err := s.load()
 	if err != nil {
 		return l, err
 	}
-	for _, a := range all {
-		if a.raw == nil && !a.void {
-			return l, fmt.Errorf("arrival %d cannot be read, so what is current is not known; run keep check", a.Arrival)
-		}
-	}
-	if n := s.edited(all); len(n) > 0 {
-		return l, fmt.Errorf("arrival %d: its record was changed, so what is current is not known; run keep check", n[0])
+	if why := s.unsure(all, bad); why != "" {
+		return l, fmt.Errorf("%s, so what is current is not known; run keep check", why)
 	}
 	if to != "" {
 		if left, err := os.ReadDir(to); err == nil && len(left) > 0 {
@@ -88,12 +110,12 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 			return err
 		}
 		p := filepath.Join(to, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-			return err
+		err := os.MkdirAll(filepath.Dir(p), 0o700)
+		if err == nil {
+			err = writeNew(p, b, 0o600)
 		}
-		err := writeNew(p, b, 0o600)
-		if errors.Is(err, fs.ErrExist) {
-			err = fmt.Errorf("two names are one name on this disk (upper and lower case, or two spellings of an accent): %s. Take them one by one; %s is not complete", name, to)
+		if err != nil && !errors.Is(err, syscall.ENOSPC) {
+			err = fmt.Errorf("%s cannot stand next to the others: two names are one name on this disk, or it was a file once and a folder later (%w). Take it by itself; %s is not complete", name, err, to)
 		}
 		return err
 	}

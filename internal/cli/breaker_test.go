@@ -104,7 +104,8 @@ func TestPartNotRead(t *testing.T) { // 6 and 7
 	sav := w.write("in/e/sav", "2")
 	w.keep(0, "put", "bank", w.p("in/e"), "--covers", "2026-01")
 	_ = os.Remove(sav)
-	w.write("in/e/chk", "3")
+	_ = os.Remove(w.p("in/e/chk"))
+	w.write("in/e/chk-2", "3")
 	w.clock("2026-03-01T20:00:00Z")
 	w.keep(0, "put", "bank", w.p("in/e"), "--covers", "2026-02", "--failed", "sav")
 	out, _ := w.keep(0, "latest", "bank", "e/sav")
@@ -115,7 +116,7 @@ func TestPartNotRead(t *testing.T) { // 6 and 7
 	w.keep(0, "put", "bank", "--nothing")
 	out, _ = w.keep(1, "check")
 	w.has(out, "no data from 2026-02-01") // February was not read whole
-	w.write("in/e/chk", "4")
+	w.write("in/e/chk-3", "4")
 	out, _ = w.keep(0, "put", "bank", w.p("in/e"), "--covers", "2026-02", "--partial")
 	w.has(out, "fills no period")
 	out, _ = w.keep(1, "check")
@@ -280,18 +281,14 @@ func TestSmallOnes(t *testing.T) {
 	w.has(out, "after a --- line")
 }
 
-func TestKilledBetweenTheRenameAndLast(t *testing.T) { // INV-4: .last one behind is an interrupted put
+func TestLastGone(t *testing.T) { // INV-5: without .last a lost newest arrival would not show, and the next put repairs it
 	w := newWorld(t)
 	w.chat()
-	one, two := w.write("in/a.jsonl", msg(1, at, "x")), w.write("in/b.jsonl", msg(2, at, "y"))
-	w.keep(0, "put", "chat", one)
+	w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, at, "x")))
 	w.remove("root/chat/.last")
-	w.keep(0, "check")
-	w.keep(0, "put", "chat", two)
-	w.keep(0, "check")
-	w.remove("root/chat/.last") // now it is more than one behind
 	out, _ := w.keep(1, "check")
 	w.has(out, ".last is gone or behind")
+	w.keep(0, "latest", "chat", "a")
 	w.keep(0, "put", "chat", "--nothing")
 	w.keep(0, "check")
 }

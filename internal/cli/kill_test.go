@@ -62,6 +62,7 @@ func TestKilledHalfway(t *testing.T) {
 			for i := range 5 {
 				_ = os.RemoveAll(home + "/root/chat/arrivals") // start over; .last would rightly report the loss
 				_ = os.Remove(home + "/root/chat/.last")
+				_ = os.RemoveAll(home + "/root/chat/.incoming")
 				c := program("put", "chat", w.p("in"))
 				c.Env = append(c.Env, "KEEP_SOURCES="+home+"/sources.yaml", "KEEP_ROOT="+home+"/root")
 				if err := c.Start(); err != nil {

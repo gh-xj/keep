@@ -17,8 +17,11 @@ An arrival is one folder. It is built under `<folder>/.incoming/` and moved into
 place with one rename, so it is there whole or not at all. Numbers go up by one,
 so a missing arrival shows. Files are read-only, and nothing in `arrivals/` is
 opened for writing again. `.last` is the one thing `keep` rewrites: nothing after
-the newest arrival vouches for it, so without `.last` its loss would not show. A
-number is never used twice. The folder may sit on any disk; the default is
+the newest arrival vouches for it, so without `.last` its loss would not show. It
+is written just before the arrival is moved into place; after a kill in between,
+the arrival is still under `.incoming/`, so an interrupted put is not taken for a
+loss. A whole folder put back from an old copy looks fine: nothing outside it
+remembers. The folder may sit on any disk; the default is
 `~/.local/share/keep/<name>`; a source kept elsewhere has a link there, so that a
 line lost from `sources.yaml` is noticed.
 
@@ -31,6 +34,8 @@ new arrival. By hand, one chat is `cat arrivals/*/files/<object>.jsonl`.
 `seen/<object>.txt` holds the first 16 characters of the SHA-256 of every kept
 line that was handed over again, one per line: 17 bytes a row. It says which
 version the source gave last, and what remains when an earlier arrival is void.
+When one item came twice in different words, it lists the whole hand-over in its
+order, new lines too: the last one is the current one.
 Hand over what is new plus some overlap, not everything every day.
 
 **files**: an export, a statement, or a folder of system files that comes again
@@ -58,7 +63,8 @@ explained:                        # one hole each; start and end as `check` prin
   - {arrival: 5, why: ...}        # or one marked arrival that is right after all
 void:                             # skipped by readers; delete the line to bring it back
   - {arrival: 3, why: ...}
-changed:                          # needed when every or quiet grows, from moves later, or id or time change
+changed:                          # needed when every or quiet grows, from moves later, or id or time change;
+                                  # from: what it was; on: the day it holds from, so earlier holes stay
   - {what: quiet, from: 30h, to: 48h, on: 2027-02-01, why: ...}
 ```
 
@@ -68,10 +74,12 @@ arrival that does not exist. `kind` cannot change; declare a new source.
 ## record.json
 
 `arrival`, `source`, `put` (when it was stored), `taken` (when the data was
-read at the source; earlier than `put` for a backfill), `declared` (the
+read at the source; earlier than `put` for a backfill; `--taken` with only a day
+means the end of it), `declared` (the
 declaration in force), `covers` (files: the period this claims), `failed`
 (parts the collector could not read), `partial` (it did not look at everything;
-such an arrival is no look and fills no period, but its data is kept and read),
+such an arrival is no look and fills no period or silence, but its data is kept
+and read), `folders` (files: the folders handed over, also empty ones),
 `handed`, `kept`, `new_versions` (counts), `doubts` (why it was marked),
 `set` (files: `path`, `modified`, `at`, `sha256`, `bytes`,
 `shrunk`), `sums` (hash of `SHA256SUMS`),
@@ -79,37 +87,50 @@ such an arrival is no look and fills no period, but its data is kept and read),
 
 ## Rules a reader would otherwise have to know
 
-- Two rows with the same `id` are one item. The one read last at the source
-  (`taken`, then arrival number) is the current one.
+- Two rows with the same `id` are one item. The one read last at the source is
+  the current one. Arrivals without `--taken` follow each other as they were
+  stored, whatever the clock said; one with `--taken` goes where its time puts it.
+- An arrival stored later than now is marked: the clock was wrong.
 - Rows are read by today's `id` and `time`; a row that lacks those fields is read
   by the ones it arrived under. A time without an offset is in the zone its
   arrival recorded.
 - Two spellings of one id are one id: `"\u00e9"` and `"é"`, `7` and `7.0`.
 - Void arrivals do not count, for reading or for holes.
 - A part in `failed` rings until the next arrival without it: that one says that
-  everything was read. An arrival with a failed part fills no period.
+  everything was read. In a backfill it is a mark instead, because later arrivals
+  say nothing about old data. An arrival with a failed part fills no period.
+- When an arrival is missing or cannot be read, nobody can say what is current,
+  and `latest` refuses. Put it back from a copy, or say with `void` that it is lost.
+- A void arrival is still looked after; damage to it is a note, not a problem.
 - A row that is not valid JSON or lacks an `id` or `time` field is kept, marked
   in `doubts`, and its bytes are its identity.
 - Two files with the same path are one file. The one read last is the current
   one. A file that is no longer at the source is still current.
 - `covers` counts only when the arrival brought something new: the same
   statement handed over as another month does not fill that month.
-- For files, a gap of more than a day between two periods is a hole. The last
-  stretch may also last as long as `every`, because the statement of a month
-  comes after the month.
+- For files, a whole day between two periods is a hole. The last stretch may also
+  last as long as `every` and a day, because the statement of a month comes after
+  the month.
+- The same name for two periods that do not touch (`activity.csv` every month) is
+  marked: only the newest could be read back. Rename it and hand it over again.
 - A file that comes back at less than half its size is kept and marked; readers
-  get the version before it until `explained` names the arrival. A folder that
-  comes back with less than half its files is marked too; its other files are
-  still there for readers.
+  get the version before it until `explained` names the arrival. That holds for
+  as long as it stays that small, not for the next time. A folder that comes back
+  with less than half its files, or empty, is marked too, inner folders from four
+  files on; its other files are still there for readers. A backfill is not
+  compared: older is often smaller.
 - A hole is one of the whole source. A chat that goes missing while the others go
   on does not ring, because most chats are silent for weeks; the collector has to
   hand it over as `failed`. What must ring alone is a source of its own.
+- `every` is about now: a long time without a look rings until the next look. What
+  the source dropped meanwhile shows only as a hole.
 - An arrival in which every file is empty is refused: a broken collector looks
   like that. A look that found nothing is said with `--nothing`.
 - A source that has ended gets `every: none` and, for rows, `quiet: none`, with
   their `changed` lines. Nothing is removed.
 - With `every: none` nobody has to look, and a stretch missing at the end is not
   reported. `check` says so each time.
-- `.DS_Store` is ignored everywhere. Empty lines are not rows.
+- `.DS_Store` is ignored everywhere, and so are the `._` files macOS adds on
+  ExFAT and FAT disks. Empty lines are not rows.
 
 `keep latest` applies all of this. Read through it, not around it.

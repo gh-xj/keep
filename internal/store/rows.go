@@ -235,10 +235,13 @@ func (s *Source) history(all []*arrival, object string, strict bool) (out []read
 }
 
 // sift splits what was handed over into lines to store and marks of lines that are kept already.
+// When one item comes twice in different words, the marks are the whole hand-over in its order,
+// new lines too, because the last one is the current one.
 func sift(past []reading, bytesOf map[string]row, handed []row) (add []row, again []string, versions, twice int) {
+	key := func(r row) string { return r.id + "\x00" + r.same }
 	kept := map[string]string{} // id and wording -> mark
 	for m, r := range bytesOf {
-		kept[r.id+"\x00"+r.same] = m
+		kept[key(r)] = m
 	}
 	known := map[string]bool{}
 	for _, p := range past {
@@ -246,32 +249,44 @@ func sift(past []reading, bytesOf map[string]row, handed []row) (add []row, agai
 			known[r.id] = true
 		}
 	}
-	wording := map[string]string{}
-	done, counted := map[string]bool{}, map[string]bool{}
+	marks := map[string]string{}
+	var order []string
 	for _, r := range handed {
-		if was, ok := wording[r.id]; ok && was != r.same && !counted[r.id] {
-			counted[r.id] = true
-			twice++
+		m, old := kept[key(r)]
+		if _, done := marks[key(r)]; !done {
+			if !old {
+				m = r.mark()
+				add = append(add, r)
+				if known[r.id] {
+					versions++
+				}
+			} else {
+				again = append(again, m)
+			}
+			marks[key(r)] = m
 		}
-		wording[r.id] = r.same
-		key := r.id + "\x00" + r.same
-		if done[key] {
-			continue
-		}
-		done[key] = true
-		if m, ok := kept[key]; ok {
-			again = append(again, m)
-			continue
-		}
-		if known[r.id] {
-			versions++
-		}
-		add = append(add, r)
+		order = append(order, marks[key(r)])
+	}
+	if twice = differing(handed); twice > 0 {
+		again = order
 	}
 	if len(add) == 0 {
 		twice = 0 // said when those lines first came
 	}
 	return add, again, versions, twice
+}
+
+// differing counts the ids that stand for rows in different words.
+func differing(rows []row) (n int) {
+	words, counted := map[string]string{}, map[string]bool{}
+	for _, r := range rows {
+		if was, ok := words[r.id]; ok && was != r.same && !counted[r.id] {
+			counted[r.id] = true
+			n++
+		}
+		words[r.id] = r.same
+	}
+	return n
 }
 
 func isGone(err error) bool { return errors.Is(err, fs.ErrNotExist) }

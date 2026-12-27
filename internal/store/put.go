@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -38,7 +39,7 @@ const nothingStored = "Nothing was stored."
 
 // gather lists the files behind the arguments. A folder handed to a rows source stands for its
 // contents; a files source keeps the folder's own name, so two folders cannot run into each other.
-func (s *Source) gather(paths []string) (out []input, err error) {
+func (s *Source) gather(paths []string) (out []input, folders []string, err error) {
 	seen := map[string]bool{}
 	add := func(from, name string) error {
 		name = slash(name)
@@ -54,32 +55,35 @@ func (s *Source) gather(paths []string) (out []input, err error) {
 	}
 	own, err := filepath.EvalSymlinks(s.Folder)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, p := range paths {
 		abs, err := filepath.Abs(p)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		real, err := filepath.EvalSymlinks(abs)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w. %s", p, errors.Unwrap(err), nothingStored)
+			return nil, nil, fmt.Errorf("%s: %w. %s", p, errors.Unwrap(err), nothingStored)
 		}
 		if real == own || strings.HasPrefix(real, own+"/") || strings.HasPrefix(own, real+"/") {
-			return nil, fmt.Errorf("%s: that is where keep stores this source. %s", p, nothingStored)
+			return nil, nil, fmt.Errorf("%s: that is where keep stores this source. %s", p, nothingStored)
 		}
 		info, err := os.Stat(real)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if filepath.Base(abs) == ".DS_Store" {
 			continue
 		}
 		if info.Mode().IsRegular() {
 			if err := add(real, filepath.Base(abs)); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			continue
+		}
+		if s.Kind == Files {
+			folders = append(folders, slash(filepath.Base(abs)))
 		}
 		err = filepath.WalkDir(real, func(f string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -101,10 +105,10 @@ func (s *Source) gather(paths []string) (out []input, err error) {
 			return add(f, rel)
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return out, nil
+	return out, folders, nil
 }
 
 // copyWhole copies a file that may be in use and gives its hash. A file that keeps changing is refused.
@@ -178,17 +182,24 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		}
 	}
 	if o.Taken != nil {
-		if taken, err = ParseMoment(*o.Taken, s.Loc); err != nil {
+		from, to, err := parseUnit(*o.Taken, s.Loc)
+		if err != nil {
 			return nil, ErrUsage{"--taken: " + err.Error()}
 		}
-		if taken.After(now) {
+		if from.After(now) {
 			return nil, ErrUsage{"--taken is in the future"}
+		}
+		if taken = from; to.After(from) { // some time that day: after everything else of that day
+			taken = to.Add(-time.Second)
+		}
+		if taken.After(now) {
+			taken = now
 		}
 	}
 	if from, _, _ := ParsePeriod(o.Covers, s.Loc); o.Covers != "" && from.After(taken) {
 		return nil, ErrUsage{"--covers: that period had not started when this was read"}
 	}
-	in, err := s.gather(o.Paths)
+	in, folders, err := s.gather(o.Paths)
 	if err != nil {
 		return nil, err
 	}
@@ -208,29 +219,42 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Record{Arrival: 1, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers, Failed: o.Failed, Partial: o.Partial,
-		Declared: s.declared()}
-	lastNumber, lastSum := s.last()
-	if len(all) > 0 {
-		last := all[len(all)-1]
-		r.Arrival = last.Arrival + 1
-		if last.raw != nil {
-			r.Previous = hash(last.raw)
+	r := &Record{Arrival: s.lastNumber + 1, Previous: s.lastSum, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers,
+		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared()}
+	for _, a := range all {
+		if a.raw != nil && a.Declared.Kind != s.Kind {
+			return nil, fmt.Errorf("this source holds %s, and its declaration now says %s; that cannot change, declare a new source instead. %s", a.Declared.Kind, s.Kind, nothingStored)
+		}
+		if a.Arrival >= r.Arrival { // .last is gone or behind; what is on disk wins
+			r.Arrival, r.Previous = a.Arrival+1, ""
+			if a.raw != nil {
+				r.Previous = hash(a.raw)
+			}
 		}
 	}
-	if lastNumber >= r.Arrival-1 && lastNumber > 0 { // what .last remembers wins over what is on disk now
-		r.Arrival, r.Previous = lastNumber+1, lastSum
+	if r.backfill() {
+		r.doubt("parts of an old export that could not be read", len(r.Failed))
 	}
 	if n := s.ahead(r.Arrival - 1); n > 0 {
 		return nil, fmt.Errorf("source.yaml has a line for arrival %d, which does not exist yet; correct it first. %s", n, nothingStored)
 	}
 
 	incoming := filepath.Join(s.Folder, ".incoming") // only ever holds an arrival that was never finished
+	if s.interrupted {
+		if err := s.setLast(s.lastNumber, s.lastSum); err != nil {
+			return nil, fmt.Errorf("%w. %s", err, nothingStored)
+		}
+	}
 	if err := os.RemoveAll(incoming); err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(incoming)
-	stage := filepath.Join(incoming, number(r.Arrival))
+	leave := false
+	defer func() {
+		if !leave {
+			_ = os.RemoveAll(incoming)
+		}
+	}()
+	stage := s.staged(r.Arrival)
 	if err := os.MkdirAll(filepath.Join(stage, "files"), 0o700); err != nil {
 		return nil, err
 	}
@@ -290,12 +314,17 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		err = os.MkdirAll(s.arrivalsDir(), 0o700)
 	}
 	if err == nil {
-		err = os.Rename(stage, target)
+		err = s.setLast(r.Arrival, hash(append(b, '\n')))
+	}
+	if err == nil {
+		if err = os.Rename(stage, target); err != nil {
+			leave = s.setLast(r.Arrival-1, r.Previous) != nil // then .incoming/ shows that nothing was lost
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)
 	}
-	return r, errors.Join(syncDir(s.arrivalsDir()), s.setLast(r.Arrival, hash(append(b, '\n'))), syncDir(s.Folder))
+	return r, syncDir(s.arrivalsDir())
 }
 
 func syncDir(p string) error {
@@ -430,40 +459,60 @@ func (s *Source) stageFiles(r *Record, all []*arrival, in []input, stage string,
 		r.Set = append(r.Set, m)
 	}
 	r.Handed = len(in)
+	order := inOrder(all)
+	if len(order) > 0 && r.backfill() && r.Taken.Before(order[len(order)-1].Taken) {
+		return nil // an older state may well be smaller
+	}
 	now := s.current(all)
-	n := 0
+	small, clash := 0, 0
 	for i, m := range r.Set {
-		if was, ok := now[m.Path]; ok && m.Bytes*2 < was.Bytes {
+		was, ok := now[m.Path]
+		if ok && m.Bytes*2 < was.Bytes {
 			r.Set[i].Shrunk = true
-			n++
+			small++
+		}
+		if ok && r.Covers != "" && was.by.Covers != "" && m.SHA256 != was.SHA256 {
+			a, b, _ := ParsePeriod(r.Covers, s.Loc)
+			c, d, _ := ParsePeriod(was.by.Covers, was.by.zone(s))
+			if !a.Before(d) || !c.Before(b) {
+				clash++
+			}
 		}
 	}
-	r.doubt(shrunk, n)
+	r.doubt(shrunk, small)
+	r.doubt("files under a name that stands for another period already, so only the newest can be read back; void this, rename them and hand them over again", clash)
 	if !r.Partial && len(r.Failed) == 0 {
-		was, is := map[string]int{}, folders(r.Set)
-		for _, a := range inOrder(all) {
-			if !a.Partial && len(a.Failed) == 0 {
-				for f, n := range folders(a.Set) {
-					was[f] = n
-				}
-			}
-		}
-		n = 0
-		for f := range is {
-			if is[f]*2 < was[f] {
-				n++
-			}
-		}
-		r.doubt("folders that came back with less than half their files", n)
+		r.doubt("folders that came back with less than half their files", s.emptied(r, order))
 	}
 	return nil
 }
 
-// folders counts the files per folder as it was handed over. Files handed over one by one have none.
+// emptied compares each folder that was handed over with the last time it was, inner folders too.
+// Inner ones count from four files on, because small ones come and go.
+func (s *Source) emptied(r *Record, order []*arrival) (n int) {
+	is := folders(r.Set)
+	for _, root := range r.Folders {
+		for i := len(order) - 1; i >= 0; i-- {
+			a := order[i]
+			if a.Partial || len(a.Failed) > 0 || !slices.Contains(a.Folders, root) {
+				continue
+			}
+			for f, was := range folders(a.Set) {
+				if (f == root || strings.HasPrefix(f, root+"/") && was >= 4) && is[f]*2 < was {
+					n++
+				}
+			}
+			break
+		}
+	}
+	return n
+}
+
+// folders counts the files under each folder, at any depth.
 func folders(set []Member) map[string]int {
 	out := map[string]int{}
 	for _, m := range set {
-		if f, _, ok := strings.Cut(m.Path, "/"); ok {
+		for f := path.Dir(m.Path); f != "."; f = path.Dir(f) {
 			out[f]++
 		}
 	}

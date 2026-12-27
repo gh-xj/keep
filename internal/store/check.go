@@ -1,10 +1,12 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -28,6 +30,8 @@ type Report struct {
 }
 
 func (r *Report) add(f string, a ...any) { r.Problems = append(r.Problems, fmt.Sprintf(f, a...)) }
+
+func (r *Report) note(f string, a ...any) { r.Notes = append(r.Notes, fmt.Sprintf(f, a...)) }
 
 type span struct{ from, to time.Time }
 
@@ -67,14 +71,16 @@ func (h *Home) check(name string) *Report {
 	for _, p := range bad {
 		if p.arrival == 0 {
 			r.add("%s", p.text)
-		} else if !s.voided(p.arrival) {
+		} else if s.voided(p.arrival) {
+			r.note("arrival %d is void, and %s", p.arrival, p.text)
+		} else {
 			r.add("arrival %d: %s", p.arrival, p.text)
 		}
 	}
 	r.Arrivals = len(all)
 	s.checkFiles(r, all)
 	s.checkDeclaration(r, all, h.Now())
-	s.checkDoubts(r, all)
+	s.checkDoubts(r, all, h.Now())
 	s.checkSilence(r, all, h.Now())
 	return r
 }
@@ -83,53 +89,57 @@ func oneLine(err error) string { return strings.Join(strings.Fields(err.Error())
 
 // checkFiles compares the disk with the records: missing, changed and extra files, missing arrivals, plain text in git.
 func (s *Source) checkFiles(r *Report, all []*arrival) {
-	next := 1
-	lastNumber, _ := s.last()
+	lost, void := s.missing(all)
+	for _, n := range lost {
+		r.add("arrival %d is missing", n)
+		r.Hints = append(r.Hints, fmt.Sprintf("put arrivals/%s back from a copy; if it is lost for good, add under void: in %s:  - {arrival: %d, why: ...}", number(n), s.yaml(), n))
+	}
+	for _, n := range void {
+		r.note("arrival %d is void and no longer there", n)
+	}
 	have := map[string]string{} // place relative to arrivals/ -> hash as found
 	var places []string
 	for _, a := range all {
-		for ; next < a.Arrival; next++ {
-			if !s.voided(next) {
-				r.add("arrival %d is missing", next)
+		// Known names are asked for one by one, because some disks give a name back in another spelling.
+		missing, changed, found := 0, 0, 0
+		var unreadable error
+		for rel, want := range a.sums {
+			p := filepath.Join(a.dir, filepath.FromSlash(rel))
+			info, err := os.Lstat(p)
+			if err != nil {
+				missing++
+				continue
 			}
-		}
-		next = a.Arrival + 1
-		seen, missing, changed, extra := map[string]bool{}, 0, 0, 0
-		err := filepath.WalkDir(a.dir, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || d.Name() == ".DS_Store" {
-				return err
-			}
-			rel, _ := filepath.Rel(a.dir, p)
-			rel = slash(rel)
-			places = append(places, p)
-			if rel == "record.json" || rel == "SHA256SUMS" {
-				return nil
-			}
-			want, known := a.sums[rel]
-			if !known {
-				extra++
-				return nil
-			}
-			seen[rel] = true
+			found++
+			r.Bytes += info.Size()
 			sum, err := hashFile(p)
 			if err != nil {
-				return err
+				unreadable = err
+				continue
 			}
 			have[number(a.Arrival)+"/"+rel] = sum
 			if sum != want {
 				changed++
 			}
-			if info, err := d.Info(); err == nil {
-				r.Bytes += info.Size()
+		}
+		there := 0
+		err := filepath.WalkDir(a.dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			places = append(places, p)
+			rel, _ := filepath.Rel(a.dir, p)
+			if _, known := a.sums[slash(rel)]; known || !litter(d.Name()) && slash(rel) != "record.json" && slash(rel) != "SHA256SUMS" {
+				there++
 			}
 			return nil
 		})
-		for p := range a.sums {
-			if !seen[p] {
-				missing++
-			}
-		}
+		err = errors.Join(err, unreadable)
+		extra := there - found
 		if a.void {
+			if err != nil || missing+changed+extra > 0 {
+				r.note("arrival %d is void, and its files are no longer what was stored", a.Arrival)
+			}
 			continue
 		}
 		if err != nil {
@@ -144,19 +154,17 @@ func (s *Source) checkFiles(r *Report, all []*arrival) {
 			}
 		}
 	}
-	for ; next <= lastNumber; next++ {
-		if !s.voided(next) {
-			r.add("arrival %d is missing", next)
-		}
-	}
 	for _, n := range s.edited(all) {
 		r.add("arrival %d: its record was changed", n)
 	}
-	// One behind is what a put killed between its rename and .last leaves; the next put repairs it.
-	if len(all) > 0 && lastNumber < all[len(all)-1].Arrival-1 {
+	top := 0
+	if len(all) > 0 {
+		top = all[len(all)-1].Arrival
+	}
+	if s.lastNumber < top {
 		r.add(".last is gone or behind, so a lost newest arrival would not show; the next put writes it again")
 	}
-	if n := s.ahead(max(lastNumber, next-1)); n > 0 {
+	if n := s.ahead(max(s.lastNumber, top)); n > 0 {
 		r.add("source.yaml has a line for arrival %d, which does not exist", n)
 	}
 	for _, a := range all {
@@ -172,8 +180,11 @@ func (s *Source) checkFiles(r *Report, all []*arrival) {
 	}
 	if left, err := os.ReadDir(s.Folder); err == nil {
 		for _, e := range left {
+			if litter(e.Name()) {
+				continue
+			}
 			switch e.Name() {
-			case "arrivals", "source.yaml", ".last", ".lock", ".incoming", ".DS_Store":
+			case "arrivals", "source.yaml", ".last", ".lock", ".incoming":
 				continue
 			}
 			r.add("something in its folder was not put there by keep")
@@ -189,14 +200,16 @@ func (s *Source) checkFiles(r *Report, all []*arrival) {
 
 // checkDeclaration finds a declaration that was loosened after data came in, without a date and a reason.
 func (s *Source) checkDeclaration(r *Report, all []*arrival, now time.Time) {
-	explained := func(what, now string) bool {
-		for i := len(s.Changed) - 1; i >= 0; i-- {
-			if c := s.Changed[i]; c.What == what && c.To == now {
-				r.Notes = append(r.Notes, fmt.Sprintf("%s was changed from %s to %s on %s: %s", what, c.From, c.To, c.On, c.Why))
-				return true
+	// A line counts when it leads from what was in force then and has a day that has come;
+	// the last one has to lead to what is in force now.
+	explained := func(what, is, was string) bool {
+		from, to := false, false
+		for _, c := range s.Changed {
+			if on, _ := ParseMoment(c.On, s.Loc); c.What == what && !on.After(now) {
+				from, to = from || c.From == was, to || c.To == is
 			}
 		}
-		return false
+		return from && to
 	}
 	looser := func(now, was string) bool {
 		a, aEnds, _ := ParseSpan(now)
@@ -209,6 +222,9 @@ func (s *Source) checkDeclaration(r *Report, all []*arrival, now time.Time) {
 		bad       func(now, was string) bool
 	}
 	differs := func(now, was string) bool { return now != was }
+	for _, c := range s.Changed {
+		r.note("%s was changed from %s to %s on %s: %s", c.What, c.From, c.To, c.On, c.Why)
+	}
 	for _, a := range all {
 		if a.raw != nil && a.Declared.Kind != s.Kind {
 			r.add("kind went from %s to %s; that cannot change, declare a new source instead", a.Declared.Kind, s.Kind)
@@ -233,20 +249,18 @@ func (s *Source) checkDeclaration(r *Report, all []*arrival, now time.Time) {
 			if a.raw == nil {
 				continue
 			}
-			if was := f.was(a.Declared); f.bad(f.now, was) {
-				if !explained(f.what, f.now) {
-					r.add("%s went from %s to %s without a changed line that says when and why", f.what, orNone(was), orNone(f.now))
-					r.Hints = append(r.Hints, fmt.Sprintf("if that was meant, add under changed: in %s:  - {what: %s, from: %q, to: %q, on: %s, why: ...}", s.yaml(), f.what, orNone(was), f.now, now.In(s.Loc).Format(time.DateOnly)))
-				}
+			if was := f.was(a.Declared); f.bad(f.now, was) && !explained(f.what, orNone(f.now), orNone(was)) {
+				r.add("%s went from %s to %s without a changed line that says when and why", f.what, orNone(was), orNone(f.now))
+				r.Hints = append(r.Hints, fmt.Sprintf("if that was meant, add under changed: in %s:  - {what: %s, from: %q, to: %q, on: %s, why: ...}", s.yaml(), f.what, orNone(was), f.now, now.In(s.Loc).Format(time.DateOnly)))
 				break
 			}
 		}
 	}
 	if s.Kind == Rows && s.Quiet == "none" {
-		r.Notes = append(r.Notes, "quiet is none: a silence of any length passes")
+		r.note("quiet is none: a silence of any length passes")
 	}
 	if s.Every == "none" {
-		r.Notes = append(r.Notes, "every is none: nobody has to look, and what is missing at the end is not reported")
+		r.note("every is none: nobody has to look, and what is missing at the end is not reported")
 	}
 }
 
@@ -257,31 +271,34 @@ func orNone(s string) string {
 	return s
 }
 
-func (s *Source) checkDoubts(r *Report, all []*arrival) {
-	fine := s.accepted(all)
-	said := map[string]bool{}
+func (s *Source) checkDoubts(r *Report, all []*arrival, now time.Time) {
+	small := s.shrinks(all)
+	mark := func(a *arrival, what string) {
+		r.add("arrival %d is marked: %s", a.Arrival, what)
+		r.Hints = append(r.Hints, fmt.Sprintf("if that is right after all, add under explained: in %s:  - {arrival: %d, why: ...}   if it is wrong, add under void: the same line", s.yaml(), a.Arrival))
+	}
 	for _, a := range all {
 		if a.void || a.raw == nil {
 			continue
 		}
-		explained := false
-		for _, e := range s.Explained {
-			explained = explained || e.Arrival == a.Arrival
+		n := 0 // a file that stays small is one problem, said where it began
+		for _, m := range a.Set {
+			if e := small[memberOf{a.Arrival, m.Path}]; e != nil && e.first == a.Arrival && !e.fine {
+				n++
+			}
+		}
+		if n > 0 {
+			mark(a, fmt.Sprintf("%s: %d", shrunk, n))
+		}
+		if s.explains(a.Arrival) {
+			continue
+		}
+		if a.Put.After(now.Add(5 * time.Minute)) {
+			mark(a, "it was stored later than now, so the clock was wrong then or is now")
 		}
 		for _, d := range a.Doubts {
-			n := d.Count
-			if d.What == shrunk { // the same bad file handed over again is the same problem
-				n = 0
-				for _, m := range a.Set {
-					if m.Shrunk && !fine[m.key()] && !said[m.key()] {
-						said[m.key()] = true
-						n++
-					}
-				}
-			}
-			if n > 0 && !explained {
-				r.add("arrival %d is marked: %s: %d", a.Arrival, d.What, n)
-				r.Hints = append(r.Hints, fmt.Sprintf("if that is right after all, add under explained: in %s:  - {arrival: %d, why: ...}   if it is wrong, add under void: the same line", s.yaml(), a.Arrival))
+			if d.What != shrunk {
+				mark(a, fmt.Sprintf("%s: %d", d.What, d.Count))
 			}
 		}
 	}
@@ -319,15 +336,24 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 
 	var had []span
 	if s.Kind == Rows {
-		lost := 0
+		lost, shared := 0, 0
 		for _, o := range objects(all) {
 			past, _, n, _ := s.history(all, o, false) // damage was reported by checkFiles
 			lost += n
 			items := map[string]bool{}
 			for _, p := range past {
+				if !slices.Equal(p.from.Declared.ID, s.ID) && !s.explains(p.from.Arrival) {
+					shared += differing(p.rows)
+				}
 				for _, w := range p.rows {
 					items[w.id] = true
-					if w.whole && !w.at.After(p.from.latestItem()) {
+					if !w.whole || w.at.After(p.from.latestItem()) {
+						continue
+					}
+					if w.at.After(r.Newest) {
+						r.Newest = w.at
+					}
+					if !p.from.Partial { // one chat read alone does not show that the others were
 						had = append(had, span{w.at, w.at})
 					}
 				}
@@ -336,6 +362,9 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 		}
 		if lost > 0 && len(r.Problems) == 0 {
 			r.add("rows that were seen again are no longer there: %d", lost)
+		}
+		if shared > 0 {
+			r.add("id is now %s, and different rows share one: %d; latest gives only one of each", strings.Join(s.ID, ","), shared)
 		}
 	} else {
 		had = s.covering(all)
@@ -350,20 +379,23 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 		sort.Slice(had, func(i, j int) bool { return had[i].from.Before(had[j].from) })
 		r.Oldest = had[0].from
 	}
-	var quiet, tail time.Duration
-	if s.Kind == Rows {
-		q, rings, _ := ParseSpan(s.Quiet)
+	const day = 24 * time.Hour
+	allowed := func(x span, last bool) time.Duration { // the longest stretch without anything that is still normal
+		quiet, rings, _ := ParseSpan(s.quietAt(x.to))
+		if s.Kind == Files {
+			// Periods follow each other. The statement of a month comes after the month, so the last
+			// stretch may also last as long as the time between two looks. 23h: a day when clocks change.
+			if quiet, rings = 23*time.Hour-1, true; last {
+				quiet, rings, _ = ParseSpan(s.Every)
+				quiet += day
+			}
+		}
 		if !rings {
-			return
+			return 1 << 62
 		}
-		quiet, tail = q, q
-	} else {
-		// Periods follow each other, give or take a day. The statement of a month comes after the
-		// month, so the last stretch may also last as long as the time between two looks.
-		quiet, tail = 24*time.Hour, 1<<62
-		if every, rings, _ := ParseSpan(s.Every); rings {
-			tail = every + quiet
-		}
+		return quiet
+	}
+	if s.Kind == Files {
 		for _, a := range all { // files without a period: there is nothing to miss
 			if len(had) == 0 && !a.void && len(a.Set) > 0 && a.Covers == "" {
 				return
@@ -380,7 +412,7 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 		}
 	}
 	const slack = 2 * time.Hour
-	raw := holes(had, start, look.Taken, quiet, tail)
+	raw := holes(had, start, look.Taken, allowed)
 	for _, e := range s.Explained {
 		if e.Arrival > 0 {
 			continue
@@ -404,10 +436,10 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 			r.Notes = append(r.Notes, fmt.Sprintf("the explained line from %s to %s matches no hole any more", e.From, e.To))
 		}
 	}
-	for _, x := range holes(had, start, look.Taken, quiet, tail) {
+	for _, x := range holes(had, start, look.Taken, allowed) {
 		from, to := s.showPeriod(x)
 		open := x.to.Equal(look.Taken)
-		word, why := "silent", " (quiet "+s.Quiet+")"
+		word, why := "silent", " (quiet "+s.quietAt(x.to)+")"
 		if s.Kind == Files {
 			word, why = "no data", ""
 			if open {
@@ -438,22 +470,46 @@ func (s *Source) showPeriod(x span) (from, to string) {
 	return s.show(a), s.show(b)
 }
 
-// holes gives the stretches between start and end in which nothing happened for longer than quiet,
-// or, for the stretch that is still open, longer than tail.
-func holes(had []span, start, end time.Time, quiet, tail time.Duration) (out []span) {
+// holes gives the stretches between start and end that are longer than allowed; last is the one still open.
+func holes(had []span, start, end time.Time, allowed func(x span, last bool) time.Duration) (out []span) {
 	had = append([]span(nil), had...)
 	sort.Slice(had, func(i, j int) bool { return had[i].from.Before(had[j].from) })
 	at := start
 	for _, x := range had {
-		if x.from.Sub(at) > quiet {
-			out = append(out, span{at, x.from})
+		if gap := (span{at, x.from}); x.from.Sub(at) > allowed(gap, false) {
+			out = append(out, gap)
 		}
 		if x.to.After(at) {
 			at = x.to
 		}
 	}
-	if end.Sub(at) > tail {
-		out = append(out, span{at, end})
+	if gap := (span{at, end}); end.Sub(at) > allowed(gap, true) {
+		out = append(out, gap)
 	}
 	return out
+}
+
+// quietAt gives the longest normal silence that was declared for that moment: a changed line holds
+// from its day on, so allowing more today does not erase what was a hole last month.
+func (s *Source) quietAt(t time.Time) string {
+	type change struct {
+		on   time.Time
+		from string
+	}
+	var lines []change
+	for _, c := range s.Changed {
+		if c.What == "quiet" {
+			on, _ := ParseMoment(c.On, s.Loc)
+			lines = append(lines, change{on, c.From})
+		}
+	}
+	sort.SliceStable(lines, func(i, j int) bool { return lines[i].on.After(lines[j].on) })
+	quiet := s.Quiet
+	for _, c := range lines {
+		if !t.Before(c.on) {
+			break
+		}
+		quiet = c.from
+	}
+	return quiet
 }

@@ -54,6 +54,7 @@ type Record struct {
 	Covers   string    `json:"covers,omitempty"`
 	Failed   []string  `json:"failed,omitempty"`
 	Partial  bool      `json:"partial,omitempty"`
+	Folders  []string  `json:"folders,omitempty"` // files: the folders handed over, also empty ones
 	Handed   int       `json:"handed"`
 	Kept     int       `json:"kept"`
 	Versions int       `json:"new_versions,omitempty"`
@@ -84,7 +85,21 @@ type problem struct {
 }
 
 // load reads every record. What cannot be read is a problem, never a reason to stop.
+// It takes no lock, so when a put finished in between, it reads again.
 func (s *Source) load() (all []*arrival, bad []problem, err error) {
+	for try := 0; ; try++ {
+		before, _ := os.ReadFile(s.lastPath())
+		if all, bad, err = s.loadOnce(); err != nil {
+			return nil, nil, err
+		}
+		settled := s.readLast(all)
+		if after, _ := os.ReadFile(s.lastPath()); try == 3 || settled && bytes.Equal(before, after) {
+			return all, bad, nil
+		}
+	}
+}
+
+func (s *Source) loadOnce() (all []*arrival, bad []problem, err error) {
 	entries, err := os.ReadDir(s.arrivalsDir())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
@@ -93,7 +108,7 @@ func (s *Source) load() (all []*arrival, bad []problem, err error) {
 		return nil, nil, err
 	}
 	for _, e := range entries {
-		if e.Name() == ".DS_Store" {
+		if litter(e.Name()) {
 			continue
 		}
 		n, _ := strconv.Atoi(e.Name())
@@ -135,28 +150,85 @@ func (a *arrival) zone(s *Source) *time.Location {
 	return s.Loc
 }
 
-// The number and the record hash of the last arrival are also kept in .last, outside arrivals/,
-// because nothing after it vouches for the last one. It is the only thing keep rewrites.
-func (s *Source) last() (n int, sum string) {
-	b, err := os.ReadFile(filepath.Join(s.Folder, ".last"))
+// litter is what macOS leaves in any folder; ._ files stand next to each file on ExFAT and FAT disks.
+func litter(name string) bool { return name == ".DS_Store" || strings.HasPrefix(name, "._") }
+
+// The number and the record hash of the newest arrival are also kept in .last, outside arrivals/,
+// because nothing after it vouches for the newest one. It is the only thing keep rewrites, and it
+// is written before the arrival is moved into place: a put that was killed in between has left its
+// arrival in .incoming/, so an interrupted put and a lost arrival never look the same.
+func (s *Source) lastPath() string { return filepath.Join(s.Folder, ".last") }
+
+func (s *Source) staged(n int) string { return filepath.Join(s.Folder, ".incoming", number(n)) }
+
+// readLast fills lastNumber and lastSum. It gives false when .last names an arrival that is neither
+// in place nor left behind: lost, or moved into place since the folder was read.
+func (s *Source) readLast(all []*arrival) (settled bool) {
+	s.lastNumber, s.lastSum, s.interrupted = 0, "", false
+	b, err := os.ReadFile(s.lastPath())
 	if err != nil {
-		return 0, ""
+		return true
 	}
-	_, _ = fmt.Sscanf(string(b), "%d %s", &n, &sum)
-	return n, sum
+	_, _ = fmt.Sscanf(string(b), "%d %s", &s.lastNumber, &s.lastSum)
+	if len(all) > 0 && all[len(all)-1].Arrival >= s.lastNumber || s.lastNumber == 0 {
+		return true
+	}
+	var r Record
+	raw, err := os.ReadFile(filepath.Join(s.staged(s.lastNumber), "record.json"))
+	if err != nil || hash(raw) != s.lastSum || json.Unmarshal(raw, &r) != nil {
+		return false
+	}
+	s.lastNumber, s.lastSum, s.interrupted = s.lastNumber-1, r.Previous, true
+	return true
 }
 
 func (s *Source) setLast(n int, sum string) error {
 	tmp := filepath.Join(s.Folder, ".incoming", "last")
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	if err := writeNew(tmp, []byte(fmt.Sprintf("%s %s\n", number(n), sum)), 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, filepath.Join(s.Folder, ".last"))
+	return errors.Join(os.Rename(tmp, s.lastPath()), syncDir(s.Folder))
+}
+
+// missing lists the numbers that should be there and are not, void ones apart.
+func (s *Source) missing(all []*arrival) (lost, void []int) {
+	have := map[int]bool{}
+	top := s.lastNumber
+	for _, a := range all {
+		have[a.Arrival] = true
+		top = max(top, a.Arrival)
+	}
+	for n := 1; n <= top; n++ {
+		if !have[n] && s.voided(n) {
+			void = append(void, n)
+		} else if !have[n] {
+			lost = append(lost, n)
+		}
+	}
+	return lost, void
+}
+
+// unsure gives a reason why nobody can say what is current, or "".
+func (s *Source) unsure(all []*arrival, bad []problem) string {
+	for _, p := range bad {
+		if p.arrival > 0 && !s.voided(p.arrival) {
+			return fmt.Sprintf("arrival %d: %s", p.arrival, p.text)
+		}
+	}
+	if lost, _ := s.missing(all); len(lost) > 0 {
+		return fmt.Sprintf("arrival %d is missing", lost[0])
+	}
+	if n := s.edited(all); len(n) > 0 {
+		return fmt.Sprintf("arrival %d: its record was changed", n[0])
+	}
+	return ""
 }
 
 // edited lists the arrivals whose record is not the one the next arrival, or .last, vouches for.
 func (s *Source) edited(all []*arrival) (out []int) {
-	last, sum := s.last()
 	for i, a := range all {
 		if a.raw == nil || a.void {
 			continue
@@ -164,8 +236,8 @@ func (s *Source) edited(all []*arrival) (out []int) {
 		want := ""
 		if i+1 < len(all) && all[i+1].Arrival == a.Arrival+1 && all[i+1].raw != nil {
 			want = all[i+1].Previous
-		} else if a.Arrival == last {
-			want = sum
+		} else if a.Arrival == s.lastNumber {
+			want = s.lastSum
 		}
 		if want != "" && want != hash(a.raw) {
 			out = append(out, a.Arrival)
@@ -184,7 +256,7 @@ func (s *Source) covering(all []*arrival) (out []span) {
 		}
 		fresh := false
 		for _, m := range a.Set {
-			fresh = fresh || !used[m.SHA256]
+			fresh = fresh || m.Bytes > 0 && !used[m.SHA256]
 		}
 		from, to, err := ParsePeriod(a.Covers, a.zone(s))
 		if !fresh || err != nil {
@@ -201,19 +273,28 @@ func (s *Source) covering(all []*arrival) (out []span) {
 	return out
 }
 
-// inOrder gives the arrivals that count for reading, oldest reading of the source first.
+// backfill says that the moment of reading was given with --taken.
+func (r *Record) backfill() bool { return !r.Taken.Equal(r.Put) }
+
+// inOrder gives the arrivals that count for reading, oldest reading of the source first. An arrival
+// read when it was stored comes after every such arrival before it, whatever the clock said.
 func inOrder(all []*arrival) (out []*arrival) {
+	key := map[*arrival]time.Time{}
+	var newest time.Time
 	for _, a := range all {
-		if !a.void && a.raw != nil {
-			out = append(out, a)
+		if a.void || a.raw == nil {
+			continue
 		}
+		key[a] = a.Taken
+		if !a.backfill() {
+			if a.Taken.Before(newest) {
+				key[a] = newest
+			}
+			newest = key[a]
+		}
+		out = append(out, a)
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if !out[i].Taken.Equal(out[j].Taken) {
-			return out[i].Taken.Before(out[j].Taken)
-		}
-		return out[i].Arrival < out[j].Arrival
-	})
+	sort.SliceStable(out, func(i, j int) bool { return key[out[i]].Before(key[out[j]]) })
 	return out
 }
 

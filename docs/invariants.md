@@ -51,7 +51,7 @@ keeps both, and the count of new versions is printed.
 current version, without void arrivals: twelve statements handed over one by one
 are twelve files, and a folder in which one file of seven changed is seven. The
 rule for merging versions exists here and nowhere else, so every reader goes
-through it. When it cannot be sure what is current, it refuses.
+through it. When an arrival is missing or damaged, it refuses.
 *Test:* four statements in four arrivals (the first version gave back one, a
 first-time user noticed); one changed file of seven (the prototype gave one); an
 item edited twice and one edited back; an old export handed over after a newer
@@ -82,6 +82,7 @@ today.
 **INV-13  Green cannot be bought.** An explanation covers one hole with a start
 and an end. A declaration looser than the one recorded with an earlier arrival
 fails `check` until it carries a date and a reason, and is printed after that.
+What was a hole before that date stays one.
 *Test:* double the allowed silence; move `from` past the holes (what a first-time
 user did when told not to report one); explain one hole and open a second.
 

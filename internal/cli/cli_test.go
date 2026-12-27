@@ -416,6 +416,11 @@ func TestGreenCannotBeBought(t *testing.T) { // INV-13
 	out, _ = w.keep(1, "check")
 	w.has(out, "quiet went from 30h to 30d without")
 	_ = os.WriteFile(src, append(loose, "changed:\n  - {what: quiet, from: 30h, to: 30d, on: 2026-12-26, why: a test}\n"...), 0o600)
+	out, _ = w.keep(1, "check")
+	if strings.Count(out, "silent from") != 2 { // allowing more from today on does not erase what was a hole before
+		t.Fatalf("got:\n%s", out)
+	}
+	_ = os.WriteFile(src, append(loose, "changed:\n  - {what: quiet, from: 30h, to: 30d, on: 2026-12-01, why: a test}\n"...), 0o600)
 	_, e := w.keep(0, "check")
 	w.has(e, "quiet was changed from 30h to 30d")
 }

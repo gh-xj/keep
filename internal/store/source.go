@@ -59,6 +59,10 @@ type Source struct {
 	Void      []Void      `yaml:"void,omitempty"`
 	Changed   []Changed   `yaml:"changed,omitempty"`
 
+	lastNumber  int    // the newest arrival .last vouches for, filled by load
+	lastSum     string // and the hash of its record
+	interrupted bool   // a put was killed after .last and before its arrival was in place
+
 	Folder string         `yaml:"-"`
 	Loc    *time.Location `yaml:"-"`
 }
@@ -121,8 +125,13 @@ func (s *Source) validate() (err error) {
 		}
 	}
 	for _, c := range s.Changed {
-		if c.What == "" || c.To == "" || c.Why == "" {
+		if c.What == "" || c.From == "" || c.To == "" || c.Why == "" {
 			return errors.New("each changed line needs what, from, to, on and why")
+		}
+		if c.What == "quiet" {
+			if _, _, err := ParseSpan(c.From); err != nil {
+				return fmt.Errorf("changed: from: %w", err)
+			}
 		}
 		if _, err := ParseMoment(c.On, s.Loc); err != nil {
 			return fmt.Errorf("changed: on: %w", err)
