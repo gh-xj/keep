@@ -12,6 +12,11 @@
 - `check --refs-in` also refuses a line whose name and hash do not belong together, and
   says when a newer version came in since. A browser's cookie file is refused.
 - `latest --since ARRIVAL`: only what is new. `latest --json`, `put --json`.
+- `put --saw LIST`: the names of everything that is at the source now, beside what is
+  handed over; `--of PART` when the list has only parts. Which names were there on a
+  day cannot be found out later. `latest SOURCE --gone` tells what is gone and since
+  when, what came back, and what was seen and never handed over. `check` rings when
+  a look saw less than half of the one before. Without `--saw` nothing changes.
 
 - A book or a page about programs is no longer refused because its example says
   `client_secret=os.getenv(...)` or `api_key=your_key`. A real value still is.

@@ -70,6 +70,8 @@ type putCmd struct {
 	Failed  []string `sep:"none" placeholder:"PART" help:"A part (a chat, a file) that could not be read this time; repeat for each. Needs no PATH if nothing else was read. It rings until the next put without it, which says that everything was read, also what this one missed."`
 	Partial bool     `help:"You did not look at everything, so this does not count as a look at the whole source."`
 	Nothing bool     `help:"You looked and there was nothing to hand over."`
+	Saw     []byte   `type:"filecontent" placeholder:"LIST" help:"A file, or - for standard input, with the name of everything that is at the source now, one a line; also what is neither new nor due. Files: the path as latest lists it. Rows: OBJECT#ID. latest --gone then tells what is gone."`
+	Of      []string `sep:"none" placeholder:"PART" help:"The list has this part, and all of it: an object, a folder, or raw__* for the names that begin with raw__; repeat for each. Each is then compared by itself. Add --partial when these are not all parts of the source."`
 	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as the number of a work item."`
 	Note    []string `sep:"none" placeholder:"KEY=VALUE" help:"Something worth knowing about this arrival that nobody can find out later, such as from=https://example.org/page; repeat for more. What may be a login is taken out of an address."`
 	By      string   `env:"KEEP_BY,WORK_ACTOR" help:"Who hands this over (default: $KEEP_BY or $WORK_ACTOR)."`
@@ -79,7 +81,7 @@ type putCmd struct {
 
 func (c *putCmd) Run(g *cli) error {
 	r, err := g.home.Put(c.Source, store.PutOptions{Paths: c.Paths, Covers: c.Covers, Taken: c.Taken, Failed: c.Failed, Partial: c.Partial, Nothing: c.Nothing,
-		Under: c.Under, Notes: c.Note, By: c.By})
+		Under: c.Under, Notes: c.Note, By: c.By, Saw: c.Saw, Of: c.Of})
 	if r == nil {
 		return err
 	}
@@ -124,12 +126,13 @@ type latestCmd struct {
 	To     string `type:"path" help:"Write everything, or everything in that folder, into this empty folder."`
 	Since  int    `placeholder:"ARRIVAL" help:"Only what came in, or in a newer version, after this arrival. The answer says which arrival to give next time."`
 	JSON   bool   `help:"The list, or the one a reference stands for, as one JSON object per line: name, reference, arrival, who, notes, where it came from."`
+	Gone   bool   `help:"Not the content, but what put --saw found out, a line each: gone, back, or owed (it is there, and its bytes were never handed over), since when, and the name. OBJECT is a part, as in put --of."`
 }
 
 func (c *latestCmd) Run(g *cli) error {
 	if strings.HasPrefix(c.Source, "keep:") {
 		ref, ok := store.ParseRef(strings.TrimSpace(c.Source + " " + c.Object))
-		if !ok || c.To != "" || c.Since > 0 {
+		if !ok || c.To != "" || c.Since > 0 || c.Gone {
 			return store.ErrUsage{Text: "a reference looks like 'keep:bank/a.pdf sha256:0123456789abcdef', in quotes, with nothing else; its bytes go to standard output"}
 		}
 		f := g.home.Finder()
@@ -144,6 +147,9 @@ func (c *latestCmd) Run(g *cli) error {
 			return errors.New("the bytes are there, but not as a file under that name, so there is nothing more to say about them")
 		}
 		return g.json(e)
+	}
+	if c.Gone {
+		return c.gone(g)
 	}
 	one := c.Object != "" && !strings.HasSuffix(c.Object, "/")
 	if one && c.To != "" {
@@ -182,6 +188,21 @@ func (c *latestCmd) Run(g *cli) error {
 		fmt.Fprintf(g.err, "%s: after arrival %d, up to arrival %d\n", c.Source, c.Since, l.Newest)
 	}
 	return nil
+}
+
+func (c *latestCmd) gone(g *cli) error {
+	if c.To != "" || c.Since > 0 {
+		return store.ErrUsage{Text: "--gone gives names, not content; leave out --to and --since"}
+	}
+	found, err := g.home.Gone(c.Source, c.Object)
+	for _, x := range found {
+		if c.JSON {
+			err = errors.Join(err, g.json(x))
+		} else {
+			fmt.Fprintf(g.out, "%s\t%s\t%s\n", x.State, x.Since.Format(store.Printed), x.Name)
+		}
+	}
+	return err
 }
 
 type lsCmd struct{}

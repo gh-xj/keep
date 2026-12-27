@@ -62,6 +62,7 @@ type Record struct {
 	Versions int       `json:"new_versions,omitempty"`
 	Doubts   []Doubt   `json:"doubts,omitempty"`
 	Set      []Member  `json:"set,omitempty"`
+	Looks    []Look    `json:"looks,omitempty"` // put --saw
 	Sums     string    `json:"sums"`
 	Previous string    `json:"previous,omitempty"`
 

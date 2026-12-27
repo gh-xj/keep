@@ -85,6 +85,7 @@ func (h *Home) check(name string, full bool) *Report {
 	h.checkFiles(s, r, all, full)
 	s.checkDeclaration(r, all, h.Now())
 	s.checkDoubts(r, all, h.Now())
+	s.checkLooks(r, all)
 	s.checkSilence(r, all, h.Now())
 	return r
 }

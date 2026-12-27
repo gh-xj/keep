@@ -146,3 +146,22 @@ new files say where they lay. No login is written down with it.
 **INV-22  What is new since last time can be asked for.** `latest --since N` leaves
 out nothing that came in after arrival N, and says which number to give next.
 *Test:* a new file, a new version, a new row, and nothing new.
+
+## What was at the source
+
+**INV-23  The lists add up.** The names given with `--saw` can be put together again
+from the arrivals with nothing but a shell, also when some of these are void. A
+list that was lost is made up for by the next one.
+*Test:* random looks and voids, added up with `awk`; an arrival taken away.
+
+**INV-24  Gone is only what a look did not see.** A name is gone when a look that
+counts was at its part and did not have it: not because it was not handed over, nor
+because another part was looked at, a part failed, or far too little was seen.
+What is gone is still given back.
+*Test:* random looks at parts, failed, broken and void ones, against a second
+way to work it out.
+
+**INV-25  Far too little rings.** A look that saw less than half of what the last one
+that counts saw in the same part is one line in `check`, the same line until a look
+sees it again or `explained` names the arrival.
+*Test:* 0, 1 and 0 of 3 on three days; explained; and a file that is there and not due.

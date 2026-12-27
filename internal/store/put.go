@@ -26,6 +26,8 @@ type PutOptions struct {
 	Under   string   // files: the folder they go into
 	Notes   []string // key=value
 	By      string
+	Saw     []byte   // the names of all that is there, one a line; nil when nobody says
+	Of      []string // the parts Saw lists, when that is not the whole source
 }
 
 // ErrUsage is a call that cannot be understood; nothing was looked at.
@@ -214,6 +216,10 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if from, _, _ := ParsePeriod(o.Covers, s.Loc); o.Covers != "" && from.After(taken) {
 		return nil, ErrUsage{"--covers: that period had not started when this was read"}
 	}
+	looks, err := o.looks()
+	if err != nil {
+		return nil, err
+	}
 	in, folders, err := s.gather(o.Paths)
 	if err != nil {
 		return nil, err
@@ -243,7 +249,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		return nil, err
 	}
 	r := &Record{Arrival: s.lastNumber + 1, Previous: s.lastSum, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers,
-		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared(),
+		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared(), Looks: looks,
 		Format: 1, By: o.By, Program: h.Program, Notes: notes}
 	r.Machine, _ = os.Hostname()
 	if b, err := os.ReadFile(s.yaml()); err == nil && string(b) != lastDeclaration(all) {
@@ -298,6 +304,9 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		err = s.stageRows(r, all, in, stage, sums)
 	} else {
 		err = h.stageFiles(s, r, all, in, stage, sums)
+	}
+	if err == nil && looks != nil {
+		err = s.stageSaw(r, all, o.Saw, stage, sums)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)

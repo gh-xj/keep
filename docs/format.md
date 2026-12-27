@@ -10,6 +10,7 @@ and only a person or an agent edits `source.yaml`.
 <folder>/arrivals/000007/SHA256SUMS    the files below, for `shasum -a 256 -c`
 <folder>/arrivals/000007/files/...     the bytes that were new
 <folder>/arrivals/000007/seen/...      rows: which kept lines were handed over again
+<folder>/arrivals/000007/saw.txt       which names came to the source or left it, see below
 <folder>/.last                         number and record hash of the newest arrival
 ~/.local/state/keep/read-<name>        when each large file was last read; can be thrown away
 ```
@@ -103,6 +104,43 @@ what follows `#`, and parameters that are long or sound like one. An arrival
 without these fields is from an older program and means the same. A reader passes
 over fields it does not know. One source is written by one machine: numbers and
 hashes of two cannot be joined.
+
+`looks` is there only after `--saw`: for each part (`of`; left out: the whole source)
+how many names were `seen`.
+
+## What was at the source
+
+What is handed over does not say what is there: most of it is kept already or not
+due. `put --saw LIST` tells it, one name a line. The list has **everything that is at
+the source now**, also what is not handed over this time; a list of only what is new
+or due makes the rest look gone. A collector that cannot tell leaves `--saw` out.
+
+- A name is that of the kept thing, as in a reference: for files the path as `latest`
+  lists it, or a folder; for rows `ann#v1`. If a collector puts a date into the name
+  it hands over, its list must have that name too, or everything stays `owed`.
+- `--of PART` says that the list has only this part, and all of it: `ann` is the
+  object or folder `ann`, `raw__*` every name that begins with `raw__`. Each part is
+  compared with the last look at the same part, so give the same parts every time.
+  When they are not all of the source, add `--partial`.
+- `saw.txt` has only what differs from the list before, whichever arrival brought
+  that: `+ name` is there now, `- name` no longer. No `saw.txt`: nothing differs. All
+  of them in order, void ones too, give the last list:
+
+```sh
+cat <folder>/arrivals/*/saw.txt | awk '{n = substr($0, 3); there[n] = /^\+/}
+  END {for (n in there) if (there[n]) print n}'
+```
+
+- `latest SOURCE --gone` works out three things: `gone`, `back` (it was gone), and
+  `owed` (it is there and was never handed over), each since the first look that says so.
+- A look counts for this unless its arrival is void or has a failed part, or it saw
+  less than half of what the last one that counts saw in the same part. The last of
+  these rings, until a look sees it again or `explained: {arrival: N}` says it is right.
+- What this does not see: a slow loss that never halves a part between two looks; one
+  small part that vanishes under a look at the whole (give `--of` for each); and a
+  first look that is already broken, because there is none to compare it with.
+- After an arrival with a `saw.txt` was lost and made void, `--gone` can be wrong
+  about its names until the next `--saw`, which writes whatever differs.
 
 ## Pointing at something kept
 
