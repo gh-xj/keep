@@ -295,3 +295,49 @@ func TestKilledBetweenTheRenameAndLast(t *testing.T) { // INV-4: .last one behin
 	w.keep(0, "put", "chat", "--nothing")
 	w.keep(0, "check")
 }
+
+// What somebody who connected a daily script to keep ran into, the same day.
+
+func TestEmptyHandOver(t *testing.T) { // what a broken collector hands over is not a look
+	w := newWorld(t)
+	w.chat()
+	w.set("31d")
+	_, e := w.keep(2, "put", "chat", w.write("in/a.jsonl", "\n"))
+	w.has(e, "--nothing")
+	w.keep(2, "put", "bank", w.write("in/jan.pdf", ""), "--covers", "2026-01")
+	if got, _ := filepath.Glob(w.p("root/*/arrivals/*")); len(got) != 0 {
+		t.Fatalf("stored: %v", got)
+	}
+	w.write("in/st/lock", "") // an empty file next to a full one is ordinary
+	w.write("in/st/data", "x")
+	w.keep(0, "put", "bank", w.p("in/st"), "--covers", "2026-01")
+}
+
+func TestOnlyAFailedPart(t *testing.T) {
+	w := newWorld(t)
+	w.chat()
+	w.keep(0, "put", "chat", "--failed", "555-0103")
+	out, e := w.keep(1, "check")
+	w.has(out, "parts not read: 1")
+	w.has(e, "arrivals/000001/record.json") // where to look; the name itself is not printed
+	if strings.Contains(out+e, "555-0103") {
+		t.Fatal("the name of a part was printed")
+	}
+}
+
+func TestLoosenedHintCanBePasted(t *testing.T) {
+	w := newWorld(t)
+	w.chat()
+	w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, at, "x")))
+	w.rewrite("root/chat/source.yaml", "quiet: 30h", "quiet: none")
+	w.rewrite("root/chat/source.yaml", "every: 1d", "every: none")
+	_, e := w.keep(1, "check")
+	add := "changed:\n"
+	for _, l := range strings.Split(e, "\n") {
+		if _, line, ok := strings.Cut(l, "source.yaml:"); ok {
+			add += strings.Replace(line, "...", "it ended", 1) + "\n"
+		}
+	}
+	w.edit("chat", add)
+	w.keep(0, "check") // a source that has ended
+}

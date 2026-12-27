@@ -101,6 +101,13 @@ such an arrival is no look and fills no period, but its data is kept and read),
   get the version before it until `explained` names the arrival. A folder that
   comes back with less than half its files is marked too; its other files are
   still there for readers.
+- A hole is one of the whole source. A chat that goes missing while the others go
+  on does not ring, because most chats are silent for weeks; the collector has to
+  hand it over as `failed`. What must ring alone is a source of its own.
+- An arrival in which every file is empty is refused: a broken collector looks
+  like that. A look that found nothing is said with `--nothing`.
+- A source that has ended gets `every: none` and, for rows, `quiet: none`, with
+  their `changed` lines. Nothing is removed.
 - With `every: none` nobody has to look, and a stretch missing at the end is not
   reported. `check` says so each time.
 - `.DS_Store` is ignored everywhere. Empty lines are not rows.

@@ -192,6 +192,9 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(o.Paths) == 0 && len(o.Failed) > 0 {
+		o.Nothing = true // the whole message is that a part could not be read
+	}
 	if len(in) == 0 && !o.Nothing {
 		return nil, ErrUsage{"no file was found to store. If you looked and there was nothing new, say so with --nothing"}
 	}
@@ -246,6 +249,15 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)
+	}
+	empty := r.Handed == 0 // rows
+	for _, m := range r.Set {
+		if empty = m.Bytes == 0; !empty {
+			break
+		}
+	}
+	if empty && !o.Nothing { // what a collector that broke hands over
+		return nil, ErrUsage{"what you handed over is empty, so it does not count as a look. If you looked and there was nothing, say so with --nothing. " + nothingStored}
 	}
 	target := filepath.Join(s.arrivalsDir(), number(r.Arrival))
 	paths := []string{filepath.Join(target, "record.json"), filepath.Join(target, "SHA256SUMS")}

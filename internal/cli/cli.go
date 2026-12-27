@@ -27,7 +27,7 @@ const (
 type cli struct {
 	Declare declareCmd `cmd:"" help:"Say once what a source is: who fetches it, how often, how long it may be silent."`
 	Put     putCmd     `cmd:"" help:"Store what came in, whole or not at all. Also to say that you looked and there was nothing."`
-	Latest  latestCmd  `cmd:"" help:"Give back what is kept: every row or file once, in its newest version. With only a SOURCE, list what there is."`
+	Latest  latestCmd  `cmd:"" help:"Give back what is kept: every row or file once, in its newest version, rows in order of time. With only a SOURCE, list what there is."`
 	Ls      lsCmd      `cmd:"" aliases:"list" help:"List the sources: last look, newest item, size, number of problems."`
 	Check   checkCmd   `cmd:"" help:"Look for holes, silence, and lost or changed files. Exits 1 when there is one; one line each."`
 
@@ -44,9 +44,9 @@ type declareCmd struct {
 	Who   string   `required:"" help:"Who fetches it and gets asked when it breaks."`
 	Kind  string   `required:"" enum:"files,rows" help:"files: an export, a statement or a folder that comes again from time to time. rows: something that keeps growing (chats), one JSON object per line."`
 	Every string   `required:"" help:"Somebody looks at least this often: 1d, 31d; or none."`
-	Quiet string   `help:"rows: the longest silence that is still normal, such as 30h; or none."`
-	ID    []string `help:"rows: the fields that make two rows the same item, such as local_id,timestamp."`
-	Time  string   `help:"rows: the field that says when the item happened."`
+	Quiet string   `help:"rows, required: the longest silence of the whole source that is still normal, such as 30h; or none. One chat or account that falls silent among others does not ring; what must ring alone is declared as a source of its own."`
+	ID    []string `help:"rows, required: the fields that make two rows the same item, such as local_id,timestamp."`
+	Time  string   `help:"rows, required: the field that says when the item happened."`
 	From  string   `help:"Data is expected from this date on (default: from the first item)."`
 	Zone  string   `help:"The zone its days and months are counted in, such as Asia/Shanghai (default: this machine's)."`
 	At    string   `type:"path" help:"Folder to keep it in (default ~/.local/share/keep/NAME)."`
@@ -66,7 +66,7 @@ type putCmd struct {
 	Paths   []string `arg:"" optional:"" name:"path" help:"Files or folders. For rows: one OBJECT.jsonl per chat or account, or a folder of them."`
 	Covers  string   `help:"files: the period this covers, such as 2026-03 or 2026-03-05..2026-03-31, or none. Missing months are found by it."`
 	Taken   *string  `help:"When this was read at the source, if not now. For old exports."`
-	Failed  []string `sep:"none" placeholder:"PART" help:"A part the source did not give this time. Repeat for each. The next put without it says that everything was read, that part too."`
+	Failed  []string `sep:"none" placeholder:"PART" help:"A part (a chat, a file) that could not be read this time; repeat for each. Needs no PATH if nothing else was read. It rings until the next put without it, which says that everything was read, also what this one missed."`
 	Partial bool     `help:"You did not look at everything, so this does not count as a look at the whole source."`
 	Nothing bool     `help:"You looked and there was nothing to hand over."`
 }
@@ -150,7 +150,7 @@ func (c *lsCmd) Run(g *cli) error {
 				look = r.LastLook.In(s.Loc).Format("2006-01-02 15:04")
 			}
 			if !r.Newest.IsZero() {
-				newest = r.Newest.Add(-time.Second).In(s.Loc).Format("2006-01-02 15:04")
+				newest = lastMoment(r).Format("2006-01-02 15:04")
 			}
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%.1f\t%d\n", r.Name, kind, who, look, newest, r.Items, r.Arrivals, float64(r.Bytes)/1e6, len(r.Problems))
@@ -192,20 +192,31 @@ func (c *checkCmd) Run(g *cli) error {
 func reach(r *store.Report) string {
 	s := ""
 	if !r.Newest.IsZero() {
-		s = fmt.Sprintf("; from %s to %s ", r.Oldest.In(r.Source.Loc).Format(time.DateOnly), r.Newest.Add(-time.Second).In(r.Source.Loc).Format(time.DateOnly))
-		switch {
-		case r.Source.Quiet == "none":
-			s += "silences are not looked at"
-		case r.Known > 0:
-			s += fmt.Sprintf("nothing missing but %d known holes", r.Known)
-		default:
-			s += "nothing missing"
+		s = "; every day is covered"
+		if r.Source.Kind == store.Rows {
+			s = "; the source as a whole was never silent for more than " + r.Source.Quiet
+			if r.Source.Quiet == "none" {
+				s = "; silences are not looked at"
+			}
+		}
+		s += fmt.Sprintf(", %s to %s", r.Oldest.In(r.Source.Loc).Format(time.DateOnly), lastMoment(r).Format(time.DateOnly))
+		if r.Known > 0 {
+			s += fmt.Sprintf(", but for %d known holes", r.Known)
 		}
 	}
 	if !r.Next.IsZero() {
 		s += "; next look by " + r.Next.In(r.Source.Loc).Format("2006-01-02 15:04")
 	}
 	return s
+}
+
+// lastMoment is the newest item, or the last second of the newest period.
+func lastMoment(r *store.Report) time.Time {
+	t := r.Newest.In(r.Source.Loc)
+	if r.Source.Kind == store.Files {
+		t = t.Add(-time.Second)
+	}
+	return t
 }
 
 // Execute runs one command line and gives the exit code.

@@ -73,7 +73,7 @@ func (h *Home) check(name string) *Report {
 	}
 	r.Arrivals = len(all)
 	s.checkFiles(r, all)
-	s.checkDeclaration(r, all)
+	s.checkDeclaration(r, all, h.Now())
 	s.checkDoubts(r, all)
 	s.checkSilence(r, all, h.Now())
 	return r
@@ -188,7 +188,7 @@ func (s *Source) checkFiles(r *Report, all []*arrival) {
 }
 
 // checkDeclaration finds a declaration that was loosened after data came in, without a date and a reason.
-func (s *Source) checkDeclaration(r *Report, all []*arrival) {
+func (s *Source) checkDeclaration(r *Report, all []*arrival, now time.Time) {
 	explained := func(what, now string) bool {
 		for i := len(s.Changed) - 1; i >= 0; i-- {
 			if c := s.Changed[i]; c.What == what && c.To == now {
@@ -236,6 +236,7 @@ func (s *Source) checkDeclaration(r *Report, all []*arrival) {
 			if was := f.was(a.Declared); f.bad(f.now, was) {
 				if !explained(f.what, f.now) {
 					r.add("%s went from %s to %s without a changed line that says when and why", f.what, orNone(was), orNone(f.now))
+					r.Hints = append(r.Hints, fmt.Sprintf("if that was meant, add under changed: in %s:  - {what: %s, from: %q, to: %q, on: %s, why: ...}", s.yaml(), f.what, orNone(was), f.now, now.In(s.Loc).Format(time.DateOnly)))
 				}
 				break
 			}
@@ -313,6 +314,7 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 	}
 	if len(failed) > 0 {
 		r.add("the last look could not read all parts; parts not read: %d", len(failed))
+		r.Hints = append(r.Hints, fmt.Sprintf("which parts: failed in %s", filepath.Join(look.dir, "record.json")))
 	}
 
 	var had []span

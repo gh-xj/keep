@@ -313,7 +313,7 @@ func TestEveryFileOnce(t *testing.T) { // INV-9: a statement a month, each hande
 		t.Fatalf("got %q", out)
 	}
 	out, _ = w.keep(0, "check")
-	w.has(out, "bank: ok; from 2026-08-01 to 2026-11-30 nothing missing")
+	w.has(out, "bank: ok; every day is covered, 2026-08-01 to 2026-11-30")
 }
 
 func TestShrunkFileIsKeptAndMarked(t *testing.T) { // belief 6
@@ -437,7 +437,7 @@ func TestPeriods(t *testing.T) { // INV-11 for files
 	w.keep(1, "check")
 	w.edit("bank", "explained:\n  - {from: 2026-03-01, to: 2026-03-31, why: the bank has none}\n")
 	out, _ = w.keep(0, "check")
-	w.has(out, "nothing missing but 1 known holes")
+	w.has(out, ", but for 1 known holes")
 	w.keep(0, "put", "bank", w.write("in/2026-03.pdf", "march"), "--covers", "2026-03")
 	w.keep(0, "check")
 }
