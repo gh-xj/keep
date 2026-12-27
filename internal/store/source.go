@@ -185,6 +185,9 @@ func NewHome() (*Home, error) {
 		return nil, err
 	}
 	home := &Home{List: os.Getenv("KEEP_SOURCES"), Root: os.Getenv("KEEP_ROOT"), Now: time.Now}
+	if (home.List == "") != (home.Root == "") { // half a trial leaves its other half among the real sources
+		return nil, ErrUsage{"set both KEEP_SOURCES and KEEP_ROOT, or neither"}
+	}
 	home.State = filepath.Join(filepath.Dir(home.List), "state")
 	if home.List == "" {
 		home.State = filepath.Join(h, ".local", "state", "keep")

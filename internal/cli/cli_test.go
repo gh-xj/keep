@@ -581,3 +581,75 @@ func TestOnlyPartsSoFar(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestHalfATrial(t *testing.T) { // a trial must not end up among the real sources
+	for _, name := range []string{"KEEP_SOURCES", "KEEP_ROOT"} {
+		w := newWorld(t)
+		t.Setenv("HOME", w.p("home"))
+		t.Setenv(name, "")
+		_, e := w.keep(2, "declare", "x", "--what", "w", "--who", "w", "--kind", "files", "--every", "none")
+		w.has(e, "set both KEEP_SOURCES and KEEP_ROOT")
+		if _, err := os.Stat(w.p("home")); err == nil {
+			t.Fatal("something was written")
+		}
+	}
+}
+
+// A reference made today opens the same bytes after a later version, a void, and a new name and folder,
+// with the commands that docs/format.md prints. Its example cannot change.
+func TestAReferenceStaysGood(t *testing.T) { // INV-6
+	const row, rowHash = `{"id":"v1","title":"Café \"one\"","n":1.0}`, "4a67fd15069347440c1cf43fc82ecf1aaf70290fb4b398d63b16ff357299ee04"
+	const text, textHash = "first edition\n", "b9206f47fe7c8d5d6aaa0ffc1c50fd19403d7f9d69a48d3a0cd7a23f0b14ae1d"
+	b, _ := os.ReadFile("../../docs/format.md")
+	_, doc, _ := strings.Cut(string(b), "## Pointing at something kept")
+	doc, _, _ = strings.Cut(doc, "\n## ")
+	if !strings.Contains(doc, "`"+row+"`") {
+		t.Fatal("the example row is gone")
+	}
+	_, commands, _ := strings.Cut(doc, "```sh\n")
+	commands, _, _ = strings.Cut(commands, "```")
+	w := newWorld(t)
+	w.keep(0, "declare", "talks", "--what", "w", "--who", "w", "--kind", "rows", "--every", "none", "--quiet", "none", "--id", "id", "--time", "at")
+	w.keep(0, "declare", "books", "--what", "w", "--who", "w", "--kind", "files", "--every", "none")
+	for _, n := range []string{"b/ch 1.txt", "b/same.txt", "b/back\\slash.txt"} {
+		w.write("in/"+n, text)
+	}
+	w.keep(0, "put", "books", w.p("in/b"))
+	w.keep(3, "put", "talks", w.write("in/ann.jsonl", row+"\n")) // it has no time, so it is marked
+	w.write("in/b/ch 1.txt", "second edition\n")
+	w.keep(0, "put", "books", w.p("in/b"))
+	w.keep(3, "put", "talks", w.write("in/ann.jsonl", strings.Replace(row, "1.0", "1", 1)+"\n"))
+	w.edit("books", "void:\n  - {arrival: 1, why: test}\n")
+	if err := os.Rename(w.p("root"), w.p("elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	run := func(commands string) string {
+		c := exec.Command("/bin/sh", "-c", strings.ReplaceAll(commands, "<folder>", "*"))
+		c.Dir = w.p("elsewhere")
+		out, _ := c.Output()
+		return string(out)
+	}
+	files, rows := 0, 0
+	for _, l := range strings.Split(strings.TrimSpace(run(commands)), "\n") {
+		if l == rowHash+"  "+row {
+			rows++
+			continue
+		}
+		sums, rest, _ := strings.Cut(l, ":")
+		found, path, _ := strings.Cut(rest, "  ")
+		b, err := os.ReadFile(filepath.Join(w.p("elsewhere"), filepath.Dir(sums), strings.ReplaceAll(path, `\\`, `\`)))
+		if err != nil || string(b) != text || strings.TrimPrefix(found, `\`) != textHash {
+			t.Fatalf("%v: %q", err, l)
+		}
+		files++
+	}
+	if files != 3 || rows != 1 {
+		t.Fatalf("%d files, %d rows", files, rows)
+	}
+	if out := run(strings.NewReplacer("'v1'", "''", "ann.jsonl", "*.jsonl").Replace(commands)); !strings.Contains(out, "\n"+rowHash+"  "+row+"\n") {
+		t.Fatalf("trying every row: %q", out)
+	}
+	if out := run(strings.NewReplacer(rowHash[:16], strings.Repeat("0", 16), textHash[:16], strings.Repeat("0", 16)).Replace(commands)); out != "" {
+		t.Fatalf("a wrong hash found %q", out)
+	}
+}

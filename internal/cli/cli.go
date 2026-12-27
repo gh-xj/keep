@@ -15,7 +15,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.2.1"
+var version = "0.2.2"
 
 const (
 	exitOK = iota
@@ -104,7 +104,7 @@ func (c *putCmd) Run(g *cli) error {
 
 type latestCmd struct {
 	Source string `arg:""`
-	Object string `arg:"" optional:"" help:"One chat, account or file, written to standard output."`
+	Object string `arg:"" optional:"" help:"One chat, account or file, written to standard output. Put -- before a name that begins with a dash."`
 	To     string `type:"path" help:"Write everything into this empty folder."`
 }
 

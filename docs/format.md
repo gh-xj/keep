@@ -92,6 +92,53 @@ in, says so), `folders` (files: the folders handed over, also empty ones),
 `shrunk`), `sums` (hash of `SHA256SUMS`),
 `previous` (hash of the record before it).
 
+## Pointing at something kept
+
+A note, a table or another source that speaks of something kept gives its name and
+the first 16 characters of its SHA-256:
+
+```
+keep:books/b/ch 1.txt sha256:b9206f47fe7c8d5d
+keep:talks/ann#v1 sha256:4a67fd1506934744
+```
+
+The first is a file: the source, and the path as `keep latest books` lists it. The
+second is a row: the source, the object (the row is in `files/ann.jsonl`), and the
+`id` (several fields: joined with commas). The name goes up to ` sha256:`. It is
+for people and says where to look; the hash decides, also when the source has
+another name or folder by then, or a later version of the item. The hash of a file
+is that of its bytes. The hash of a row is that of its line as it is stored,
+without the line break; every other character counts.
+
+```sh
+h() { if command -v shasum >/dev/null; then shasum -a 256; else sha256sum; fi; }  # Mac or Linux
+
+# a file: prints the arrival that has it, the whole hash and the path in that arrival
+grep -HE '^\\?b9206f47fe7c8d5d' <folder>/arrivals/*/SHA256SUMS
+
+# a row: prints the whole hash and the row; 'v1', any text of the row, only makes it quick
+cat <folder>/arrivals/*/files/ann.jsonl | grep -F 'v1' | while IFS= read -r row; do
+  printf '%s  %s\n' "$(printf %s "$row" | h | cut -c1-64)" "$row"
+done | grep '^4a67fd1506934744'
+```
+
+`<folder>` is the folder of the source, the one with `source.yaml` in it;
+`~/.local/share/keep/*` in its place looks through all sources there. The file is
+then `<folder>/arrivals/<arrival>/<path>`; hash it before you trust it. (A path with
+a backslash or a line break in it is printed escaped, after a backslash.) No row?
+Try again with `''` for `'v1'`, because an id can be written in another way, and with
+`*.jsonl`, because the object can have a new name; every row is then tried, which
+takes minutes. The example is a file with the one line `first edition` and a line
+break, and the row `{"id":"v1","title":"Café \"one\"","n":1.0}`. To make a reference,
+hash what `keep latest` gives.
+
+More than one line with the same whole hash is the same bytes stored more than
+once, and any of them will do. Two different whole hashes, or no line after all of
+this and no error message either, is a broken reference: say so, do not guess.
+Neither the place and form of `SHA256SUMS` nor what is hashed can ever change. Put
+the address and the title beside the reference: they are what is left when every
+copy is gone.
+
 ## Rules a reader would otherwise have to know
 
 - Two rows with the same `id` are one item. The one read last at the source is

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2 — 2026-12-27
+
+- `KEEP_SOURCES` and `KEEP_ROOT` go together: with only one of them, a trial left
+  its source among the real ones.
+- `docs/format.md` says how to point at something kept: a name for people and a
+  hash that finds it. The program does nothing new for it.
+
 ## 0.2.1 — 2026-12-26
 
 - A source of which only parts were handed over so far (`--partial`) shows its
