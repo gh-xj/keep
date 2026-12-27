@@ -39,7 +39,13 @@ var code = regexp.MustCompile(`^(?:[A-Za-z_.]+[(\[]|\$[({]|\$[A-Za-z_]+[,;)]*$|<
 // variable is a name without a digit in it; it counts as code when it ends like a listed field: self.openai_api_key
 var variable = regexp.MustCompile(`^([A-Za-z_.]+)[,;)\]}]*$`)
 
-func isCode(value string) bool {
+// joined is what a script puts together: cookie = name + "=" + value
+var joined = regexp.MustCompile(`^[A-Za-z_$][\w$.]*$`)
+
+func isCode(value, rest string) bool {
+	if joined.MatchString(value) && strings.HasPrefix(strings.TrimLeft(rest, " \t"), "+ ") {
+		return true
+	}
 	if m := variable.FindStringSubmatch(value); m != nil {
 		name := strings.ToLower(strings.NewReplacer("_", "", ".", "").Replace(m[1]))
 		for n := range credentialNames {
@@ -142,8 +148,10 @@ func credentialInJSON(r io.Reader) (name string, ok bool) {
 func credentialInText(r *bufio.Reader) (string, error) {
 	for n := 0; ; n++ {
 		line, err := r.ReadString('\n')
-		if m := assigned.FindStringSubmatch(line); m != nil && isCredentialName(m[1]) && !isCode(m[2]) {
-			return m[1], nil
+		if m := assigned.FindStringSubmatchIndex(line); m != nil {
+			if name := line[m[2]:m[3]]; isCredentialName(name) && !isCode(line[m[4]:m[5]], line[m[5]:]) {
+				return name, nil
+			}
 		}
 		if n == 0 { // the header of a table
 			for _, c := range strings.FieldsFunc(line, func(c rune) bool { return c == ',' || c == ';' || c == '\t' }) {
