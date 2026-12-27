@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A book or a page about programs is no longer refused because its example says
+  `client_secret=os.getenv(...)` or `api_key=your_key`. A real value still is.
+
 ## 0.2.2 — 2026-12-27
 
 - `KEEP_SOURCES` and `KEEP_ROOT` go together: with only one of them, a trial left

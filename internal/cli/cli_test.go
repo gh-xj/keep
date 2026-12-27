@@ -503,12 +503,19 @@ func TestCredentials(t *testing.T) { // INV-17
 			t.Fatalf("the value was printed: %s", e)
 		}
 	}
+	for i, v := range []string{`$2b$10$` + value, "your" + value, "hunter2.hunter2", value + "(", "xx" + value, "<" + value} {
+		w.keep(1, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/v%d", i), "# a manual\npassword = "+v+"\n"))
+	}
 	w.keep(1, "put", "chat", w.write("in/a.jsonl", `{"id":1,"ts":1798300000,"refresh_token":"`+value+`"}`))
 	if got, _ := filepath.Glob(w.p("root/*/arrivals/*")); len(got) != 0 {
 		t.Fatalf("something was stored: %v", got)
 	}
 	w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, "2026-12-26T19:00:00Z", `my password: `+value+` and "token":"`+value+`"`)))
 	w.keep(0, "put", "bank", "--covers", "none", w.write("in/ok.json", `{"next_page_token":"`+value+`","token":3,"password":""}`))
+	w.keep(0, "put", "bank", "--covers", "none", w.write("in/book.md", "# a book about programs\n"+ // what stands for a login and is none
+		"    client_secret=os.getenv('CLIENT_SECRET'),\n    client_secret=client_secret)\n  api_key=self.openai_api_key)\n"+
+		"export API_KEY=${MY_API_KEY}\nTOKEN=$MY_TOKEN\nAPI_KEY='your_key_here'\ntoken: <your-token-here>\napi_key=os.environ[\"KEY\"])\nsecret: xxxxxxxxxxxx\n"))
+	w.keep(1, "put", "bank", "--covers", "none", w.write("in/book2.md", "client_secret=os.getenv('CLIENT_SECRET')\nclient_secret="+value+"\n"))
 }
 
 func TestPlainTextInGit(t *testing.T) { // INV-18

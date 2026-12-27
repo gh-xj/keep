@@ -32,6 +32,25 @@ const shortest = 8 // a value shorter than this is a word, a flag or a count
 
 var assigned = regexp.MustCompile(`^\s*(?:export\s+)?["']?([A-Za-z][A-Za-z_-]{2,30})["']?\s*[:=]\s*["']?([^\s"']{8,})`)
 
+// code is a value that stands for a login and is none: what a program or a manual writes there.
+// client_secret=os.getenv("X"), api_key=self.api_key, token: ${TOKEN}, password=your_password
+var code = regexp.MustCompile(`^(?:[A-Za-z_.]+[(\[]|\$[({]|\$[A-Za-z_]+[,;)]*$|<[^>]*>|\{\{|(?i:your[_-]|process\.env\.|x+$))`)
+
+// variable is a name without a digit in it; it counts as code when it ends like a listed field: self.openai_api_key
+var variable = regexp.MustCompile(`^([A-Za-z_.]+)[,;)\]}]*$`)
+
+func isCode(value string) bool {
+	if m := variable.FindStringSubmatch(value); m != nil {
+		name := strings.ToLower(strings.NewReplacer("_", "", ".", "").Replace(m[1]))
+		for n := range credentialNames {
+			if strings.HasSuffix(name, n) {
+				return true
+			}
+		}
+	}
+	return code.MatchString(value)
+}
+
 // credentialIn gives the name of the first listed field that holds a value, or "".
 func credentialIn(path string) (string, error) {
 	f, err := os.Open(path)
@@ -123,7 +142,7 @@ func credentialInJSON(r io.Reader) (name string, ok bool) {
 func credentialInText(r *bufio.Reader) (string, error) {
 	for n := 0; ; n++ {
 		line, err := r.ReadString('\n')
-		if m := assigned.FindStringSubmatch(line); m != nil && isCredentialName(m[1]) {
+		if m := assigned.FindStringSubmatch(line); m != nil && isCredentialName(m[1]) && !isCode(m[2]) {
 			return m[1], nil
 		}
 		if n == 0 { // the header of a table
