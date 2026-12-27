@@ -9,6 +9,8 @@
 - `put --note key=value`, `--by`: where it came from and who brought it. Each arrival
   also records the program and its version, the machine, the path of new files, the
   address macOS noted on a download, and `source.yaml` when it changed.
+- `check --refs-in` also refuses a line whose name and hash do not belong together, and
+  says when a newer version came in since. A browser's cookie file is refused.
 - `latest --since ARRIVAL`: only what is new. `latest --json`, `put --json`.
 
 - A book or a page about programs is no longer refused because its example says

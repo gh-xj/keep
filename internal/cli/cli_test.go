@@ -495,7 +495,7 @@ func TestCredentials(t *testing.T) { // INV-17
 	value := strings.Repeat("z9", 8)
 	for i, body := range []string{
 		`{"rows":[1],"session":{"accessToken":"` + value + `"}}`, `[{"name":"Cookie","value":"` + value + `"}]`, `{"cookies":[{"n":1}]}`,
-		"GET /\nSet-Cookie: " + value + "\n", "export API_KEY=" + value + "\n", "title,username,password\nx,y,z\n",
+		"# Netscape HTTP Cookie File\n.example.org\tTRUE\t/\tTRUE\t0\tsid\t" + value + "\n", "GET /\nSet-Cookie: " + value + "\n", "export API_KEY=" + value + "\n", "title,username,password\nx,y,z\n",
 	} {
 		_, e := w.keep(1, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/%d", i), body))
 		w.has(e, "login credential")

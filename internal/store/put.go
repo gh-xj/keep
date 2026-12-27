@@ -495,9 +495,11 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 			where[sum] = m.At
 			sums[p] = sum
 			r.Kept++
-			m.Origin, m.Loaded = i.from, downloadedFrom(i.from)
 		} else if err := os.Remove(to); err != nil {
 			return err
+		}
+		if firstWith(all, m.Path, sum) == nil { // new bytes, or known ones under a new name
+			m.Origin, m.Loaded = i.from, downloadedFrom(i.from)
 		}
 		r.Set = append(r.Set, m)
 		r.Refs = append(r.Refs, reference(s.Name, m.Path, sum))

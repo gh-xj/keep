@@ -11,7 +11,7 @@ The two meet in two places only: the number of the work item, and the line that 
 ## Before you fetch
 
     keep ls                       # which sources there are, and up to when
-    keep latest work repo/W-0012/ # what this work item has already
+    keep latest work repo/W-0012/ # what this work item has already; "holds nothing" is normal at first
 
 ## When you have it, not later
 
@@ -43,7 +43,9 @@ work item. Pass on to other agents the conclusion and the line, not a retelling.
     keep latest work repo/W-0012/ --json                                    # who, when, from where
     keep check --refs-in report.md                                          # does every citation hold?
 
-Run the last one before you call a report finished. Exit 0: every line holds.
+Run the last one before you call a report finished. Exit 0: every line holds. It says
+so when a newer version came in since. It cannot tell whether the original supports
+what you wrote; read that yourself.
 
 ## Exit codes
 

@@ -123,16 +123,27 @@ type latestCmd struct {
 	Object string `arg:"" optional:"" help:"One chat, account or file, written to standard output. With a / at its end: everything in that folder. Put -- before a name that begins with a dash."`
 	To     string `type:"path" help:"Write everything, or everything in that folder, into this empty folder."`
 	Since  int    `placeholder:"ARRIVAL" help:"Only what came in, or in a newer version, after this arrival. The answer says which arrival to give next time."`
-	JSON   bool   `help:"The list as one JSON object per line: name, reference, arrival, who, notes, where it came from."`
+	JSON   bool   `help:"The list, or the one a reference stands for, as one JSON object per line: name, reference, arrival, who, notes, where it came from."`
 }
 
 func (c *latestCmd) Run(g *cli) error {
 	if strings.HasPrefix(c.Source, "keep:") {
 		ref, ok := store.ParseRef(strings.TrimSpace(c.Source + " " + c.Object))
-		if !ok || c.To != "" || c.Since > 0 || c.JSON {
+		if !ok || c.To != "" || c.Since > 0 {
 			return store.ErrUsage{Text: "a reference looks like 'keep:bank/a.pdf sha256:0123456789abcdef', in quotes, with nothing else; its bytes go to standard output"}
 		}
-		return g.home.Finder().Open(ref, g.out)
+		f := g.home.Finder()
+		if !c.JSON {
+			return f.Open(ref, g.out)
+		}
+		if err := f.Open(ref, io.Discard); err != nil {
+			return err
+		}
+		e, _, _ := f.Look(ref)
+		if e == nil {
+			return errors.New("the bytes are there, but not as a file under that name, so there is nothing more to say about them")
+		}
+		return g.json(e)
 	}
 	one := c.Object != "" && !strings.HasSuffix(c.Object, "/")
 	if one && c.To != "" {
@@ -253,11 +264,21 @@ func (c *checkCmd) refs(g *cli) error {
 		if err != nil {
 			return err
 		}
-		bad := 0
+		bad, older := 0, 0
 		for _, r := range refs {
 			if err := f.Open(r, io.Discard); err != nil {
 				bad++
 				fmt.Fprintf(g.out, "%s:%d: keep:%s/... sha256:%.16s: %s\n", file, r.Line, r.Source, r.Sum, err)
+				continue
+			}
+			_, named, newer := f.Look(r)
+			if !named {
+				bad++
+				fmt.Fprintf(g.out, "%s:%d: keep:%s/... sha256:%.16s: these bytes were never kept under that name; name or hash is wrong\n", file, r.Line, r.Source, r.Sum)
+			}
+			if newer {
+				older++
+				fmt.Fprintf(g.err, "%s:%d: note: a newer version of what is cited came in since\n", file, r.Line)
 			}
 		}
 		switch {
@@ -268,7 +289,7 @@ func (c *checkCmd) refs(g *cli) error {
 			fmt.Fprintf(g.out, "%s: references: %d, of which %d do not hold\n", file, len(refs), bad)
 			g.code = exitProblem
 		default:
-			fmt.Fprintf(g.out, "%s: ok; references: %d, all bytes are there and unchanged\n", file, len(refs))
+			fmt.Fprintf(g.out, "%s: ok; references: %d, all bytes are there and unchanged%s\n", file, len(refs), map[bool]string{true: fmt.Sprintf("; cited in an older version: %d", older)}[older > 0])
 		}
 	}
 	return nil

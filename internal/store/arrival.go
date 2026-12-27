@@ -27,7 +27,7 @@ type Member struct {
 	SHA256   string    `json:"sha256"`
 	Bytes    int64     `json:"bytes"`
 	Shrunk   bool      `json:"shrunk,omitempty"`
-	Origin   string    `json:"origin,omitempty"`          // new bytes: the path they were read from
+	Origin   string    `json:"origin,omitempty"`          // new bytes or a new name: the path it was read from
 	Loaded   []string  `json:"downloaded_from,omitempty"` // and the addresses macOS noted on the file
 }
 

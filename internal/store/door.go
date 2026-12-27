@@ -69,6 +69,9 @@ func credentialIn(path string) (string, error) {
 	if bytes.IndexByte(head, 0) >= 0 {
 		return "", nil // binary: not read, and the documents say so
 	}
+	if t := string(head); strings.HasPrefix(t, "# Netscape HTTP Cookie File") || strings.HasPrefix(t, "# HTTP Cookie File") {
+		return "cookie file", nil
+	}
 	if t := bytes.TrimLeft(head, " \t\r\n\ufeff"); len(t) > 0 && (t[0] == '{' || t[0] == '[') {
 		if name, ok := credentialInJSON(r); ok || name != "" {
 			return name, nil

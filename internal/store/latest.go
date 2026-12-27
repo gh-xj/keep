@@ -179,25 +179,16 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 		for _, path := range paths {
 			m := now[path]
 			n, p, _ := strings.Cut(m.At, "/")
+			came := firstWith(all, path, m.SHA256)
 			if object != "" && path != object || !strings.HasPrefix(path, folder) {
 				continue
 			}
 			found = true
-			came := at[n]
-			if came != nil && came.Arrival <= o.Since {
+			if came.Arrival <= o.Since {
 				continue
 			}
 			if list {
-				e := Entry{Name: path, Ref: reference(s.Name, path, m.SHA256), Bytes: m.Bytes, Modified: &m.Modified}
-				if came != nil {
-					e.Arrival, e.Taken, e.By, e.Notes = came.Arrival, came.Taken, came.By, came.Notes
-					for _, x := range came.Set {
-						if x.At == m.At && x.Origin != "" {
-							e.Origin, e.Downloaded = x.Origin, x.Loaded
-						}
-					}
-				}
-				l.List = append(l.List, e)
+				l.List = append(l.List, s.entry(came, path, m.SHA256))
 				continue
 			}
 			if at[n] == nil || at[n].sums[p] != m.SHA256 {
@@ -267,6 +258,28 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 		return l, fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is", s.Name, object, s.Name)
 	}
 	return l, nil
+}
+
+// firstWith gives the arrival that first brought these bytes under this name, or nil.
+func firstWith(all []*arrival, path, sum string) *arrival {
+	for _, a := range all {
+		for _, m := range a.Set {
+			if !a.void && m.Path == path && strings.HasPrefix(m.SHA256, sum) {
+				return a
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Source) entry(a *arrival, path, sum string) Entry {
+	e := Entry{Name: path, Arrival: a.Arrival, Taken: a.Taken, By: a.By, Notes: a.Notes}
+	for _, m := range a.Set {
+		if m.Path == path {
+			e.Ref, e.Bytes, e.Modified, e.Origin, e.Downloaded = reference(s.Name, path, m.SHA256), m.Bytes, &m.Modified, m.Origin, m.Loaded
+		}
+	}
+	return e
 }
 
 // handOn gives the bytes of a kept file. It reads them twice: once before the first byte is handed on,

@@ -40,6 +40,15 @@ func TestCiteAndOpen(t *testing.T) { // INV-20
 	if strings.Contains(out, "SECRET") {
 		t.Fatalf("a name was printed: %s", out)
 	}
+	// the bytes of one file under the name of another: the line misleads
+	lie := strings.Replace(refs[1], "table.csv", "page 1.html", 1)
+	out, _ = w.keep(1, "check", "--refs-in", w.write("lie.md", lie))
+	w.has(out, "never kept under that name")
+	out, e := w.keep(0, "check", "--refs-in", report)
+	w.has(out, "cited in an older version: 1")
+	w.has(e, "report.md:1: note: a newer version")
+	out, _ = w.keep(0, "latest", refs[0], "--json")
+	w.has(out, `"arrival":1`)
 	// damage is not handed on
 	kept := w.p("root/work/arrivals/000001/files/repo/W-0012/page 1.html")
 	_ = os.Chmod(kept, 0o600)
@@ -124,9 +133,18 @@ func TestFolderAndSince(t *testing.T) { // INV-22
 		t.Fatalf("%v", m)
 	}
 	w.keep(1, "latest", "work", "W-3/")
+	// known bytes under another name, brought by somebody else, are new there and theirs
+	w.keep(0, "put", "work", "--under", "W-2", "--by", "other", w.write("in/a.txt", "W-1a"))
+	out, _ := w.keep(0, "latest", "work", "W-2/", "--since", "4", "--json")
+	w.has(out, `"arrival":5`)
+	w.has(out, `"by":"other"`)
+	w.keep(0, "put", "work", "--under", "W-1", w.write("in/a.txt", "W-1a")) // nothing new
+	if out, _ := w.keep(0, "latest", "work", "--since", "5"); out != "" {
+		t.Fatalf("got %q", out)
+	}
 	out, e := w.keep(0, "latest", "work", "--since", "2", "--json")
-	w.has(e, "up to arrival 4")
-	if strings.Count(out, "\n") != 2 || strings.Contains(out, "W-2/") {
+	w.has(e, "up to arrival 6")
+	if strings.Count(out, "\n") != 3 || strings.Contains(out, "W-2/b") {
 		t.Fatalf("got %s", out)
 	}
 	w.keep(2, "latest", "work", "--since", "9")

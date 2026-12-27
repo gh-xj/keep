@@ -66,6 +66,7 @@ type shelf struct {
 	files  map[string][]string // first 16 characters of the hash -> arrival/path
 	rows   map[string][][]byte // the same for rows, for the objects read so far
 	read   map[string]bool
+	now    map[string]kept
 }
 
 func (h *Home) Finder() *Finder { return &Finder{h, map[string]*shelf{}} }
@@ -82,7 +83,7 @@ func (f *Finder) shelf(name string) (*shelf, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &shelf{src, all, map[string][]string{}, map[string][][]byte{}, map[string]bool{}}
+	s := &shelf{src, all, map[string][]string{}, map[string][][]byte{}, map[string]bool{}, nil}
 	for _, a := range all {
 		for p, sum := range a.sums {
 			if src.Kind == Files && len(sum) == 64 {
@@ -92,6 +93,25 @@ func (f *Finder) shelf(name string) (*shelf, error) {
 	}
 	f.loaded[name] = s
 	return s, nil
+}
+
+// Look says more about a reference to a file whose bytes are there: false when the source it names
+// never had them under that name, so the line misleads whoever reads it; newer when that name has
+// other bytes by now. A source that is unknown by that name may have been renamed, and passes.
+func (f *Finder) Look(r Ref) (e *Entry, named, newer bool) {
+	s, err := f.shelf(r.Source)
+	if err != nil || s.source.Kind != Files {
+		return nil, true, false
+	}
+	a := firstWith(s.all, r.Name, r.Sum)
+	if a == nil {
+		return nil, len(s.files[r.Sum[:16]]) == 0, false
+	}
+	if s.now == nil {
+		s.now = s.source.current(s.all)
+	}
+	x := s.source.entry(a, r.Name, r.Sum)
+	return &x, true, !strings.HasPrefix(s.now[r.Name].SHA256, r.Sum)
 }
 
 func (s *shelf) readRows(object string) {
