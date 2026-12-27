@@ -47,9 +47,13 @@ does record that somebody looked.
 keeps both, and the count of new versions is printed.
 *Test:* an edited row; a nickname changed on every row of one person.
 
-**INV-9  A set stays a set.** When one file of seven changed, a reader asking
-for the latest gets all seven.
-*Test:* that case. The prototype returned one.
+**INV-9  One way out.** `latest` gives a file set complete, also when one file of
+seven changed; and for rows it gives every item once, in its current version,
+without void arrivals. The rule for merging versions exists here and nowhere
+else, so every reader goes through it.
+*Test:* one changed file of seven (the prototype returned one); an item edited
+twice and one edited back; an old export handed over after a newer one; the same
+question before and after a void line.
 
 **INV-10  Void is reversible.** A void arrival is skipped by readers and by the
 search for holes; without the line everything is as before.
@@ -82,26 +86,32 @@ them, names each problem, then exits 1. A declared source whose folder is gone
 is a problem, not an absence.
 
 **INV-15  Nothing private is printed.** Output holds source names, dates, counts
-and arrival numbers. File names often carry a person's name, so they are not
-printed; the one path printed is the folder a reader asked for.
+and arrival numbers. File and object names often carry a person's name, so they
+are not printed, with two exceptions: a refused `put` names the file that caused
+it to whoever handed it over, and `latest` gives what was asked for.
 *Test:* marked strings in content and in file names, searched for in all output.
+
+**INV-16  The same problem is the same line.** `check` prints one line per
+problem, and a line changes only when the problem does. Whoever runs it daily
+can ring on new lines only, so an old hole does not cover a new one.
+*Test:* `check` on two days in two time zones, compared.
 
 ## At the door
 
-**INV-16  Listed credential fields are refused.** An arrival with a field on the
+**INV-17  Listed credential fields are refused.** An arrival with a field on the
 list (token, cookie, password and the like) is refused whole; the field is
 named, the value is not. A field with another name, or a token pasted into the
 text of a chat, gets through: the list lowers the risk and proves nothing.
 *Test:* one per listed field, and a chat message that merely talks about a
 password, which must be stored.
 
-**INV-17  No private plain text in git.** A path inside a git work tree that is
+**INV-18  No private plain text in git.** A path inside a git work tree that is
 neither encrypted nor ignored is refused, and `check` looks again every time,
 because the rules can change after the file is stored. If git cannot answer,
 that is a failure.
 *Test:* a new folder outside the encryption rules; rules removed afterwards; a
 broken `git`.
 
-**INV-18  Offline and nameless.** No network package is linked in, and no source
+**INV-19  Offline and nameless.** No network package is linked in, and no source
 is named in the code.
 *Test:* the import list; a search for the declared source names.
