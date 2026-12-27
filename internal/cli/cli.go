@@ -73,8 +73,9 @@ type putCmd struct {
 	Failed  []string `sep:"none" placeholder:"PART" help:"A part (a chat, a file) that could not be read this time; repeat for each. Needs no PATH if nothing else was read. It rings until the next put without it, which says that everything was read, also what this one missed."`
 	Partial bool     `help:"You did not look at everything, so this does not count as a look at the whole source."`
 	Nothing bool     `help:"You looked and there was nothing to hand over."`
-	Saw     []byte   `type:"filecontent" placeholder:"LIST" help:"A file, or - for standard input, with the name of everything that is at the source now, one a line; also what is neither new nor due. Files: the path as latest lists it. Rows: OBJECT#ID. latest --gone then tells what is gone."`
+	Saw     string   `type:"path" placeholder:"LIST" help:"A file, or - for standard input, with the name of everything that is at the source now, one a line; also what is neither new nor due. Files: the path as latest lists it. Rows: OBJECT#ID. latest --gone then tells what is gone."`
 	Of      []string `sep:"none" placeholder:"PART" help:"The list has this part, and all of it: an object, a folder, or raw__* for the names that begin with raw__; repeat for each. Each is then compared by itself. Add --partial when these are not all parts of the source."`
+	Name    string   `help:"files: what the content of standard input is to be called, when PATH is -: ... | keep put notes --name page.txt -"`
 	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as one for each piece of research."`
 	Note    []string `sep:"none" placeholder:"KEY=VALUE" help:"Something worth knowing about this arrival that nobody can find out later, such as from=https://example.org/page; repeat for more. What may be a login is taken out of an address."`
 	By      string   `env:"KEEP_BY" help:"Who hands this over (default: $KEEP_BY)."`
@@ -83,8 +84,17 @@ type putCmd struct {
 }
 
 func (c *putCmd) Run(g *cli) error {
+	var saw []byte
+	if c.Saw == "-" && slices.Contains(c.Paths, "-") {
+		return store.ErrUsage{Text: "--saw and PATH cannot both be standard input; write one of them to a file"}
+	} else if c.Saw != "" {
+		var err error
+		if saw, err = readList(c.Saw); err != nil {
+			return store.ErrUsage{Text: "--saw: " + err.Error()}
+		}
+	}
 	r, err := g.home.Put(c.Source, store.PutOptions{Paths: c.Paths, Covers: c.Covers, Taken: c.Taken, Failed: c.Failed, Partial: c.Partial, Nothing: c.Nothing,
-		Under: c.Under, Notes: c.Note, By: c.By, Saw: c.Saw, Of: c.Of})
+		Under: c.Under, Notes: c.Note, By: c.By, Saw: saw, Of: c.Of, Name: c.Name, In: os.Stdin})
 	if r == nil {
 		return err
 	}
@@ -123,19 +133,30 @@ func (c *putCmd) Run(g *cli) error {
 	return err
 }
 
+func readList(p string) ([]byte, error) {
+	if p == "-" {
+		return io.ReadAll(os.Stdin)
+	}
+	return os.ReadFile(p)
+}
+
 type latestCmd struct {
 	Source string `arg:"" help:"A source; or a reference, such as 'keep:bank/a.pdf sha256:0123456789abcdef', to get exactly those bytes."`
-	Object string `arg:"" optional:"" help:"One chat, account or file, written to standard output. With a / at its end: everything in that folder. Put -- before a name that begins with a dash."`
+	Object string `arg:"" optional:"" help:"One chat, account or file, written to standard output. OBJECT#ID: one row, in its newest version; several id fields are joined with commas. With a / at its end: everything in that folder. Put -- before a name that begins with a dash."`
 	To     string `type:"path" help:"Write everything, or everything in that folder, into this empty folder."`
 	Since  int    `placeholder:"ARRIVAL" help:"Only what came in, or in a newer version, after this arrival. The answer says which arrival to give next time."`
-	JSON   bool   `help:"The list, or the one a reference stands for, as one JSON object per line: name, reference, arrival, who, notes, where it came from."`
+	Refs   bool   `help:"Not the content, but the line by which to cite it, for each file or row asked for."`
+	JSON   bool   `help:"The list, or the one file, row or reference asked for, as one JSON object per line: name, reference, arrival, who, notes, where it came from."`
 	Gone   bool   `help:"Not the content, but what put --saw found out, a line each: gone, back, or owed (it is there, and its bytes were never handed over), since when, and the name. OBJECT is a part, as in put --of."`
 }
 
 func (c *latestCmd) Run(g *cli) error {
 	if strings.HasPrefix(c.Source, "keep:") {
 		ref, ok := store.ParseRef(strings.TrimSpace(c.Source + " " + c.Object))
-		if !ok || c.To != "" || c.Since > 0 || c.Gone {
+		if text := store.WithoutHash(strings.TrimSpace(c.Source + " " + c.Object)); text != "" {
+			return store.ErrUsage{Text: text}
+		}
+		if !ok || c.To != "" || c.Since > 0 || c.Gone || c.Refs {
 			return store.ErrUsage{Text: "a reference looks like 'keep:bank/a.pdf sha256:0123456789abcdef', in quotes, with nothing else; its bytes go to standard output"}
 		}
 		f := g.home.Finder()
@@ -158,10 +179,10 @@ func (c *latestCmd) Run(g *cli) error {
 	if one && c.To != "" {
 		return store.ErrUsage{Text: "--to is for everything or for a folder; leave out " + c.Object + ", or leave out --to and redirect the output"}
 	}
-	if c.JSON && (one || c.To != "") {
-		return store.ErrUsage{Text: "--json is for the list; leave out --to and the name of a single object"}
+	if (c.JSON || c.Refs) && c.To != "" {
+		return store.ErrUsage{Text: "--json and --refs say what there is, --to writes it; take one of them"}
 	}
-	l, err := g.home.Latest(c.Source, store.LatestOptions{Object: c.Object, To: c.To, Since: c.Since}, g.out)
+	l, err := g.home.Latest(c.Source, store.LatestOptions{Object: c.Object, To: c.To, Since: c.Since, Cite: c.JSON || c.Refs}, g.out)
 	if err != nil {
 		return err
 	}
@@ -170,6 +191,10 @@ func (c *latestCmd) Run(g *cli) error {
 			if err := g.json(e); err != nil {
 				return err
 			}
+		} else if c.Refs && e.Ref == "" {
+			return store.ErrUsage{Text: "in " + c.Source + " it is the rows that are cited; name one, OBJECT#ID, or an OBJECT for all of its rows"}
+		} else if c.Refs {
+			fmt.Fprintln(g.out, e.Ref)
 		} else {
 			fmt.Fprintln(g.out, e.Name)
 		}

@@ -19,6 +19,7 @@ cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test)
 - `internal/store/door.go`: credential fields, plain text in git.
 - `internal/store/latest.go`: the only place that merges versions.
 - `internal/store/check.go`: everything `check` can say.
+- `internal/store/cite.go`: one row by its id, its reference; standard input.
 - `internal/store/saw.go`: which names were at the source: `--saw`, `latest --gone`.
 - `internal/store/problem.go`: the code of each kind of problem; `due.go`: how late a
   period may be.

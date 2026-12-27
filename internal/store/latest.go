@@ -79,6 +79,7 @@ type LatestOptions struct {
 	Object string // one file or object, or with a / at its end everything in that folder
 	To     string // an empty folder that gets it all
 	Since  int    // only what came in, or came in a newer version, after this arrival
+	Cite   bool   // entries in place of content, for a single file or row and for all rows of an object
 }
 
 // Entry is one file or object in the list of what there is.
@@ -93,6 +94,8 @@ type Entry struct {
 	Notes      map[string]string `json:"notes,omitempty"`
 	Origin     string            `json:"origin,omitempty"`
 	Downloaded []string          `json:"downloaded_from,omitempty"`
+
+	line []byte // of a row
 }
 
 type Latest struct {
@@ -157,8 +160,25 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 		}
 		return err
 	}
+	if s.isRow(all, o.Object) {
+		if to != "" {
+			return l, ErrUsage{"--to is for everything or for a folder; leave it out and redirect the output"}
+		}
+		rows, err := s.rowCalled(all, o.Object)
+		for _, e := range rows {
+			if e.Arrival <= o.Since {
+				continue
+			}
+			if o.Cite {
+				l.List = append(l.List, e)
+			} else if _, err := w.Write(append(e.line[:len(e.line):len(e.line)], '\n')); err != nil {
+				return l, err
+			}
+		}
+		return l, err
+	}
 	found := false
-	list := object == "" && to == ""
+	list := (object == "" || o.Cite && s.Kind == Files) && to == ""
 	if s.Kind == Files {
 		now := s.current(all)
 		at := map[string]*arrival{}
@@ -203,7 +223,7 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			}
 		}
 	} else {
-		since := o.Since
+		since, cite := o.Since, o.Cite
 		for _, o := range objects(all) {
 			if object != "" && o != object || !strings.HasPrefix(o, folder) {
 				continue
@@ -222,12 +242,9 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				l.List = append(l.List, e)
 				continue
 			}
-			past, _, lost, err := s.history(all, o, true)
+			past, err := s.allOf(all, o)
 			if err != nil {
 				return l, errors.Join(err, h.found(s, "", 0))
-			}
-			if lost > 0 {
-				return l, errors.New("rows that were seen again are no longer there; run keep check")
 			}
 			rows, left := currentRows(past)
 			if since > 0 {
@@ -240,6 +257,10 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 					}
 				}
 				rows = slices.DeleteFunc(rows, func(r row) bool { return before[string(r.line)] })
+			}
+			if cite {
+				l.List, l.Left = s.rowEntries(o, slices.DeleteFunc(rows, func(r row) bool { return r.fields() == nil }), past), left
+				continue
 			}
 			var b []byte
 			for _, r := range rows {

@@ -183,7 +183,8 @@ Try again with `''` for `'v1'`, because an id can be written in another way, and
 takes minutes. The example is a file with the one line `first edition` and a line
 break, and the row `{"id":"v1","title":"Café \"one\"","n":1.0}`.
 
-`keep put ... --refs` prints these lines, `keep latest '<the line>'` gives the bytes,
+`keep put ... --refs` prints these lines, and `keep latest SOURCE NAME --refs` does it
+later, with `ann#v1` as the NAME of a row; `keep latest '<the line>'` gives the bytes,
 and `keep check --refs-in report.md` opens all of them in a text. The commands above
 are for a day without `keep`.
 
@@ -326,7 +327,7 @@ Exit codes, of every command:
   nothing was stored. `latest`: do not use what you got.
 - 2: the call was not understood; nothing was done.
 - 3: `put`: stored whole, but marked.
-- 4: it could not be done or looked up at all: no such source, object, folder or
+- 4: it could not be done or looked up at all: no such source, object, row, folder or
   hash, no source declared yet, no `--saw` yet for `--gone`, or the list, a
   declaration, a folder, a disk or a text to check that cannot be read.
   `put` stored nothing, and what was handed over is not the reason. `check` gives it

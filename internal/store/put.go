@@ -23,6 +23,8 @@ type PutOptions struct {
 	Failed  []string
 	Partial bool
 	Nothing bool
+	Name    string // files: what In is called; Paths then has a -
+	In      io.Reader
 	Under   string   // files: the folder they go into
 	Notes   []string // key=value
 	By      string
@@ -38,6 +40,15 @@ func (e ErrUsage) Error() string { return e.Text }
 type input struct {
 	from string // where it is now
 	path string // what it is called inside the arrival
+
+	piped bool // it came from standard input, and from is a file of our own
+}
+
+func (i input) String() string {
+	if i.piped {
+		return "standard input"
+	}
+	return i.from
 }
 
 const nothingStored = "Nothing was stored."
@@ -55,7 +66,7 @@ func (s *Source) gather(paths []string) (out []input, folders []string, err erro
 			return fmt.Errorf("%s: two files would be called %s. %s", from, name, nothingStored)
 		}
 		seen[name] = true
-		out = append(out, input{from, name})
+		out = append(out, input{from: from, path: name})
 		return nil
 	}
 	own, err := filepath.EvalSymlinks(s.Folder)
@@ -220,9 +231,20 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	in, folders, err := s.gather(o.Paths)
+	piped, done, err := s.piped(&o)
+	defer func() { done() }()
 	if err != nil {
 		return nil, err
+	}
+	in, folders, err := s.gather(slices.DeleteFunc(slices.Clone(o.Paths), func(p string) bool { return p == "-" }))
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range piped {
+		if slices.ContainsFunc(in, func(i input) bool { return i.path == p.path }) {
+			return nil, fmt.Errorf("%s: two files would be called %s. %s", p, p.path, nothingStored)
+		}
+		in = append(in, p)
 	}
 	if o.Under != "" {
 		for i := range in {
@@ -294,9 +316,9 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	}
 	for _, i := range in {
 		if name, err := credentialIn(i.from); err != nil {
-			return nil, fmt.Errorf("%s: %w. %s", i.from, err, nothingStored)
+			return nil, fmt.Errorf("%s: %w. %s", i, err, nothingStored)
 		} else if name != "" {
-			return nil, fmt.Errorf("%s: the field %q holds a login credential. Take that field out in the collector and hand over the rest. %s", i.from, name, nothingStored)
+			return nil, fmt.Errorf("%s: the field %q holds a login credential. Take that field out in the collector and hand over the rest. %s", i, name, nothingStored)
 		}
 	}
 	sums := map[string]string{}
@@ -507,7 +529,7 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 		} else if err := os.Remove(to); err != nil {
 			return err
 		}
-		if firstWith(all, m.Path, sum) == nil { // new bytes, or known ones under a new name
+		if !i.piped && firstWith(all, m.Path, sum) == nil { // new bytes, or known ones under a new name
 			m.Origin, m.Loaded = i.from, downloadedFrom(i.from)
 		}
 		r.Set = append(r.Set, m)

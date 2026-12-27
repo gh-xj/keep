@@ -8,6 +8,8 @@ description: Use when a conclusion rests on something from outside (a web page, 
 A conclusion is worth what it rests on. `keep` holds that, and gives a line that opens it
 again. It knows nothing of tasks, trackers or reports; the folder and the line are yours.
 
+Needs `keep --version` 0.3.1 or later.
+
 ## Before you fetch
 
     keep latest notes visa/fees/ # what this piece of research has already; "holds nothing" is normal at first
@@ -21,6 +23,9 @@ since the last check.
 Save the page, the PDF, the JSON answer to a file, then, in the same step:
 
     keep put notes --under visa/fees --refs --note from=https://example.org/page page.html
+
+Text that is in no file yet: `... | keep put notes --under visa/fees --refs --name page.txt -`.
+It cannot see that the command before it failed halfway; look at what was stored.
 
 It answers with one line per file:
 
@@ -38,6 +43,13 @@ record. Pass on to other agents the conclusion and the line, not a retelling.
 - Never hand over a login, a token or a cookie file. `keep` refuses the ones it
   recognises, and it does not recognise all.
 - The original stays where it is. `keep` copies; it never moves or deletes.
+
+## Cite what is already kept
+
+    keep latest mail 'messages#<id>' --refs     # one row of a source of rows: OBJECT#ID
+    keep latest notes visa/fees/ --refs         # a file or a folder
+
+Without `--refs` you get the row or the file itself.
 
 ## Reading back
 

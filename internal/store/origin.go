@@ -34,11 +34,16 @@ func readNotes(given []string) (map[string]string, error) {
 
 // underFolder reads --under: a path inside the source, such as one for each piece of research.
 func underFolder(p string) (string, error) {
-	c := path.Clean(slash(p))
-	if c == "." || strings.HasPrefix(c, "/") || c == ".." || strings.HasPrefix(c, "../") || strings.ContainsAny(c, "\n\r") {
+	c, ok := inside(p)
+	if !ok {
 		return "", ErrUsage{"--under takes a folder inside the source, such as trip or 2026/trip"}
 	}
 	return c, nil
+}
+
+func inside(p string) (string, bool) {
+	c := path.Clean(slash(p))
+	return c, c != "." && !strings.HasPrefix(c, "/") && c != ".." && !strings.HasPrefix(c, "../") && !strings.ContainsAny(c, "\n\r")
 }
 
 var loginish = regexp.MustCompile(`(?i)tok|sig|key|auth|secret|pass|cred|sess|code|state|nonce|ticket`)

@@ -117,7 +117,7 @@ named, the value is not. A value under eight characters, a field with another na
 text of a chat, gets through: the list lowers the risk and proves nothing. What a
 program or a manual writes in place of one (`api_key=os.getenv("X")`,
 `token: ${TOKEN}`, `password=your_password`) is not a login.
-*Test:* one per listed field, and a chat message that merely talks about a
+*Test:* one per listed field, one from standard input, and a chat message that merely talks about a
 password, which must be stored.
 
 **INV-18  No private plain text in git.** A path inside a git work tree that is
@@ -146,6 +146,14 @@ new files say where they lay. No login is written down with it.
 **INV-22  What is new since last time can be asked for.** `latest --since N` leaves
 out nothing that came in after arrival N, and says which number to give next.
 *Test:* a new file, a new version, a new row, and nothing new.
+
+**INV-28  What is kept can be cited at any time.** Not only when it is put: for a
+file, a folder or a row, `latest --refs` gives the line that `put --refs` gives for
+the same bytes, for the version that is current. What is not there is an error that
+says what is missing, never an empty answer. What comes from standard input is cited
+like any file.
+*Test:* names and ids with `#`, a slash at the end, two spellings of one id; a newer
+version and a void one; an unknown object, an unknown id, no hash.
 
 ## What was at the source
 

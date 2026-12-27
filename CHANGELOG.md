@@ -18,6 +18,13 @@ For programs and agents that ask before they fetch.
   next one may take to arrive, apart from how often somebody looks. Without it nothing
   changes. keep 0.3.0 and older refuse a source that has a `due`; they read all others.
 - `check --refs-in` gives 4 when a source or the text itself could not be opened.
+- `latest SOURCE 'OBJECT#ID'` gives one row in its newest version, and says whether
+  the object or the id is missing when it is not there. `latest ... --refs` prints
+  the line to cite what is already kept: a row, a file, a folder, all rows of an
+  object. `--json` also takes a single row or file. A reference without its hash is
+  answered with the command that gives it.
+- `... | keep put SOURCE --name page.txt -` stores what comes from standard input, for
+  a source of files. Nothing in it is an error, and nothing is stored.
 
 ## 0.3.0 — 2026-12-27
 
