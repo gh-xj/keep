@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.3.4 — 2026-12-27
 
+- `put` says it when a file is only in the cloud (iCloud, Dropbox) and has to be downloaded first.
+- The licenses of the two libraries are in THIRD_PARTY_LICENSES.
 - README: why not git, restic, DVC or git-annex, and what to know before use. Pages for
   whoever wants to contribute or report a vulnerability. The tests no longer depend on
   the time zone of the machine.

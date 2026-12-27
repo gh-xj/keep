@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -675,5 +677,15 @@ func TestAReferenceStaysGood(t *testing.T) { // INV-6
 	}
 	if out := run(strings.NewReplacer(rowHash[:16], strings.Repeat("0", 16), textHash[:16], strings.Repeat("0", 16)).Replace(commands)); out != "" {
 		t.Fatalf("a wrong hash found %q", out)
+	}
+}
+
+func TestOnlineOnlyFileSaysWhatToDo(t *testing.T) {
+	err := onlineOnly(fmt.Errorf("%w. Nothing was stored.", &os.PathError{Op: "read", Path: "a.pdf", Err: syscall.EDEADLK}))
+	if !strings.Contains(err.Error(), "only in the cloud") || !strings.Contains(err.Error(), "Nothing was stored.") {
+		t.Fatal(err)
+	}
+	if other := errors.New("x"); onlineOnly(other) != other || onlineOnly(nil) != nil {
+		t.Fatal("other errors stay as they are")
 	}
 }

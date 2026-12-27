@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.3.3"
+var version = "0.3.4"
 
 const (
 	exitOK = iota
@@ -84,6 +85,14 @@ type putCmd struct {
 	JSON    bool     `help:"Answer with one JSON object."`
 }
 
+// onlineOnly explains what macOS says when a program reads a file of iCloud or Dropbox that is not on this machine.
+func onlineOnly(err error) error {
+	if errors.Is(err, syscall.EDEADLK) {
+		return fmt.Errorf("%w That file is only in the cloud: open it, or make it available offline, then put it again", err)
+	}
+	return err
+}
+
 func (c *putCmd) Run(g *cli) error {
 	var saw, list []byte
 	if c.Saw == "-" && c.List == "-" || (c.Saw == "-" || c.List == "-") && slices.Contains(c.Paths, "-") {
@@ -104,7 +113,7 @@ func (c *putCmd) Run(g *cli) error {
 	r, err := g.home.Put(c.Source, store.PutOptions{Paths: c.Paths, Covers: c.Covers, Taken: c.Taken, Failed: c.Failed, Partial: c.Partial, Nothing: c.Nothing,
 		Under: c.Under, Notes: c.Note, List: list, By: c.By, Saw: saw, Of: c.Of, Name: c.Name, In: os.Stdin})
 	if r == nil {
-		return err
+		return onlineOnly(err)
 	}
 	for _, d := range r.Doubts {
 		fmt.Fprintf(g.err, "%s: arrival %d is stored but marked: %s: %d. keep check stays red until source.yaml explains or voids it\n", r.Source, r.Arrival, d.What, d.Count)

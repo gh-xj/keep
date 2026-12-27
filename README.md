@@ -95,4 +95,4 @@ should have come did not.
   issue: the command, what it answered, what you expected. See also [`CONTRIBUTING.md`](CONTRIBUTING.md) and
   [`SECURITY.md`](SECURITY.md).
 
-[MIT](LICENSE)
+[MIT](LICENSE). What is built in: [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES).

@@ -1,7 +1,8 @@
 # Security
 
 Please report a vulnerability through "Report a vulnerability" under the Security tab of
-this repository, not in an issue. Only the newest release gets fixes.
+this repository. When GitHub does not offer that, open an issue that says only that you
+found something, without what it is. Only the newest release gets fixes.
 
 Worth reporting: stored data that is changed, lost or shown to somebody else; a check that
 says ok about damaged data; a login that is printed or written into a record.
