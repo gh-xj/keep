@@ -15,7 +15,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.2.0"
+var version = "0.2.1"
 
 const (
 	exitOK = iota
@@ -151,6 +151,8 @@ func (c *lsCmd) Run(g *cli) error {
 			kind, who = s.Kind, s.Who
 			if !r.LastLook.IsZero() {
 				look = r.LastLook.In(s.Loc).Format("2006-01-02 15:04")
+			} else if !r.InPart.IsZero() {
+				look = "part " + r.InPart.In(s.Loc).Format("2006-01-02 15:04")
 			}
 			if !r.Newest.IsZero() {
 				newest = lastMoment(r).Format("2006-01-02 15:04")
@@ -197,6 +199,9 @@ func (c *checkCmd) Run(g *cli) error {
 
 // reach says what an ok covers, so that nobody reads more into it.
 func reach(r *store.Report) string {
+	if !r.InPart.IsZero() {
+		return "; only parts were handed over so far, so nothing says that this is all of it" + unread(r)
+	}
 	s := ""
 	if !r.Newest.IsZero() {
 		s = "; every day is covered"

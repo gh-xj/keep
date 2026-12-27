@@ -27,8 +27,9 @@ type Report struct {
 	Arrivals int
 	Items    int
 	Bytes    int64
-	Unread   int    // large files that were not read this time
-	Since    string // the day since which each of those was read, "" when one never was
+	InPart   time.Time // the newest look, when nobody has looked at all of it yet
+	Unread   int       // large files that were not read this time
+	Since    string    // the day since which each of those was read, "" when one never was
 }
 
 func (r *Report) add(f string, a ...any) { r.Problems = append(r.Problems, fmt.Sprintf(f, a...)) }
@@ -329,37 +330,8 @@ func (s *Source) checkDoubts(r *Report, all []*arrival, now time.Time) {
 
 func (s *Source) yaml() string { return filepath.Join(s.Folder, "source.yaml") }
 
-// checkSilence tells three silences apart: nobody looked, a look failed in part, and the source itself has a hole.
-func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
-	order := inOrder(all)
-	var look *arrival
-	failed := map[string]bool{}
-	for _, a := range order {
-		if !a.Partial {
-			look, failed = a, map[string]bool{}
-		}
-		for _, f := range a.Failed {
-			failed[f] = true
-		}
-	}
-	if look == nil {
-		if s.Every != "none" {
-			r.add("nobody has looked yet")
-		}
-		return
-	}
-	r.LastLook = look.Taken
-	if every, rings, _ := ParseSpan(s.Every); rings {
-		if r.Next = look.Taken.Add(every); now.After(r.Next) {
-			r.add("nobody looked since %s (every %s)", s.show(look.Taken), s.Every)
-		}
-	}
-	if len(failed) > 0 {
-		r.add("the last look could not read all parts; parts not read: %d", len(failed))
-		r.Hints = append(r.Hints, fmt.Sprintf("which parts: failed in %s", filepath.Join(look.dir, "record.json")))
-	}
-
-	var had []span
+// contents counts what there is and gives the stretches of time it speaks of.
+func (s *Source) contents(r *Report, all []*arrival) (had []span) {
 	if s.Kind == Rows {
 		lost, shared := 0, 0
 		for _, o := range objects(all) {
@@ -404,6 +376,43 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 		sort.Slice(had, func(i, j int) bool { return had[i].from.Before(had[j].from) })
 		r.Oldest = had[0].from
 	}
+	return had
+}
+
+// checkSilence tells three silences apart: nobody looked, a look failed in part, and the source itself has a hole.
+func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
+	order := inOrder(all)
+	var look *arrival
+	failed := map[string]bool{}
+	for _, a := range order {
+		if !a.Partial {
+			look, failed = a, map[string]bool{}
+		}
+		for _, f := range a.Failed {
+			failed[f] = true
+		}
+	}
+	had := s.contents(r, all)
+	if look == nil {
+		if s.Every != "none" {
+			r.add("nobody has looked yet")
+		}
+		if len(order) > 0 {
+			r.InPart = order[len(order)-1].Taken
+		}
+		return
+	}
+	r.LastLook = look.Taken
+	if every, rings, _ := ParseSpan(s.Every); rings {
+		if r.Next = look.Taken.Add(every); now.After(r.Next) {
+			r.add("nobody looked since %s (every %s)", s.show(look.Taken), s.Every)
+		}
+	}
+	if len(failed) > 0 {
+		r.add("the last look could not read all parts; parts not read: %d", len(failed))
+		r.Hints = append(r.Hints, fmt.Sprintf("which parts: failed in %s", filepath.Join(look.dir, "record.json")))
+	}
+
 	const day = 24 * time.Hour
 	allowed := func(x span, last bool) time.Duration { // the longest stretch without anything that is still normal
 		quiet, rings, _ := ParseSpan(s.quietAt(x.to))

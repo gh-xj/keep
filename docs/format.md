@@ -85,7 +85,8 @@ means the end of it), `declared` (the
 declaration in force), `covers` (files: the period this claims), `failed`
 (parts the collector could not read), `partial` (it did not look at everything;
 such an arrival is no look and fills no period or silence, but its data is kept
-and read), `folders` (files: the folders handed over, also empty ones),
+and read; when every part has been read, one put without it, `--nothing` if all is
+in, says so), `folders` (files: the folders handed over, also empty ones),
 `handed`, `kept`, `new_versions` (counts), `doubts` (why it was marked),
 `set` (files: `path`, `modified`, `at`, `sha256`, `bytes`,
 `shrunk`), `sums` (hash of `SHA256SUMS`),

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 — 2026-12-26
+
+- A source of which only parts were handed over so far (`--partial`) shows its
+  items and newest moment in `ls`, and `part` before the last look. `check` says
+  that nothing says yet that this is all of it. Before, it looked empty.
+
 ## 0.2.0 — 2026-12-26
 
 For sources of hundreds of GB, before the first one is connected. The folder of a

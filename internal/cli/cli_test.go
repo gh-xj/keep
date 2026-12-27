@@ -559,3 +559,25 @@ func TestFirstCallSaysHowToDeclare(t *testing.T) {
 	w.has(e, "keep declare alipay --kind files")
 	w.keep(1, "check") // nothing declared is not green
 }
+
+// A first pass goes object by object. What came in shows at once, and a last put without --partial says
+// that all of it was looked at.
+func TestOnlyPartsSoFar(t *testing.T) {
+	w := newWorld(t)
+	w.clock("2026-12-27T10:00:00-08:00")
+	w.keep(0, "declare", "list", "--what", "w", "--who", "w", "--kind", "rows", "--every", "none", "--quiet", "none", "--id", "id", "--time", "t")
+	out, _ := w.keep(0, "ls")
+	w.has(out, "list    rows  w    -")
+	for n, day := range []string{"2026-12-01", "2026-12-20"} {
+		w.keep(0, "put", "list", "--partial", w.write(fmt.Sprintf("in/%d.jsonl", n), fmt.Sprintf(`{"id":"v%d","t":"%sT08:00:00-08:00"}`+"\n", n, day)))
+	}
+	out, _ = w.keep(0, "ls")
+	w.has(out, "part 2026-12-27 10:00  2026-12-20 08:00  2 ")
+	out, _ = w.keep(0, "check")
+	w.has(out, "list: ok; only parts were handed over so far")
+	w.keep(0, "put", "list", "--nothing")
+	out, _ = w.keep(0, "check")
+	if strings.Contains(out, "only parts") {
+		t.Fatal(out)
+	}
+}
