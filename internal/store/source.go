@@ -173,9 +173,10 @@ func readSource(folder string) (*Source, error) {
 
 // Home knows where the list of sources is and what time it is.
 type Home struct {
-	List string // sources.yaml
-	Root string // where a source goes when declare is not told
-	Now  func() time.Time
+	List  string // sources.yaml
+	Root  string // where a source goes when declare is not told
+	State string // when large files were last read; can be thrown away
+	Now   func() time.Time
 }
 
 func NewHome() (*Home, error) {
@@ -184,7 +185,9 @@ func NewHome() (*Home, error) {
 		return nil, err
 	}
 	home := &Home{List: os.Getenv("KEEP_SOURCES"), Root: os.Getenv("KEEP_ROOT"), Now: time.Now}
+	home.State = filepath.Join(filepath.Dir(home.List), "state")
 	if home.List == "" {
+		home.State = filepath.Join(h, ".local", "state", "keep")
 		home.List = filepath.Join(h, ".config", "keep", "sources.yaml")
 	}
 	if home.Root == "" {
@@ -254,6 +257,9 @@ func (h *Home) Open(name string) (*Source, error) {
 	}
 	s, err := readSource(folder)
 	if errors.Is(err, fs.ErrNotExist) {
+		if err := attached(folder); err != nil {
+			return nil, err
+		}
 		return nil, errors.New("its folder or source.yaml is gone")
 	}
 	if err != nil {
@@ -385,10 +391,14 @@ func lock(path string) (func(), error) {
 
 // writeNew creates a file that must not exist yet and makes sure it reached the disk.
 func writeNew(path string, b []byte, mode fs.FileMode) error {
+	return writeFrom(path, bytes.NewReader(b), mode)
+}
+
+func writeFrom(path string, from io.Reader, mode fs.FileMode) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(b)
+	_, err = io.Copy(f, from)
 	return errors.Join(err, f.Sync(), f.Close())
 }

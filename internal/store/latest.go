@@ -1,6 +1,9 @@
 package store
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -104,15 +107,15 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 			return l, err
 		}
 	}
-	put := func(name string, b []byte) error {
+	put := func(name string, from io.Reader) error {
 		if to == "" {
-			_, err := w.Write(b)
+			_, err := io.Copy(w, from)
 			return err
 		}
 		p := filepath.Join(to, filepath.FromSlash(name))
 		err := os.MkdirAll(filepath.Dir(p), 0o700)
 		if err == nil {
-			err = writeNew(p, b, 0o600)
+			err = writeFrom(p, from, 0o600)
 		}
 		if err != nil && !errors.Is(err, syscall.ENOSPC) {
 			err = fmt.Errorf("%s cannot stand next to the others: two names are one name on this disk, or it was a file once and a folder later (%w). Take it by itself; %s is not complete", name, err, to)
@@ -152,11 +155,7 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 			if at[n] == nil || at[n].sums[p] != m.SHA256 {
 				return l, errors.New("a kept file is missing or was changed; run keep check")
 			}
-			b, err := at[n].readKept(p)
-			if err != nil {
-				return l, err
-			}
-			if err := put(path, b); err != nil {
+			if err := h.handOn(s, at[n], p, m.Member, func(r io.Reader) error { return put(path, r) }); err != nil {
 				return l, err
 			}
 			l.Objects++
@@ -186,7 +185,7 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 			for _, r := range rows {
 				b = append(append(b, r.line...), '\n')
 			}
-			if err := put(o+rowsExt, b); err != nil {
+			if err := put(o+rowsExt, bytes.NewReader(b)); err != nil {
 				return l, err
 			}
 			l.Objects++
@@ -198,6 +197,28 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 		return l, fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is", s.Name, object, s.Name)
 	}
 	return l, nil
+}
+
+// handOn gives the bytes of a kept file. It reads them twice: once before the first byte is handed on,
+// because damaged bytes must not leave, and once more while they are, because they may change under it.
+func (h *Home) handOn(s *Source, a *arrival, path string, m Member, to func(io.Reader) error) error {
+	kept := filepath.Join(a.dir, filepath.FromSlash(path))
+	if sum, err := hashFile(kept); err != nil || sum != m.SHA256 {
+		return errors.Join(errDamaged(a.Arrival), h.found(s, m.At, m.Bytes))
+	}
+	f, err := os.Open(kept)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	sum := sha256.New()
+	if err := to(io.TeeReader(f, sum)); err != nil {
+		return err
+	}
+	if hex.EncodeToString(sum.Sum(nil)) != m.SHA256 {
+		return errors.Join(fmt.Errorf("arrival %d: a kept file was changed while it was read; throw away what you got and run keep check", a.Arrival), h.found(s, m.At, m.Bytes))
+	}
+	return nil
 }
 
 // currentRows gives every item once, as last read, ordered by when it happened.

@@ -320,9 +320,13 @@ func hashFile(path string) (string, error) {
 func (a *arrival) readKept(path string) ([]byte, error) {
 	b, err := os.ReadFile(filepath.Join(a.dir, filepath.FromSlash(path)))
 	if err != nil || hash(b) != a.sums[path] {
-		return nil, fmt.Errorf("arrival %d: a kept file is missing or was changed; run keep check", a.Arrival)
+		return nil, errDamaged(a.Arrival)
 	}
 	return b, nil
+}
+
+func errDamaged(arrival int) error {
+	return fmt.Errorf("arrival %d: a kept file is missing or was changed; run keep check", arrival)
 }
 
 // The format of shasum: a name with a newline or a backslash is escaped and the line starts with a backslash.

@@ -269,7 +269,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if s.Kind == Rows {
 		err = s.stageRows(r, all, in, stage, sums)
 	} else {
-		err = s.stageFiles(r, all, in, stage, sums)
+		err = h.stageFiles(s, r, all, in, stage, sums)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)
@@ -421,7 +421,7 @@ func (r *Record) doubt(what string, n int) {
 
 const shrunk = "files that came back at less than half their size"
 
-func (s *Source) stageFiles(r *Record, all []*arrival, in []input, stage string, sums map[string]string) error {
+func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stage string, sums map[string]string) error {
 	where := map[string]string{} // hash -> bytes already kept, relative to arrivals/
 	checked := map[string]bool{}
 	for _, a := range all {
@@ -443,6 +443,7 @@ func (s *Source) stageFiles(r *Record, all []*arrival, in []input, stage string,
 		}
 		if at := where[sum]; at != "" && !checked[at] { // point only at bytes that are still good
 			if now, err := hashFile(filepath.Join(s.arrivalsDir(), filepath.FromSlash(at))); err != nil || now != sum {
+				_ = h.found(s, at, info.Size()) // the good bytes are stored now; check says it when nothing can be written there
 				where[sum] = ""
 			}
 			checked[at] = true

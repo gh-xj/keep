@@ -32,7 +32,15 @@ missing, shortened, edited or extra file makes `check` fail, also when a whole
 arrival is gone, the newest one included, and also when somebody stored a file there without `keep`.
 This guards against accidents, not intent: the records are on the same disk, and
 whoever changes both is not caught.
-*Test:* do each of these to a copy, to the newest arrival as well as to an old one.
+The one delay: a file of 64 MB or more that went bad on the disk, with size, times
+and inode as they were, shows when its last reading is 30 days old, or with
+`--full`; once found, it stays a problem until it is good again. A file that a
+program wrote to, or that was put back from a copy, is read at the next check, as
+far as 64 GB a check go. What `check` remembers for this only ever spares a file
+that was read and found whole: lost or wrong, it leads to more reading, and when it
+cannot be written, that is a problem of its own.
+*Test:* do each of these to a copy, to the newest arrival as well as to an old one;
+a large file edited in place, checked for months, daily and now and then.
 
 **INV-6  Readable without `keep`.** *Test:* a script using only `ls`, `cat` and
 `shasum` lists what a source holds and proves it whole.
@@ -88,7 +96,7 @@ user did when told not to report one); explain one hole and open a second.
 
 **INV-14  One bad source never hides another.** `check` goes through all of
 them, names each problem, then exits 1. A declared source whose folder is gone
-is a problem, not an absence.
+is a problem, not an absence, and so is one on a disk that is not attached.
 
 **INV-15  Nothing private is printed.** Output holds source names, dates, counts
 and arrival numbers. File and object names often carry a person's name, so they

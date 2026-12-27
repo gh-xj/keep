@@ -27,6 +27,8 @@ type Report struct {
 	Arrivals int
 	Items    int
 	Bytes    int64
+	Unread   int    // large files that were not read this time
+	Since    string // the day since which each of those was read, "" when one never was
 }
 
 func (r *Report) add(f string, a ...any) { r.Problems = append(r.Problems, fmt.Sprintf(f, a...)) }
@@ -36,7 +38,8 @@ func (r *Report) note(f string, a ...any) { r.Notes = append(r.Notes, fmt.Sprint
 type span struct{ from, to time.Time }
 
 // CheckAll looks at the given sources, or at every one, and never stops at the first bad one.
-func (h *Home) CheckAll(names []string) (out []*Report, err error) {
+// full reads every byte; otherwise large files are read again after a month.
+func (h *Home) CheckAll(names []string, full bool) (out []*Report, err error) {
 	if len(names) == 0 {
 		if names, err = h.Names(); err != nil {
 			return nil, err
@@ -46,12 +49,12 @@ func (h *Home) CheckAll(names []string) (out []*Report, err error) {
 		}
 	}
 	for _, n := range names {
-		out = append(out, h.check(n))
+		out = append(out, h.check(n, full))
 	}
 	return out, nil
 }
 
-func (h *Home) check(name string) *Report {
+func (h *Home) check(name string, full bool) *Report {
 	r := &Report{Name: name}
 	s, err := h.Open(name)
 	if err != nil {
@@ -78,7 +81,7 @@ func (h *Home) check(name string) *Report {
 		}
 	}
 	r.Arrivals = len(all)
-	s.checkFiles(r, all)
+	h.checkFiles(s, r, all, full)
 	s.checkDeclaration(r, all, h.Now())
 	s.checkDoubts(r, all, h.Now())
 	s.checkSilence(r, all, h.Now())
@@ -88,7 +91,7 @@ func (h *Home) check(name string) *Report {
 func oneLine(err error) string { return strings.Join(strings.Fields(err.Error()), " ") }
 
 // checkFiles compares the disk with the records: missing, changed and extra files, missing arrivals, plain text in git.
-func (s *Source) checkFiles(r *Report, all []*arrival) {
+func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 	lost, void := s.missing(all)
 	for _, n := range lost {
 		r.add("arrival %d is missing", n)
@@ -99,9 +102,11 @@ func (s *Source) checkFiles(r *Report, all []*arrival) {
 	}
 	have := map[string]string{} // place relative to arrivals/ -> hash as found
 	var places []string
+	rest := h.rest(s, r, all, full)
+	var forgot error
 	for _, a := range all {
 		// Known names are asked for one by one, because some disks give a name back in another spelling.
-		missing, changed, found := 0, 0, 0
+		missing, changed, there := 0, 0, 0
 		var unreadable error
 		for rel, want := range a.sums {
 			p := filepath.Join(a.dir, filepath.FromSlash(rel))
@@ -110,19 +115,34 @@ func (s *Source) checkFiles(r *Report, all []*arrival) {
 				missing++
 				continue
 			}
-			found++
+			there++
 			r.Bytes += info.Size()
+			at := number(a.Arrival) + "/" + rel
+			skip, big := rest[at]
+			if skip {
+				have[at] = want
+				continue
+			}
 			sum, err := hashFile(p)
+			if big {
+				now := read{h.today(), stamp(info)}
+				if sum != want {
+					now.day = damaged
+				}
+				if err := h.remember(s, at, now); err != nil && forgot == nil {
+					forgot = err
+				}
+			}
 			if err != nil {
 				unreadable = err
 				continue
 			}
-			have[number(a.Arrival)+"/"+rel] = sum
+			have[at] = sum
 			if sum != want {
 				changed++
 			}
 		}
-		there := 0
+		onDisk := 0
 		err := filepath.WalkDir(a.dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
@@ -130,12 +150,12 @@ func (s *Source) checkFiles(r *Report, all []*arrival) {
 			places = append(places, p)
 			rel, _ := filepath.Rel(a.dir, p)
 			if _, known := a.sums[slash(rel)]; known || !litter(d.Name()) && slash(rel) != "record.json" && slash(rel) != "SHA256SUMS" {
-				there++
+				onDisk++
 			}
 			return nil
 		})
 		err = errors.Join(err, unreadable)
-		extra := there - found
+		extra := onDisk - there
 		if a.void {
 			if err != nil || missing+changed+extra > 0 {
 				r.note("arrival %d is void, and its files are no longer what was stored", a.Arrival)
@@ -153,6 +173,9 @@ func (s *Source) checkFiles(r *Report, all []*arrival) {
 				r.add("arrival %d: files %s: %d", a.Arrival, c.text, c.n)
 			}
 		}
+	}
+	if forgot != nil {
+		r.cannotRemember(forgot)
 	}
 	for _, n := range s.edited(all) {
 		r.add("arrival %d: its record was changed", n)

@@ -11,18 +11,20 @@ and only a person or an agent edits `source.yaml`.
 <folder>/arrivals/000007/files/...     the bytes that were new
 <folder>/arrivals/000007/seen/...      rows: which kept lines were handed over again
 <folder>/.last                         number and record hash of the newest arrival
+~/.local/state/keep/read-<name>        when each large file was last read; can be thrown away
 ```
 
 `KEEP_SOURCES` (a file) and `KEEP_ROOT` (a folder) put the list and the default
-folder elsewhere, for trying things out; `KEEP_NOW` pretends it is another moment.
+folder elsewhere, for trying things out; `read-<name>` then goes into `state/`
+beside that list. `KEEP_NOW` pretends it is another moment.
 
 An arrival is one folder. It is built under `<folder>/.incoming/` and moved into
 place with one rename, so it is there whole or not at all. Numbers go up by one,
 so a missing arrival shows. Files are read-only, and nothing in `arrivals/` is
-opened for writing again. `.last` is the one thing `keep` rewrites: nothing after
-the newest arrival vouches for it, so without `.last` its loss would not show. It
-is written just before the arrival is moved into place; after a kill in between,
-the arrival is still under `.incoming/`, so an interrupted put is not taken for a
+opened for writing again. `.last` is the one thing in the folder that `keep`
+rewrites: nothing after the newest arrival vouches for it, so without `.last` its
+loss would not show. It is written just before the arrival is moved into place;
+after a kill in between, the arrival is still under `.incoming/`, so an interrupted put is not taken for a
 loss. A whole folder put back from an old copy looks fine: nothing outside it
 remembers. The folder may sit on any disk; the default is
 `~/.local/share/keep/<name>`; a source kept elsewhere has a link there, so that a
@@ -134,6 +136,20 @@ and read), `folders` (files: the folders handed over, also empty ones),
   their `changed` lines. Nothing is removed.
 - With `every: none` nobody has to look, and a stretch missing at the end is not
   reported. `check` says so each time.
+- `check` reads a file of 64 MB or more at the first check after it came in, and
+  again when the last reading is 30 days old. In between it passes when it is the
+  very same file: size, times and inode are those of the last reading. Any program
+  that writes to it, and any copy put in its place, changes one of them, so it is
+  read at the next check. (On ExFAT and FAT a program that also sets the time back
+  changes none.) A disk that goes bad by itself changes none either, and that can
+  stay unseen for a month; `--full`, or `latest` on that file, finds it at once,
+  and from then on every check does. The ok line says how many were not read.
+- Of one source, a check reads about 64 GB of these at most: first those that are
+  not the file that was read, then the longest unread. So a source of more than
+  2 TB takes longer than a month to go round. 90 days unread is a problem.
+- What is remembered about this is on this machine, not in the folder. Throwing it
+  away costs reading everything again, 64 GB a check, and forgets which large files
+  were found damaged until they are read again; `--full` reads all at once.
 - `.DS_Store` is ignored everywhere, and so are the `._` files macOS adds on
   ExFAT and FAT disks. Empty lines are not rows.
 

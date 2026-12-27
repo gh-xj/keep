@@ -18,6 +18,7 @@ cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test)
 - `internal/store/door.go`: credential fields, plain text in git.
 - `internal/store/latest.go`: the only place that merges versions.
 - `internal/store/check.go`: everything `check` can say.
+- `internal/store/large.go`: when a file of 64 MB or more is not read again.
 - `internal/store/arrival.go`, `times.go`: records, `SHA256SUMS`, spans, periods.
 
 ## Rules for changes

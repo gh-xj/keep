@@ -15,7 +15,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.1.2"
+var version = "0.2.0"
 
 const (
 	exitOK = iota
@@ -135,7 +135,7 @@ func (c *latestCmd) Run(g *cli) error {
 type lsCmd struct{}
 
 func (c *lsCmd) Run(g *cli) error {
-	rs, err := g.home.CheckAll(nil)
+	rs, err := g.home.CheckAll(nil, false)
 	if err != nil {
 		return err
 	}
@@ -163,10 +163,11 @@ func (c *lsCmd) Run(g *cli) error {
 
 type checkCmd struct {
 	Sources []string `arg:"" optional:"" name:"source" help:"Default: every declared source."`
+	Full    bool     `help:"Read every byte. Otherwise a file of 64 MB or more that was read within 30 days passes by its size and time. A TB on a USB disk takes about 20 minutes. Do this on a copy."`
 }
 
 func (c *checkCmd) Run(g *cli) error {
-	rs, err := g.home.CheckAll(c.Sources)
+	rs, err := g.home.CheckAll(c.Sources, c.Full)
 	if err != nil {
 		return err
 	}
@@ -180,6 +181,9 @@ func (c *checkCmd) Run(g *cli) error {
 		}
 		if len(r.Problems) == 0 {
 			fmt.Fprintf(g.out, "%s: ok%s\n", r.Name, reach(r))
+		}
+		if len(r.Problems) > 0 && r.Unread > 0 {
+			r.Notes = append(r.Notes, strings.TrimPrefix(unread(r), "; "))
 		}
 		for _, n := range r.Notes {
 			fmt.Fprintf(g.err, "%s: note: %s\n", r.Name, n)
@@ -202,15 +206,31 @@ func reach(r *store.Report) string {
 				s = "; silences are not looked at"
 			}
 		}
-		s += fmt.Sprintf(", %s to %s", r.Oldest.In(r.Source.Loc).Format(time.DateOnly), lastMoment(r).Format(time.DateOnly))
+		since := r.Oldest
+		if from, err := store.ParseMoment(r.Source.From, r.Source.Loc); err == nil && from.After(since) {
+			since = from // what is older is kept, but nobody looked for holes there
+		}
+		s += fmt.Sprintf(", %s to %s", since.In(r.Source.Loc).Format(time.DateOnly), lastMoment(r).Format(time.DateOnly))
 		if r.Known > 0 {
 			s += fmt.Sprintf(", but for %d known holes", r.Known)
 		}
 	}
+	s += unread(r)
 	if !r.Next.IsZero() {
 		s += "; next look by " + r.Next.In(r.Source.Loc).Format("2006-01-02 15:04")
 	}
 	return s
+}
+
+// unread says how many large files were taken on trust, and since when.
+func unread(r *store.Report) string {
+	if r.Unread == 0 {
+		return ""
+	}
+	if r.Since == "" {
+		return fmt.Sprintf("; large files not read this time: %d, some of them never yet; --full reads all", r.Unread)
+	}
+	return fmt.Sprintf("; large files not read this time: %d, all read on %s or later", r.Unread, r.Since)
 }
 
 // lastMoment is the newest item, or the last second of the newest period.

@@ -26,8 +26,9 @@ credentials in the collector, before the door.
 re-read. **Why not:** a second truth, and it drifts. **Instead:** readers build
 their own index from the originals and can throw it away. A full check without
 one took 0.5 s for 175,566 rows and about 3 s for 2.8 GB (2026-12-26, files
-probably already in memory). Reopen this only when a full check of every source
-takes more than 60 s, and then only for a list of hashes that can be thrown away.
+probably already in memory). Reopened on 2026-12-26 for videos: at the 842 MB/s
+measured on a USB disk, 1 TB takes 20 minutes. What is kept is only the day
+each large file was last read, and it can be thrown away.
 
 ## NO-5  Running by itself
 **Looks like:** a daemon, a watcher, a schedule, a notification, any network

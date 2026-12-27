@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.0 — 2026-12-26
+
+For sources of hundreds of GB, before the first one is connected. The folder of a
+source stays as it was.
+
+- `check` and `ls` do not read a file of 64 MB or more again for 30 days after it
+  was found whole, while it is the very same file: size, times and inode.
+  `check --full` reads every byte. When each was read is remembered in
+  `~/.local/state/keep/`, which can be thrown away. Of a source, one check reads
+  about 64 GB of them at most, the longest unread first; one that was not read for
+  90 days is a problem.
+- A source on a disk that is not attached is said to be that, not to be gone.
+- The ok line of a source with `from` speaks of the days since then only.
+- `latest` hands on large files without holding them in memory, and fails when the
+  bytes changed while it read them.
+
 ## 0.1.2 — 2026-12-26
 
 - A source with `every: none` that is still empty is no problem.
