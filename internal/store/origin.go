@@ -32,11 +32,11 @@ func readNotes(given []string) (map[string]string, error) {
 	return out, nil
 }
 
-// underFolder reads --under: a path inside the source, such as the number of a work item.
+// underFolder reads --under: a path inside the source, such as one for each piece of research.
 func underFolder(p string) (string, error) {
 	c := path.Clean(slash(p))
 	if c == "." || strings.HasPrefix(c, "/") || c == ".." || strings.HasPrefix(c, "../") || strings.ContainsAny(c, "\n\r") {
-		return "", ErrUsage{"--under takes a folder inside the source, such as W-0012 or repo/W-0012"}
+		return "", ErrUsage{"--under takes a folder inside the source, such as trip or 2026/trip"}
 	}
 	return c, nil
 }

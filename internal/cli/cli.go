@@ -16,7 +16,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.2.2"
+var version = "0.3.0"
 
 const (
 	exitOK = iota
@@ -72,9 +72,9 @@ type putCmd struct {
 	Nothing bool     `help:"You looked and there was nothing to hand over."`
 	Saw     []byte   `type:"filecontent" placeholder:"LIST" help:"A file, or - for standard input, with the name of everything that is at the source now, one a line; also what is neither new nor due. Files: the path as latest lists it. Rows: OBJECT#ID. latest --gone then tells what is gone."`
 	Of      []string `sep:"none" placeholder:"PART" help:"The list has this part, and all of it: an object, a folder, or raw__* for the names that begin with raw__; repeat for each. Each is then compared by itself. Add --partial when these are not all parts of the source."`
-	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as the number of a work item."`
+	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as one for each piece of research."`
 	Note    []string `sep:"none" placeholder:"KEY=VALUE" help:"Something worth knowing about this arrival that nobody can find out later, such as from=https://example.org/page; repeat for more. What may be a login is taken out of an address."`
-	By      string   `env:"KEEP_BY,WORK_ACTOR" help:"Who hands this over (default: $KEEP_BY or $WORK_ACTOR)."`
+	By      string   `env:"KEEP_BY" help:"Who hands this over (default: $KEEP_BY)."`
 	Refs    bool     `help:"Print one line per file or row by which to cite it. Paste it into the report; keep latest opens it, keep check --refs-in verifies it."`
 	JSON    bool     `help:"Answer with one JSON object."`
 }

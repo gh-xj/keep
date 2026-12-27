@@ -95,8 +95,8 @@ in, says so), `folders` (files: the folders handed over, also empty ones),
 
 Since 0.3.0 it also says where things came from, because nobody can find that out
 later: `format` (1), `program` (name and version), `machine`, `by` (`--by`,
-`$KEEP_BY` or `$WORK_ACTOR`), `notes` (`--note key=value`; use `from` for an
-address, `for` for a work item), `declaration` (the text of `source.yaml`, when it
+`$KEEP_BY`), `notes` (`--note key=value`; use `from` for an
+address, `for` for what it is needed for), `declaration` (the text of `source.yaml`, when it
 is not the one an earlier arrival wrote down), and in `set`, for new bytes,
 `origin` (the path they were read from) and `downloaded_from` (the addresses macOS
 noted on the file). Addresses lose what may be a login: a name before the host,

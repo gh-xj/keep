@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-27
 
 - `put --refs` prints a line to cite each file or row by. `latest '<that line>'`
   gives exactly those bytes, `check --refs-in report.md` opens every one in a text.
@@ -17,7 +17,6 @@
   day cannot be found out later. `latest SOURCE --gone` tells what is gone and since
   when, what came back, and what was seen and never handed over. `check` rings when
   a look saw less than half of the one before. Without `--saw` nothing changes.
-
 - A book or a page about programs is no longer refused because its example says
   `client_secret=os.getenv(...)` or `api_key=your_key`. A real value still is.
 

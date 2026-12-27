@@ -1,32 +1,32 @@
 ---
 name: keep
-description: Use when a conclusion rests on something from outside (a web page, a statement, a mail, a chat, a call, a scan, a query result) and must still be checkable later; before fetching something again; when a report cites `keep:` lines; or when a work item's material has to be found back. `keep` stores originals unchanged, recognises what it has, says what is missing, and gives a line to cite them by.
+description: Use when a conclusion rests on something from outside (a web page, a statement, a mail, a chat, a call, a scan, a query result) and must still be checkable later; before fetching something again; when a report cites `keep:` lines; or when earlier material has to be found back. `keep` stores originals unchanged, recognises what it has, says what is missing, and gives a line to cite them by.
 ---
 
 # keep: the original behind a conclusion
 
-`work` says what is to be done and what came out. `keep` holds what that rests on.
-The two meet in two places only: the number of the work item, and the line that cites.
+A conclusion is worth what it rests on. `keep` holds that, and gives a line that opens it
+again. It knows nothing of tasks, trackers or reports; the folder and the line are yours.
 
 ## Before you fetch
 
     keep ls                       # which sources there are, and up to when
-    keep latest work repo/W-0012/ # what this work item has already; "holds nothing" is normal at first
+    keep latest notes visa/fees/ # what this piece of research has already; "holds nothing" is normal at first
 
 ## When you have it, not later
 
 Save the page, the PDF, the JSON answer to a file, then, in the same step:
 
-    keep put work --under repo/W-0012 --refs --note from=https://example.org/page page.html
+    keep put notes --under visa/fees --refs --note from=https://example.org/page page.html
 
 It answers with one line per file:
 
-    keep:work/repo/W-0012/page.html sha256:4a67fd1506934744
+    keep:notes/visa/fees/page.html sha256:4a67fd1506934744
 
-Paste that line where the conclusion stands: in the report, or as evidence of the
-work item. Pass on to other agents the conclusion and the line, not a retelling.
+Paste that line where the conclusion stands: in the report, or in the task's
+record. Pass on to other agents the conclusion and the line, not a retelling.
 
-- The folder is the repo of the work item and its number. No item: use a short word.
+- The folder is yours to choose: whatever others will look under, always the same way.
 - Give a file a name that says what it is. A second version may have the same name;
   the first line still opens the first version.
 - Something nobody can save (a phone call, a screen): write down what you saw or
@@ -38,9 +38,9 @@ work item. Pass on to other agents the conclusion and the line, not a retelling.
 
 ## Reading back
 
-    keep latest 'keep:work/repo/W-0012/page.html sha256:4a67fd1506934744'   # exactly those bytes
-    keep latest work repo/W-0012/ --to /some/empty/folder                   # everything of one item
-    keep latest work repo/W-0012/ --json                                    # who, when, from where
+    keep latest 'keep:notes/visa/fees/page.html sha256:4a67fd1506934744'   # exactly those bytes
+    keep latest notes visa/fees/ --to /some/empty/folder                   # all of one folder
+    keep latest notes visa/fees/ --json                                    # who, when, from where
     keep check --refs-in report.md                                          # does every citation hold?
 
 Run the last one before you call a report finished. Exit 0: every line holds. It says
@@ -49,4 +49,4 @@ what you wrote; read that yourself.
 
 ## Exit codes
 
-0 fine; 1 refused, nothing stored, or a problem found; 2 not understood; 3 stored but marked; 4 it could not be looked up.
+0 fine; 1 refused, nothing stored, or a problem found; 2 not understood; 3 stored but marked.
