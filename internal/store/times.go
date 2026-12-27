@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata" // a small machine has no list of time zones
 )
 
 // Printed is how every time leaves keep: to the minute, with its offset, in the source's own zone.

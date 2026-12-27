@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3 — 2026-12-27
+
+- MIT license, a README, and it runs on Linux.
+- The time zones are in the program: `--zone` works on a machine that has none.
+
 ## 0.3.2 — 2026-12-27
 
 - When several `ls` run at once, one of them reads a changed source again and the others

@@ -37,7 +37,8 @@ func (h *Home) daysAgo(n int) string { return h.Now().UTC().AddDate(0, 0, -n).Fo
 func stamp(i fs.FileInfo) string {
 	out := fmt.Sprintf("%d-%d", i.Size(), i.ModTime().UnixNano())
 	if t, ok := i.Sys().(*syscall.Stat_t); ok {
-		out += fmt.Sprintf("-%d.%d-%d", t.Ctimespec.Sec, t.Ctimespec.Nsec, t.Ino)
+		sec, nsec := changed(t)
+		out += fmt.Sprintf("-%d.%d-%d", sec, nsec, t.Ino)
 	}
 	return out
 }

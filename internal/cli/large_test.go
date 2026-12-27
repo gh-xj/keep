@@ -64,7 +64,8 @@ func (w *world) stamp() string {
 		w.Fatal(err)
 	}
 	t := i.Sys().(*syscall.Stat_t)
-	return fmt.Sprintf("%d-%d-%d.%d-%d", i.Size(), i.ModTime().UnixNano(), t.Ctimespec.Sec, t.Ctimespec.Nsec, t.Ino)
+	sec, nsec := changed(t)
+	return fmt.Sprintf("%d-%d-%d.%d-%d", i.Size(), i.ModTime().UnixNano(), sec, nsec, t.Ino)
 }
 
 func (w *world) day(n int) {
