@@ -52,7 +52,7 @@ func TestGoneBackAndOwed(t *testing.T) { // INV-23, INV-24
 	if b, _ := os.ReadFile(w.p("root/posts/arrivals/000001/record.json")); strings.Contains(string(b), "looks") {
 		t.Fatal("a put without --saw writes something new")
 	}
-	if _, e := w.keep(1, "latest", "posts", "--gone"); !strings.Contains(e, "nobody has said yet") { // not an empty answer
+	if _, e := w.keep(4, "latest", "posts", "--gone"); !strings.Contains(e, "nobody has said yet") { // not an empty answer
 		t.Fatal(e)
 	}
 	w.november(2)

@@ -110,7 +110,8 @@ func (s *Source) checkLooks(r *Report, all []*arrival) {
 	few := s.judge(all)
 	for _, of := range slices.Sorted(maps.Keys(few)) {
 		n := few[of]
-		r.add("arrival %d saw less than half of what had been there: %d instead of %d", n[0], n[1], n[2])
+		p := r.add(FewSeen, "arrival %d saw less than half of what had been there: %d instead of %d", n[0], n[1], n[2])
+		p.Arrival, p.Count = n[0], n[2]-n[1]
 		r.Hints = append(r.Hints, fmt.Sprintf("a look that sees it again settles that; if so little is right, add under explained: in %s:  - {arrival: %d, why: ...}", s.yaml(), n[0]))
 	}
 }
@@ -191,7 +192,7 @@ func (h *Home) Gone(name, of string) (out []Sight, err error) {
 	}
 	all, bad, err := s.load()
 	if err != nil {
-		return nil, err
+		return nil, ErrUnreached{err}
 	}
 	if why := s.unsure(all, bad); why != "" {
 		return nil, fmt.Errorf("%s, so what was there is not known; run keep check", why)
@@ -199,7 +200,7 @@ func (h *Home) Gone(name, of string) (out []Sight, err error) {
 	held := s.held(all)
 	_, told := s.names(all)
 	if len(told) == 0 {
-		return nil, errors.New("nobody has said yet what is at the source; put --saw does")
+		return nil, ErrUnreached{errors.New("nobody has said yet what is at the source; put --saw does")}
 	}
 	for _, n := range slices.Sorted(maps.Keys(told)) {
 		if x := told[n]; s.within(of, n) {

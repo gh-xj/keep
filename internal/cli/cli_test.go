@@ -219,7 +219,11 @@ func TestAccidentsShow(t *testing.T) { // INV-5
 			if err := c.do(w); err != nil {
 				t.Fatal(err)
 			}
-			out, _ := w.keep(1, "check")
+			code := 1
+			if name == "folder gone" {
+				code = 4 // there is nothing left to look at
+			}
+			out, _ := w.keep(code, "check")
 			w.has(out, c.want)
 			w.has(out, "bank: ok") // INV-14: the other source is still looked at
 		})
@@ -563,9 +567,9 @@ func TestWholeOrNothing(t *testing.T) { // INV-4: refused halfway, and what a ki
 
 func TestFirstCallSaysHowToDeclare(t *testing.T) {
 	w := newWorld(t)
-	_, e := w.keep(1, "put", "alipay", w.write("in/x.csv", "1"))
+	_, e := w.keep(4, "put", "alipay", w.write("in/x.csv", "1"))
 	w.has(e, "keep declare alipay --kind files")
-	w.keep(1, "check") // nothing declared is not green
+	w.keep(4, "check") // nothing declared is not green
 }
 
 // A first pass goes object by object. What came in shows at once, and a last put without --partial says

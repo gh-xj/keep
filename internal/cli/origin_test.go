@@ -132,7 +132,7 @@ func TestFolderAndSince(t *testing.T) { // INV-22
 	if m := tree(t, w.p("out")); len(m) != 2 {
 		t.Fatalf("%v", m)
 	}
-	w.keep(1, "latest", "work", "W-3/")
+	w.keep(4, "latest", "work", "W-3/")
 	// known bytes under another name, brought by somebody else, are new there and theirs
 	w.keep(0, "put", "work", "--under", "W-2", "--by", "other", w.write("in/a.txt", "W-1a"))
 	out, _ := w.keep(0, "latest", "work", "W-2/", "--since", "4", "--json")

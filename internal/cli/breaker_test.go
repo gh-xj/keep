@@ -277,7 +277,7 @@ func TestSmallOnes(t *testing.T) {
 	out, _ := w.keep(1, "check")
 	w.has(out, "from is later than the last look")
 	w.edit("bank", "---\nvoid: []\n")
-	out, _ = w.keep(1, "check")
+	out, _ = w.keep(4, "check")
 	w.has(out, "after a --- line")
 }
 

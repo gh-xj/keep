@@ -28,7 +28,10 @@ their own index from the originals and can throw it away. A full check without
 one took 0.5 s for 175,566 rows and about 3 s for 2.8 GB (2026-12-26, files
 probably already in memory). Reopened on 2026-12-26 for videos: at the 842 MB/s
 measured on a USB disk, 1 TB takes 20 minutes. What is kept is only the day
-each large file was last read, and it can be thrown away.
+each large file was last read, and it can be thrown away. Reopened again on
+2026-12-27 for `ls`: at 8.6 GB in 25,000 files it took 40 s, so nobody asked it before
+fetching something again. What is kept is the answer of the last check, for exactly
+these files, with its date; `check` itself never reads it (INV-27).
 
 ## NO-5  Running by itself
 **Looks like:** a daemon, a watcher, a schedule, a notification, any network

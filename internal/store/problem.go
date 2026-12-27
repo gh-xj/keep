@@ -1,0 +1,92 @@
+package store
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"time"
+)
+
+// Code says which kind a problem is, for programs. A code keeps its meaning for good; docs/format.md
+// lists them all, and a test compares that list with this one.
+type Code string
+
+const (
+	NotListed         Code = "not-listed"
+	NoSource          Code = "no-source"
+	NotAttached       Code = "not-attached"
+	Gone              Code = "gone"
+	BadDeclaration    Code = "bad-declaration"
+	Unreadable        Code = "unreadable"
+	Lost              Code = "lost"
+	Altered           Code = "changed"
+	Foreign           Code = "foreign"
+	LastBehind        Code = "last-behind"
+	NoSuchArrival     Code = "no-such-arrival"
+	PlainInGit        Code = "plain-in-git"
+	GitUnknown        Code = "git-unknown"
+	KindChanged       Code = "kind-changed"
+	UnexplainedChange Code = "unexplained-change"
+	Marked            Code = "marked"
+	FewSeen           Code = "few-seen"
+	IDNotUnique       Code = "id-not-unique"
+	NotLooked         Code = "not-looked"
+	PartsNotRead      Code = "parts-not-read"
+	FromTooLate       Code = "from-too-late"
+	ExplainedTooWide  Code = "explained-too-wide"
+	Silent            Code = "silent"
+	NoData            Code = "no-data"
+	LargeNotRead      Code = "large-not-read"
+	StateNotWritten   Code = "state-not-written"
+)
+
+// Problem is one line of check. Text changes only when the problem does. The rest is there where it has a meaning.
+type Problem struct {
+	Code     Code
+	Text     string
+	From, To time.Time // To is zero while it goes on
+	Arrival  int
+	Count    int
+}
+
+// add gives the new problem back, so that the caller can say more about it.
+func (r *Report) add(c Code, f string, a ...any) *Problem {
+	r.Problems = append(r.Problems, Problem{Code: c, Text: fmt.Sprintf(f, a...)})
+	return &r.Problems[len(r.Problems)-1]
+}
+
+// during gives a problem its stretch of time. Where the end is the first moment after it, To is the last second in it.
+func (s *Source) during(p *Problem, x span) {
+	if p.From, p.To = x.from, x.to; s.Kind == Files || s.wholeDays(x) {
+		p.To = x.to.Add(-time.Second)
+	}
+}
+
+// ErrUnreached is said of what could not be done or looked up at all: there is no such source or object,
+// or the list, a declaration or a folder cannot be read. Whatever was handed over is not the reason.
+type ErrUnreached struct{ Err error }
+
+func (e ErrUnreached) Error() string { return e.Err.Error() }
+func (e ErrUnreached) Unwrap() error { return e.Err }
+
+var (
+	errNotAttached = errors.New("the disk it is on is not attached, so it was not looked at")
+	errGone        = errors.New("its folder or source.yaml is gone")
+)
+
+// blind notes why nothing of a source could be looked at.
+func (r *Report) blind(err error) {
+	r.Blind = true
+	code, text := BadDeclaration, oneLine(err)
+	switch {
+	case errors.As(err, new(ErrUndeclared)):
+		code, text = NoSource, "no source is called that"
+	case errors.Is(err, errNotAttached):
+		code = NotAttached
+	case errors.Is(err, errGone):
+		code = Gone
+	case errors.As(err, new(*fs.PathError)):
+		code = Unreadable
+	}
+	r.add(code, "%s", text)
+}

@@ -74,8 +74,8 @@ search for holes; without the line everything is as before.
 **INV-11  Three silences, three messages.** `check` fails, and says which source,
 which days and which of these it is: nobody looked for longer than declared; the
 last look failed for some part, and how many parts; or the items themselves are
-silent for longer than declared, or for files, no period covers those days. The
-last is measured between neighbouring items over everything kept, the final
+silent for longer than declared, or for files, no period covers those days (after the
+last period: not within `due`). The last is measured between neighbouring items over everything kept, the final
 stretch ending at the last look, so a hole is found even when every run
 succeeded and `check` itself missed a week.
 *Test:* stop the collector; make one chat fail and the others pass; hand over
@@ -95,7 +95,7 @@ What was a hole before that date stays one.
 user did when told not to report one); explain one hole and open a second.
 
 **INV-14  One bad source never hides another.** `check` goes through all of
-them, names each problem, then exits 1. A declared source whose folder is gone
+them, names each problem, then exits 1, or 4 when one could not be looked at. A declared source whose folder is gone
 is a problem, not an absence, and so is one on a disk that is not attached.
 
 **INV-15  Nothing private is printed.** Output holds source names, dates, counts
@@ -165,3 +165,20 @@ way to work it out.
 that counts saw in the same part is one line in `check`, the same line until a look
 sees it again or `explained` names the arrival.
 *Test:* 0, 1 and 0 of 3 on three days; explained; and a file that is there and not due.
+
+## For programs
+
+**INV-26  A program can rely on it.** `ls --json` and `check --json` give one object
+per source with the names in `docs/format.md`, in both the same. A name, a problem
+code and an exit code may be added; none is ever renamed or given another meaning.
+Every problem has a code, and its text is the line printed without `--json`.
+*Test:* the names, written out; a search of the source for a problem without a
+listed code, and of `docs/format.md` for a code that is not explained.
+
+**INV-27  `ls` says what a check would say.** It answers from the last check of a
+source, and says when that was, only while every file there is the very same one.
+Lost, damaged or old, that memory costs time and never truth. What it cannot see is a
+disk that goes bad by itself: that shows at the next check, or as soon as a reader
+runs into it.
+*Test:* some 25 things that can happen to a source or to the memory, and after each
+one `ls` and `check` compared.

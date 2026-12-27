@@ -13,11 +13,12 @@ and only a person or an agent edits `source.yaml`.
 <folder>/arrivals/000007/saw.txt       which names came to the source or left it, see below
 <folder>/.last                         number and record hash of the newest arrival
 ~/.local/state/keep/read-<name>        when each large file was last read; can be thrown away
+~/.local/state/keep/check-<name>       what the last check found, for `ls`; can be thrown away
 ```
 
 `KEEP_SOURCES` (a file) and `KEEP_ROOT` (a folder) put the list and the default
-folder elsewhere, for trying things out; `read-<name>` then goes into `state/`
-beside that list. `KEEP_NOW` pretends it is another moment.
+folder elsewhere, for trying things out; `read-<name>` and `check-<name>` then go
+into `state/` beside that list. `KEEP_NOW` pretends it is another moment.
 
 An arrival is one folder. It is built under `<folder>/.incoming/` and moved into
 place with one rename, so it is there whole or not at all. Numbers go up by one,
@@ -58,6 +59,7 @@ what: WeChat messages as wx history returns them
 who: wechat triage                # who fetches it and gets asked when it breaks
 kind: rows
 every: 1d                         # somebody looks at least this often
+due: 45d                          # files, optional: how long after a period ends the next one may take to arrive
 quiet: 30h                        # rows: its longest normal silence, or none
 zone: America/Los_Angeles         # its days and months are counted here, wherever you are
 id: [local_id, timestamp]         # rows: what makes two rows the same item
@@ -70,7 +72,7 @@ explained:                        # one hole each; start and end as `check` prin
   - {arrival: 5, why: ...}        # or one marked arrival that is right after all
 void:                             # skipped by readers; delete the line to bring it back
   - {arrival: 3, why: ...}
-changed:                          # needed when every or quiet grows, from moves later, or id or time change;
+changed:                          # needed when every, due or quiet grows, from moves later, or id or time change;
                                   # from: what it was; on: the day it holds from, so earlier holes stay
   - {what: quiet, from: 30h, to: 48h, on: 2027-02-01, why: ...}
 ```
@@ -215,9 +217,11 @@ copy is gone.
   one. A file that is no longer at the source is still current.
 - `covers` counts only when the arrival brought something new: the same
   statement handed over as another month does not fill that month.
-- For files, a whole day between two periods is a hole. The last stretch may also
-  last as long as `every` and a day, because the statement of a month comes after
-  the month.
+- For files, a whole day between two periods is a hole. The stretch after the last
+  one may last as long as `due`, counted from the end of that period up to the last
+  look: a monthly statement that comes two weeks after its month has `due: 45d`,
+  however often somebody looks. Without `due` it may last as long as `every` and a
+  day, and that is also what a `due` added later is compared with.
 - The same name for two periods that do not touch (`activity.csv` every month) is
   marked: only the newest could be read back. Rename it and hand it over again.
 - A file that comes back at less than half its size is kept and marked; readers
@@ -235,8 +239,8 @@ copy is gone.
   like that. A look that found nothing is said with `--nothing`.
 - A source that has ended gets `every: none` and, for rows, `quiet: none`, with
   their `changed` lines. Nothing is removed.
-- With `every: none` nobody has to look, and a stretch missing at the end is not
-  reported. `check` says so each time.
+- With `every: none` nobody has to look, and without a `due` a stretch missing at
+  the end is not reported. `check` says so each time.
 - `check` reads a file of 64 MB or more at the first check after it came in, and
   again when the last reading is 30 days old. In between it passes when it is the
   very same file: size, times and inode are those of the last reading. Any program
@@ -251,7 +255,81 @@ copy is gone.
 - What is remembered about this is on this machine, not in the folder. Throwing it
   away costs reading everything again, 64 GB a check, and forgets which large files
   were found damaged until they are read again; `--full` reads all at once.
+- `ls` reads a source again only when something in its folder is not the very same
+  file as at its last check (size, times and inode, of every file), when another
+  `keep` checked it, when the folder is in a git repository, or when `latest`,
+  `put` or `check --refs-in` ran into damage. Otherwise it gives what that check found, and `CHECKED` says
+  when that was; only whether a look is overdue is worked out anew. So a disk that
+  goes bad by itself shows at the next `check`.
 - `.DS_Store` is ignored everywhere, and so are the `._` files macOS adds on
   ExFAT and FAT disks. Empty lines are not rows.
 
 `keep latest` applies all of this. Read through it, not around it.
+
+## What programs get
+
+`ls --json` and `check --json` print one JSON object per source, each on a line of
+its own, sources without a problem too. Both give the same names, and every name is
+always there; `null` is "there is none" or "not known". Times are RFC 3339 with the
+offset of the source's zone. Names may be added, so skip those you do not know; none
+is ever renamed or given another meaning.
+
+`source`, `kind`, `who`, `folder`, `every`, `due`, `quiet` (as declared), `last_look`,
+`part_look` (the newest look, when only parts were handed over so far; `last_look`
+is then `null`), `next_look` (by then somebody has to look), `oldest` and `newest`
+(rows: an item; files: the first and the last second that a period covers), `items`
+(rows or files as `latest` gives them), `arrivals`, `bytes`, `known_holes` (holes that
+`source.yaml` explains), `problems`, `notes`, `hints` (what to write where), `checked`
+(when all of this was found).
+
+`text` of a problem, and each of `notes` and `hints`, is the line that `check` prints;
+where that has no line of its own, how many large files were not read is a note.
+A problem also has a `code`, and where it has a meaning `from` and `to` (its first and
+last moment; without `to` it still goes on), `arrival` and `count`:
+
+| code | what it says |
+|---|---|
+| `silent` | rows: no item for longer than `quiet` |
+| `no-data` | files: no period covers these days |
+| `not-looked` | nobody looked for longer than `every`; without `from`: never |
+| `parts-not-read` | the last look could not read `count` parts |
+| `marked` | an arrival is stored but looks wrong: explain it or make it void |
+| `few-seen` | a look saw less than half of what the one before did, `count` names fewer |
+| `lost` | an arrival, or files or rows that were kept, are no longer there |
+| `changed` | files, the record or the list of files are not what was stored |
+| `unreadable` | the arrivals, or files of one arrival, cannot be read |
+| `foreign` | something was not put there by keep |
+| `last-behind` | `.last` is gone or behind; the next put writes it again |
+| `gone` | the folder or its `source.yaml` is gone |
+| `not-attached` | the disk it is on is not attached |
+| `not-listed` | it is not in the list of sources, so nobody checks it |
+| `no-source` | no source is called that |
+| `bad-declaration` | `source.yaml` or the list cannot be used as it is |
+| `kind-changed` | `kind` was changed, which is never right |
+| `unexplained-change` | the declaration was loosened, or `id` or `time` changed, without a `changed` line |
+| `explained-too-wide` | an `explained` line covers more than one hole |
+| `from-too-late` | `from` is later than the last look, so nothing is checked |
+| `no-such-arrival` | `source.yaml` has a line for an arrival that does not exist |
+| `id-not-unique` | different rows share the `id` declared now |
+| `plain-in-git` | git would hold the files in plain text |
+| `git-unknown` | git could not say whether it would |
+| `large-not-read` | `count` large files were not read for more than 90 days |
+| `state-not-written` | which large files were read cannot be remembered |
+
+A code keeps its meaning too. A new kind of problem gets a new one, so treat one you do
+not know as a problem.
+
+Exit codes, of every command:
+
+- 0: fine. For `ls` also when there are problems: it lists, `check` judges.
+- 1: `check`: every source was looked at, and there is a problem. `put`: refused,
+  nothing was stored. `latest`: do not use what you got.
+- 2: the call was not understood; nothing was done.
+- 3: `put`: stored whole, but marked.
+- 4: it could not be done or looked up at all: no such source, object, folder or
+  hash, no source declared yet, no `--saw` yet for `--gone`, or the list, a
+  declaration, a folder, a disk or a text to check that cannot be read.
+  `put` stored nothing, and what was handed over is not the reason. `check` gives it
+  when one source or more could not be looked at; it still looked at the others and
+  names every problem. A disk that is not attached is such a source: a 1 would say
+  that somebody looked at what is on it.

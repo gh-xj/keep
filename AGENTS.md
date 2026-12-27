@@ -11,7 +11,8 @@ cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test)
 ## Where things are
 
 - `internal/cli/cli.go`: five verbs, all output, exit codes (0 fine, 1 refused or
-  a problem, 2 not understood, 3 stored but marked).
+  a problem, 2 not understood, 3 stored but marked, 4 could not be done or looked up).
+- `internal/cli/json.go`: `--json` of `ls` and `check`; its names are a contract.
 - `internal/store/source.go`: `source.yaml`, the list of sources, `declare`.
 - `internal/store/put.go`: one arrival, from files handed over to one rename.
 - `internal/store/rows.go`: when two rows are the same item, and what is new.
@@ -19,6 +20,9 @@ cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test)
 - `internal/store/latest.go`: the only place that merges versions.
 - `internal/store/check.go`: everything `check` can say.
 - `internal/store/saw.go`: which names were at the source: `--saw`, `latest --gone`.
+- `internal/store/problem.go`: the code of each kind of problem; `due.go`: how late a
+  period may be.
+- `internal/store/known.go`: when `ls` may answer from the last check.
 - `internal/store/large.go`: when a file of 64 MB or more is not read again.
 - `internal/store/arrival.go`, `times.go`: records, `SHA256SUMS`, spans, periods.
 

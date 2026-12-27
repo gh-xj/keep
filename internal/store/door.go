@@ -172,20 +172,23 @@ func credentialInText(r *bufio.Reader) (string, error) {
 	}
 }
 
+// workTree gives the git work tree a folder is in, or "".
+func workTree(folder string) string {
+	for d := folder; ; d = filepath.Dir(d) {
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+			return d
+		}
+		if filepath.Dir(d) == d {
+			return ""
+		}
+	}
+}
+
 // inPlainGit counts the given files that git would hold in plain text: inside a work tree,
 // neither ignored nor under an encryption filter. An error means git could not answer.
 func inPlainGit(folder string, paths []string) (int, error) {
-	top := ""
-	for d := folder; ; d = filepath.Dir(d) {
-		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
-			top = d
-			break
-		}
-		if filepath.Dir(d) == d {
-			return 0, nil
-		}
-	}
-	if len(paths) == 0 {
+	top := workTree(folder)
+	if top == "" || len(paths) == 0 {
 		return 0, nil
 	}
 	in := []byte(strings.Join(paths, "\x00") + "\x00")

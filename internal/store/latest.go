@@ -116,7 +116,7 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 	}
 	all, bad, err := s.load()
 	if err != nil {
-		return l, err
+		return l, ErrUnreached{err}
 	}
 	if why := s.unsure(all, bad); why != "" {
 		return l, fmt.Errorf("%s, so what is current is not known; run keep check", why)
@@ -224,7 +224,7 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			}
 			past, _, lost, err := s.history(all, o, true)
 			if err != nil {
-				return l, err
+				return l, errors.Join(err, h.found(s, "", 0))
 			}
 			if lost > 0 {
 				return l, errors.New("rows that were seen again are no longer there; run keep check")
@@ -254,8 +254,7 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 		}
 	}
 	if o.Object != "" && !found {
-		object = o.Object
-		return l, fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is", s.Name, object, s.Name)
+		return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is", s.Name, o.Object, s.Name)}
 	}
 	return l, nil
 }

@@ -50,6 +50,7 @@ type Source struct {
 	Who       string      `yaml:"who"`
 	Kind      string      `yaml:"kind"`
 	Every     string      `yaml:"every"`
+	Due       string      `yaml:"due,omitempty"`
 	Quiet     string      `yaml:"quiet,omitempty"`
 	Zone      string      `yaml:"zone"`
 	ID        []string    `yaml:"id,omitempty,flow"`
@@ -99,8 +100,16 @@ func (s *Source) validate() (err error) {
 			return fmt.Errorf("from: %w", err)
 		}
 	}
+	if s.Due != "" {
+		if _, _, err = ParseSpan(s.Due); err != nil {
+			return fmt.Errorf("due: %w", err)
+		}
+	}
 	switch s.Kind {
 	case Rows:
+		if s.Due != "" {
+			return errors.New("due belongs to files, whose periods arrive after they end; for rows, quiet says how long nothing may come")
+		}
 		if _, _, err = ParseSpan(s.Quiet); err != nil {
 			return fmt.Errorf("quiet: %w", err)
 		}
@@ -214,11 +223,11 @@ func (h *Home) folders() (map[string]string, error) {
 		return map[string]string{}, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, ErrUnreached{err}
 	}
 	m := map[string]string{}
 	if err := yaml.Unmarshal(b, &m); err != nil {
-		return nil, fmt.Errorf("%s: %w", h.List, err)
+		return nil, ErrUnreached{fmt.Errorf("%s: %w", h.List, err)}
 	}
 	return m, nil
 }
@@ -246,7 +255,12 @@ files is an export, a statement or a folder that comes again from time to time; 
 }
 
 // Open reads the declaration of one source.
-func (h *Home) Open(name string) (*Source, error) {
+func (h *Home) Open(name string) (s *Source, err error) {
+	defer func() {
+		if err != nil {
+			err = ErrUnreached{err}
+		}
+	}()
 	m, err := h.folders()
 	if err != nil {
 		return nil, err
@@ -260,12 +274,12 @@ func (h *Home) Open(name string) (*Source, error) {
 		}
 		return nil, ErrUndeclared{name, known}
 	}
-	s, err := readSource(folder)
+	s, err = readSource(folder)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err := attached(folder); err != nil {
 			return nil, err
 		}
-		return nil, errors.New("its folder or source.yaml is gone")
+		return nil, errGone
 	}
 	if err != nil {
 		return nil, err

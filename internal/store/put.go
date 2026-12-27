@@ -165,7 +165,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if o.Nothing && len(o.Paths) > 0 {
 		return nil, ErrUsage{"--nothing says there was nothing to hand over, but files were given"}
 	}
-	if s.Kind == Files && !o.Nothing && o.Covers == "" && s.Every != "none" && len(o.Paths) > 0 {
+	if s.Kind == Files && !o.Nothing && o.Covers == "" && (s.Every != "none" || s.Due != "") && len(o.Paths) > 0 {
 		return nil, ErrUsage{"which period does this cover? Add --covers 2026-03 or --covers 2026-03-05..2026-03-31, or --covers none if it has no period. Missing months are found by it"}
 	}
 	if o.Covers == "none" {
@@ -246,7 +246,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	defer unlock()
 	all, _, err := s.load()
 	if err != nil {
-		return nil, err
+		return nil, ErrUnreached{err}
 	}
 	r := &Record{Arrival: s.lastNumber + 1, Previous: s.lastSum, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers,
 		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared(), Looks: looks,
@@ -383,7 +383,7 @@ func lastDeclaration(all []*arrival) (text string) {
 }
 
 func (s *Source) declared() Declared {
-	return Declared{Kind: s.Kind, Every: s.Every, Quiet: s.Quiet, From: s.From, Zone: s.Zone, ID: s.ID, Time: s.Time}
+	return Declared{Kind: s.Kind, Every: s.Every, Due: s.Due, Quiet: s.Quiet, From: s.From, Zone: s.Zone, ID: s.ID, Time: s.Time}
 }
 
 // ahead gives an arrival number that source.yaml speaks of and that is higher than any there has been.

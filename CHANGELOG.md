@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+For programs and agents that ask before they fetch.
+
+- `ls --json` and `check --json`: one JSON object per source and line, the same names
+  in both. Every kind of problem has a fixed code; `docs/format.md` lists both. What is
+  printed without `--json` stays as it was, but for a new last column in `ls`.
+- Exit code 4: it could not be done or looked up at all (no such source or object, no
+  source declared yet, a list, declaration, folder or disk that cannot be read). These
+  were 1 before. **Whoever takes only 0 and 1 from `check` for an answer has to take 4
+  too**: it is given when one source could not be looked at, and the others were.
+- `ls` takes under a second instead of 40: it gives what the last check of a source
+  found, with the date in `CHECKED`, while every file there is the very same one, and
+  reads the others again. `check` reads everything as before.
+- `due` in `source.yaml`, and `declare --due`: how long after the end of a period the
+  next one may take to arrive, apart from how often somebody looks. Without it nothing
+  changes. keep 0.3.0 and older refuse a source that has a `due`; they read all others.
+- `check --refs-in` gives 4 when a source or the text itself could not be opened.
+
 ## 0.3.0 — 2026-12-27
 
 - `put --refs` prints a line to cite each file or row by. `latest '<that line>'`

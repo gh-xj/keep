@@ -237,10 +237,10 @@ func TestDiskNotAttached(t *testing.T) { // INV-14
 		t.Fatal(err)
 	}
 	w.write("cfg/sources.yaml", "bank: "+w.p("root/bank")+"\nfilm: /Volumes/no such disk of keep/film\nlink: "+w.p("link")+"\n")
-	out, _ := w.keep(1, "check")
+	out, _ := w.keep(4, "check") // not looked at is not "looked, and there is a problem"
 	w.has(out, "film: the disk it is on is not attached, so it was not looked at")
 	w.has(out, "link: the disk it is on is not attached")
 	w.has(out, "bank: ok")
-	_, e := w.keep(1, "put", "film", w.write("in/v.mp4", "1"))
+	_, e := w.keep(4, "put", "film", w.write("in/v.mp4", "1"))
 	w.has(e, "not attached")
 }

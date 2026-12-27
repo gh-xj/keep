@@ -12,7 +12,9 @@ again. It knows nothing of tasks, trackers or reports; the folder and the line a
 
     keep latest notes visa/fees/ # what this piece of research has already; "holds nothing" is normal at first
 
-Name the source. `keep ls` reads all of them; do not run it for this.
+Name the source if you know it. If not, `keep ls` lists them and up to when each goes
+(`--json` for scripts). It mostly takes a second, and up to a minute when much came in
+since the last check.
 
 ## When you have it, not later
 
@@ -50,4 +52,6 @@ what you wrote; read that yourself.
 
 ## Exit codes
 
-0 fine; 1 refused, nothing stored, or a problem found; 2 not understood; 3 stored but marked.
+0 fine; 1 refused, nothing stored, or a problem found; 2 not understood; 3 stored but
+marked; 4 could not be done or looked up at all: no such source, file or folder, or a
+disk that is not attached. "Holds nothing" above is such a 4.

@@ -22,15 +22,16 @@ const (
 	exitOK = iota
 	exitProblem
 	exitUsage
-	exitMarked // stored whole, but something about it looks wrong
+	exitMarked    // stored whole, but something about it looks wrong
+	exitUnreached // it could not be done or looked up, whatever was handed over
 )
 
 type cli struct {
 	Declare declareCmd `cmd:"" help:"Say once what a source is: who fetches it, how often, how long it may be silent."`
 	Put     putCmd     `cmd:"" help:"Store what came in, whole or not at all. Also to say that you looked and there was nothing."`
 	Latest  latestCmd  `cmd:"" help:"Give back what is kept: every row or file once, in its newest version, rows in order of time. With only a SOURCE, list what there is."`
-	Ls      lsCmd      `cmd:"" aliases:"list" help:"List the sources: last look, newest item, size, number of problems."`
-	Check   checkCmd   `cmd:"" help:"Look for holes, silence, and lost or changed files. Exits 1 when there is one; one line each."`
+	Ls      lsCmd      `cmd:"" aliases:"list" help:"List the sources: last look, newest item, size, number of problems, and when that was checked. Quick; what changed since is checked now."`
+	Check   checkCmd   `cmd:"" help:"Look for holes, silence, and lost or changed files. Exits 1 when there is one, 4 when a source could not be looked at; one line each."`
 
 	Version kong.VersionFlag `help:"Print the version."`
 
@@ -45,6 +46,7 @@ type declareCmd struct {
 	Who   string   `required:"" help:"Who fetches it and gets asked when it breaks."`
 	Kind  string   `required:"" enum:"files,rows" help:"files: an export, a statement or a folder that comes again from time to time. rows: something that keeps growing (chats), one JSON object per line."`
 	Every string   `required:"" help:"Somebody looks at least this often: 1d, 31d; or none."`
+	Due   string   `help:"files with periods: how long after the end of a period the next one may take to arrive, such as 45d for a monthly statement that comes two weeks later; or none (default: every and a day)."`
 	Quiet string   `help:"rows, required: the longest silence of the whole source that is still normal, such as 30h; or none. One chat or account that falls silent among others does not ring; what must ring alone is declared as a source of its own."`
 	ID    []string `help:"rows, required: the fields that make two rows the same item, such as local_id,timestamp."`
 	Time  string   `help:"rows, required: the field that says when the item happened."`
@@ -54,7 +56,7 @@ type declareCmd struct {
 }
 
 func (c *declareCmd) Run(g *cli) error {
-	s := &store.Source{Name: c.Name, What: c.What, Who: c.Who, Kind: c.Kind, Every: c.Every, Quiet: c.Quiet, ID: c.ID, Time: c.Time, From: c.From, Zone: c.Zone, Folder: c.At}
+	s := &store.Source{Name: c.Name, What: c.What, Who: c.Who, Kind: c.Kind, Every: c.Every, Due: c.Due, Quiet: c.Quiet, ID: c.ID, Time: c.Time, From: c.From, Zone: c.Zone, Folder: c.At}
 	if err := g.home.Declare(s); err != nil {
 		return err // also store.ErrBack: nothing given now was used
 	}
@@ -205,23 +207,28 @@ func (c *latestCmd) gone(g *cli) error {
 	return err
 }
 
-type lsCmd struct{}
+type lsCmd struct {
+	JSON bool `name:"json" help:"One JSON object per source and line, the same as check --json. docs/format.md lists its fields."`
+}
 
 func (c *lsCmd) Run(g *cli) error {
-	rs, err := g.home.CheckAll(nil, false)
+	rs, err := g.home.Overview()
 	if err != nil {
 		return err
+	}
+	if c.JSON {
+		return g.reports(rs)
 	}
 	if len(rs) == 0 {
 		fmt.Fprintln(g.out, "no sources yet; see keep declare --help")
 		return nil
 	}
 	w := tabwriter.NewWriter(g.out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "SOURCE\tKIND\tWHO\tLAST LOOK\tNEWEST\tITEMS\tARRIVALS\tMB\tPROBLEMS")
+	fmt.Fprintln(w, "SOURCE\tKIND\tWHO\tLAST LOOK\tNEWEST\tITEMS\tARRIVALS\tMB\tPROBLEMS\tCHECKED")
 	for _, r := range rs {
-		kind, who, look, newest := "?", "?", "-", "-"
+		kind, who, look, newest, checked := "?", "?", "-", "-", "-"
 		if s := r.Source; s != nil {
-			kind, who = s.Kind, s.Who
+			kind, who, checked = s.Kind, s.Who, r.Checked.In(s.Loc).Format("2006-01-02 15:04")
 			if !r.LastLook.IsZero() {
 				look = r.LastLook.In(s.Loc).Format("2006-01-02 15:04")
 			} else if !r.InPart.IsZero() {
@@ -231,7 +238,7 @@ func (c *lsCmd) Run(g *cli) error {
 				newest = lastMoment(r).Format("2006-01-02 15:04")
 			}
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%.1f\t%d\n", r.Name, kind, who, look, newest, r.Items, r.Arrivals, float64(r.Bytes)/1e6, len(r.Problems))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%.1f\t%d\t%s\n", r.Name, kind, who, look, newest, r.Items, r.Arrivals, float64(r.Bytes)/1e6, len(r.Problems), checked)
 	}
 	return w.Flush()
 }
@@ -240,6 +247,7 @@ type checkCmd struct {
 	Sources []string `arg:"" optional:"" name:"source" help:"Default: every declared source."`
 	RefsIn  []string `type:"path" placeholder:"FILE" help:"Instead: open every reference in this text and say which ones do not hold; repeat for more."`
 	Full    bool     `help:"Read every byte. Otherwise a file of 64 MB or more that was read within 30 days passes by its size and time. A TB on a USB disk takes about 20 minutes. Do this on a copy."`
+	JSON    bool     `name:"json" help:"One JSON object per source and line, also for a source without a problem. docs/format.md lists its fields and the code of each kind of problem."`
 }
 
 func (c *checkCmd) Run(g *cli) error {
@@ -251,24 +259,21 @@ func (c *checkCmd) Run(g *cli) error {
 		return err
 	}
 	if len(rs) == 0 {
-		return errors.New("no source is declared, so there is nothing to vouch for")
+		return store.ErrUnreached{Err: errors.New("no source is declared, so there is nothing to vouch for")}
+	}
+	g.code = verdict(rs)
+	if c.JSON {
+		return g.reports(rs)
 	}
 	for _, r := range rs {
 		for _, p := range r.Problems {
-			fmt.Fprintf(g.out, "%s: %s\n", r.Name, p)
-			g.code = exitProblem
+			fmt.Fprintln(g.out, problemLine(r, p))
 		}
 		if len(r.Problems) == 0 {
 			fmt.Fprintf(g.out, "%s: ok%s\n", r.Name, reach(r))
 		}
-		if len(r.Problems) > 0 && r.Unread > 0 {
-			r.Notes = append(r.Notes, strings.TrimPrefix(unread(r), "; "))
-		}
-		for _, n := range r.Notes {
-			fmt.Fprintf(g.err, "%s: note: %s\n", r.Name, n)
-		}
-		for _, n := range r.Hints {
-			fmt.Fprintf(g.err, "%s: %s\n", r.Name, n)
+		for _, n := range append(noteLines(r, len(r.Problems) > 0), hintLines(r)...) {
+			fmt.Fprintln(g.err, n)
 		}
 	}
 	return nil
@@ -279,16 +284,22 @@ func (c *checkCmd) refs(g *cli) error {
 	if len(c.Sources) > 0 {
 		return store.ErrUsage{Text: "--refs-in looks wherever the references point; leave out the sources"}
 	}
+	if c.JSON {
+		return store.ErrUsage{Text: "--json is for the sources; with --refs-in the exit code says whether all references hold"}
+	}
 	f := g.home.Finder()
 	for _, file := range c.RefsIn {
 		refs, err := store.RefsIn(file)
 		if err != nil {
-			return err
+			return store.ErrUnreached{Err: err}
 		}
 		bad, older := 0, 0
 		for _, r := range refs {
 			if err := f.Open(r, io.Discard); err != nil {
 				bad++
+				if errors.As(err, new(store.ErrUnreached)) && !errors.Is(err, store.ErrNoBytes) {
+					g.code = exitUnreached
+				}
 				fmt.Fprintf(g.out, "%s:%d: keep:%s/... sha256:%.16s: %s\n", file, r.Line, r.Source, r.Sum, err)
 				continue
 			}
@@ -305,10 +316,10 @@ func (c *checkCmd) refs(g *cli) error {
 		switch {
 		case len(refs) == 0:
 			fmt.Fprintf(g.out, "%s: holds no reference\n", file)
-			g.code = exitProblem
+			g.code = max(g.code, exitProblem)
 		case bad > 0:
 			fmt.Fprintf(g.out, "%s: references: %d, of which %d do not hold\n", file, len(refs), bad)
-			g.code = exitProblem
+			g.code = max(g.code, exitProblem)
 		default:
 			fmt.Fprintf(g.out, "%s: ok; references: %d, all bytes are there and unchanged%s\n", file, len(refs), map[bool]string{true: fmt.Sprintf("; cited in an older version: %d", older)}[older > 0])
 		}
@@ -381,7 +392,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	g := &cli{out: stdout, err: stderr}
 	exited, code := false, 0
 	p, err := kong.New(g, kong.Name("keep"),
-		kong.Description("One door for data that comes in: stores it as it came, recognises what it has, says what is missing.\n\nIt does not fetch, read, change or delete anything. Exit codes: 0 fine, 1 refused or a problem found, 2 not understood, 3 stored but marked."),
+		kong.Description("One door for data that comes in: stores it as it came, recognises what it has, says what is missing.\n\nIt does not fetch, read, change or delete anything. Exit codes: 0 fine, 1 refused or a problem found, 2 not understood, 3 stored but marked, 4 could not be done or looked up at all (no such source or object; the list, a declaration, a folder or a disk that cannot be read)."),
 		kong.Writers(stdout, stderr), kong.Vars{"version": version}, kong.Exit(func(c int) { exited, code = true, c }))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -410,6 +421,9 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 		var usage store.ErrUsage
 		if errors.As(err, &usage) {
 			return exitUsage
+		}
+		if errors.As(err, new(store.ErrUnreached)) {
+			return exitUnreached
 		}
 		return exitProblem
 	}

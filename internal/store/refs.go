@@ -52,7 +52,7 @@ func RefsIn(file string) (out []Ref, err error) {
 }
 
 // ErrNoBytes says that no kept bytes have that hash.
-var ErrNoBytes = errors.New("nothing that is kept has that hash")
+var ErrNoBytes error = ErrUnreached{errors.New("nothing that is kept has that hash")}
 
 // Finder opens references. It remembers what it hashed, so a report with many of them is read once.
 type Finder struct {
@@ -81,7 +81,7 @@ func (f *Finder) shelf(name string) (*shelf, error) {
 	}
 	all, _, err := src.load()
 	if err != nil {
-		return nil, err
+		return nil, ErrUnreached{err}
 	}
 	s := &shelf{src, all, map[string][]string{}, map[string][][]byte{}, map[string]bool{}, nil}
 	for _, a := range all {
@@ -114,7 +114,7 @@ func (f *Finder) Look(r Ref) (e *Entry, named, newer bool) {
 	return &x, true, !strings.HasPrefix(s.now[r.Name].SHA256, r.Sum)
 }
 
-func (s *shelf) readRows(object string) {
+func (s *shelf) readRows(h *Home, object string) {
 	if s.read[object] {
 		return
 	}
@@ -125,6 +125,7 @@ func (s *shelf) readRows(object string) {
 		}
 		b, err := a.readKept(rowsPath(object))
 		if err != nil {
+			_ = h.found(s.source, "", 0)
 			continue // check says so; here it is bytes that are not there
 		}
 		for _, l := range bytes.Split(b, []byte{'\n'}) {
@@ -154,7 +155,7 @@ func (f *Finder) Open(r Ref, w io.Writer) error {
 			}
 			continue
 		}
-		if err := s.open(r, w); err == nil {
+		if err := s.open(f.home, r, w); err == nil {
 			return nil
 		} else if !errors.Is(err, ErrNoBytes) {
 			last = err
@@ -167,14 +168,14 @@ func (f *Finder) Open(r Ref, w io.Writer) error {
 	return ErrNoBytes
 }
 
-func (s *shelf) open(r Ref, w io.Writer) error {
+func (s *shelf) open(h *Home, r Ref, w io.Writer) error {
 	if s.source.Kind == Rows {
 		for i := len(r.Name); i > 0 && s.rows[r.Sum[:16]] == nil; i = strings.LastIndexByte(r.Name[:i], '#') { // both may hold a #
-			s.readRows(r.Name[:i])
+			s.readRows(h, r.Name[:i])
 		}
 		if s.rows[r.Sum[:16]] == nil && s.source.Name == r.Source { // the object may have another name by now
 			for _, o := range objects(s.all) {
-				s.readRows(o)
+				s.readRows(h, o)
 			}
 		}
 		for _, l := range s.rows[r.Sum[:16]] {
@@ -186,10 +187,14 @@ func (s *shelf) open(r Ref, w io.Writer) error {
 		return ErrNoBytes
 	}
 	bad := false
+	var forgot error
 	for _, at := range s.files[r.Sum[:16]] {
 		p := filepath.Join(s.source.arrivalsDir(), filepath.FromSlash(at))
 		if sum, err := hashFile(p); err != nil || !strings.HasPrefix(sum, r.Sum) {
 			bad = true
+			if i, e := os.Stat(p); e == nil {
+				forgot = errors.Join(forgot, h.found(s.source, at, i.Size()))
+			}
 			continue
 		}
 		if w == io.Discard {
@@ -204,7 +209,7 @@ func (s *shelf) open(r Ref, w io.Writer) error {
 		return err
 	}
 	if bad {
-		return fmt.Errorf("%s keeps it, but its bytes are missing or were changed; run keep check %s", s.source.Name, s.source.Name)
+		return errors.Join(fmt.Errorf("%s keeps it, but its bytes are missing or were changed; run keep check %s", s.source.Name, s.source.Name), forgot)
 	}
 	return ErrNoBytes
 }

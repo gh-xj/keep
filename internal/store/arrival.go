@@ -39,6 +39,7 @@ type Doubt struct {
 type Declared struct {
 	Kind  string   `json:"kind"`
 	Every string   `json:"every"`
+	Due   string   `json:"due,omitempty"`
 	Quiet string   `json:"quiet,omitempty"`
 	From  string   `json:"from,omitempty"`
 	Zone  string   `json:"zone"`

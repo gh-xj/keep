@@ -116,13 +116,16 @@ func (h *Home) remember(s *Source, at string, r read) error {
 	return errors.Join(err, f.Close())
 }
 
-// found remembers a large file that put or latest ran into, so that the next check reads it. Without a
-// memory there is nothing to do: then check reads it anyway.
+// found is told of a damaged file that put or latest ran into: ls has to look again, and a large file is
+// remembered, so that the next check reads it. Without a memory there is nothing to do: then check reads it anyway.
 func (h *Home) found(s *Source, at string, bytes int64) error {
-	if bytes < large {
-		return nil
+	err := h.forget(s)
+	if bytes >= large {
+		if e := h.remember(s, at, read{damaged, "-"}); !errors.Is(e, fs.ErrNotExist) {
+			err = errors.Join(err, e)
+		}
 	}
-	if err := h.remember(s, at, read{damaged, "-"}); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil {
 		return fmt.Errorf("this could not be written down, so run keep check %s --full: %w", s.Name, err)
 	}
 	return nil
@@ -203,7 +206,7 @@ func (h *Home) rest(s *Source, r *Report, all []*arrival, full bool) map[string]
 		}
 	}
 	if behind > 0 {
-		r.add("large files not read for more than %d days: %d", tooLong, behind)
+		r.add(LargeNotRead, "large files not read for more than %d days: %d", tooLong, behind).Count = behind
 		r.Hints = append(r.Hints, "keep check "+s.Name+" --full reads them all, about 20 minutes per TB on a USB disk")
 	}
 	return out
@@ -211,9 +214,8 @@ func (h *Home) rest(s *Source, r *Report, all []*arrival, full bool) map[string]
 
 // cannotRemember is said once, however many files it is about.
 func (r *Report) cannotRemember(err error) {
-	const what = "which large files were read cannot be written down"
-	if !slices.ContainsFunc(r.Problems, func(p string) bool { return strings.HasPrefix(p, what) }) {
-		r.add(what+", so damage found now may be forgotten: %s", oneLine(err))
+	if !slices.ContainsFunc(r.Problems, func(p Problem) bool { return p.Code == StateNotWritten }) {
+		r.add(StateNotWritten, "which large files were read cannot be written down, so damage found now may be forgotten: %s", oneLine(err))
 		r.Hints = append(r.Hints, "when it can be written again, run keep check "+r.Name+" --full")
 	}
 }
@@ -225,7 +227,7 @@ func attached(folder string) error {
 	}
 	if p := strings.Split(folder, "/"); len(p) > 3 && p[1] == "Volumes" {
 		if _, err := os.Stat("/Volumes/" + p[2]); errors.Is(err, fs.ErrNotExist) {
-			return errors.New("the disk it is on is not attached, so it was not looked at")
+			return errNotAttached
 		}
 	}
 	return nil

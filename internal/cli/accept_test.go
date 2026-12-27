@@ -9,7 +9,7 @@ import (
 
 func TestHintIsNotAnAnswer(t *testing.T) { // pasted as it is, it is refused
 	w := newWorld(t)
-	_, e := w.keep(1, "put", "shots", w.write("in/x.png", "1"))
+	_, e := w.keep(4, "put", "shots", w.write("in/x.png", "1"))
 	_, line, _ := strings.Cut(e, "keep declare ")
 	line, _, _ = strings.Cut(line, "\n")
 	w.keep(1, append([]string{"declare"}, strings.Fields(line)...)...)
