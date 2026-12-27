@@ -1,0 +1,53 @@
+# Anti-Patterns
+
+Requests that sound reasonable and are refused. Cite by number.
+
+## NO-1  Fetching
+**Looks like:** `keep pull wechat`, a login, a browser step, a retry.
+**Why not:** each site breaks in its own way; a door that also fetches breaks
+with all of them. **Instead:** the collector fetches, then calls `keep`.
+
+## NO-2  Deleting
+**Looks like:** `rm`, retention, pruning old versions, compaction, dedupe by
+removing. **Why not:** an original that expired at the source cannot be fetched
+again, and a tool that can delete will one day delete the wrong thing.
+**Instead:** a person deletes by hand and writes the reason in the source's
+file; until then `check` reports it as lost.
+
+## NO-3  Touching the content
+**Looks like:** pretty-printing, re-encoding, sorting keys, unzipping, moving a
+timestamp to another zone, splitting names out of a message, stripping a token.
+**Why not:** after that it is no longer the original, and the difference shows
+up years later. **Instead:** parse downstream from the kept bytes; strip
+credentials in the collector, before the door.
+
+## NO-4  An index, a cache or a query
+**Looks like:** SQLite beside the files, `keep search`, a counter that saves a
+re-read. **Why not:** a second truth, and it drifts. **Instead:** readers build
+their own index from the originals and can throw it away.
+
+## NO-5  Running by itself
+**Looks like:** a daemon, a watcher, a schedule, a notification, any network
+call. **Why not:** then something has to watch `keep`. **Instead:** an existing
+daily check runs `keep check` and passes the failure on.
+
+## NO-6  Skipping quietly
+**Looks like:** ignoring an unknown file, `--force`, storing the good half,
+exit 0 with a warning. **Why not:** this is the failure `keep` exists to stop.
+**Instead:** whole or nothing, name what was not taken, exit non-zero.
+
+## NO-7  Learning what is normal
+**Looks like:** creating a source on first use, guessing the id field, working
+out the usual rhythm from history. **Why not:** a source that has been broken
+for months teaches that broken is normal. **Instead:** a person or an agent
+declares it, with a reason.
+
+## NO-8  Knowing a source by name
+**Looks like:** `if source == "wechat"`, a plugin per site. **Why not:** the
+code would then age with every vendor. **Instead:** what differs between sources
+is declared in their files. If it cannot be declared, it belongs in the collector.
+
+## NO-9  Being the backup
+**Looks like:** a second copy on another disk, a sync, a restore. **Why not:**
+one door cannot also vouch for the building. **Instead:** backup copies the
+folder like any other; `check` can be run on the copy to prove it is whole.
