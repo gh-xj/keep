@@ -79,7 +79,7 @@ type putCmd struct {
 	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as one for each piece of research."`
 	Note    []string `sep:"none" placeholder:"KEY=VALUE" help:"Something worth knowing about this arrival that nobody can find out later, such as from=https://example.org/page; repeat for more. What may be a login is taken out of an address."`
 	By      string   `env:"KEEP_BY" help:"Who hands this over (default: $KEEP_BY)."`
-	Refs    bool     `help:"Print one line per file or row by which to cite it. Paste it into the report; keep latest opens it, keep check --refs-in verifies it."`
+	Refs    bool     `help:"Print one line per file or row by which to cite it. What was kept before is cited by its first name. Paste the line into the report; keep latest opens it, keep check --refs-in verifies it."`
 	JSON    bool     `help:"Answer with one JSON object."`
 }
 
@@ -104,6 +104,8 @@ func (c *putCmd) Run(g *cli) error {
 	}
 	if !c.Refs {
 		r.Refs = nil
+	} else if r.Renamed > 0 {
+		fmt.Fprintf(g.err, "%s: kept before under another name, and cited by that one: %d\n", r.Source, r.Renamed)
 	}
 	if c.JSON {
 		return errors.Join(err, g.json(map[string]any{"source": r.Source, "arrival": r.Arrival, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs}))

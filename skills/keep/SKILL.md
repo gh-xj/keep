@@ -31,6 +31,8 @@ It answers with one line per file:
 
     keep:notes/visa/fees/page.html sha256:4a67fd1506934744
 
+If somebody kept the same file before, the line has the name they gave it; use it as it is.
+
 Paste that line where the conclusion stands: in the report, or in the task's
 record. Pass on to other agents the conclusion and the line, not a retelling.
 

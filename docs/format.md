@@ -183,7 +183,8 @@ Try again with `''` for `'v1'`, because an id can be written in another way, and
 takes minutes. The example is a file with the one line `first edition` and a line
 break, and the row `{"id":"v1","title":"Café \"one\"","n":1.0}`.
 
-`keep put ... --refs` prints these lines, and `keep latest SOURCE NAME --refs` does it
+`keep put ... --refs` prints these lines (for a file whose bytes the source had
+before: with the name they first came under, whatever it is called now), and `keep latest SOURCE NAME --refs` does it
 later, with `ann#v1` as the NAME of a row; `keep latest '<the line>'` gives the bytes,
 and `keep check --refs-in report.md` opens all of them in a text. The commands above
 are for a day without `keep`.

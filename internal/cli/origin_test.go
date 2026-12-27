@@ -159,3 +159,46 @@ func TestFolderAndSince(t *testing.T) { // INV-22
 }
 
 func first(a, _ string) string { return a }
+
+// Two people kept the same letter, and it got two names to be cited by.
+func TestCiteWhatWasThereFirst(t *testing.T) { // INV-20
+	w := newWorld(t)
+	w.papers()
+	put := func(under string, files ...string) (refs []string, e string) {
+		t.Helper()
+		args := []string{"put", "work", "--refs", "--under", under}
+		for _, f := range files {
+			args = append(args, w.p("in/"+f))
+		}
+		out, e := w.keep(0, args...)
+		return strings.Split(strings.TrimSpace(out), "\n")[1:], e
+	}
+	w.write("in/letter.eml", "dear")
+	w.write("in/copy.eml", "dear")
+	w.write("in/new.eml", "other")
+	w.write("in/empty", "")
+	one, e := put("a", "letter.eml", "new.eml", "empty")
+	if strings.Contains(e, "already") {
+		t.Fatal(e)
+	}
+	w.write("in/new.eml", "news")
+	for range 2 { // the second time it has the second name too, and the answer is the same
+		two, e := put("b", "copy.eml", "new.eml", "empty")
+		if len(two) != 3 || two[0] != one[0] || !strings.HasPrefix(two[1], "keep:work/b/new.eml ") || !strings.HasPrefix(two[2], "keep:work/b/empty ") {
+			t.Fatalf("got %q, first %q", two, one)
+		}
+		w.has(e, "work: kept before under another name, and cited by that one: 1")
+		w.keep(0, "check", "--refs-in", w.write("report.md", strings.Join(two, "\n")))
+	}
+	if same, _ := put("a", "letter.eml", "copy.eml"); same[0] != one[0] || same[1] != one[0] {
+		t.Fatalf("got %q", same)
+	}
+	_, e = w.keep(0, "put", "work", "--under", "c", w.p("in/copy.eml")) // names are for whoever asks for them
+	if strings.Contains(e, "another name") {
+		t.Fatal(e)
+	}
+	w.edit("work", "void:\n  - {arrival: 1, why: wrong}\n")
+	if two, _ := put("b", "copy.eml"); !strings.HasPrefix(two[0], "keep:work/b/copy.eml ") {
+		t.Fatalf("cited by what is void: %q", two)
+	}
+}

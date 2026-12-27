@@ -496,6 +496,7 @@ const shrunk = "files that came back at less than half their size"
 func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stage string, sums map[string]string) error {
 	where := map[string]string{} // hash -> bytes already kept, relative to arrivals/
 	checked := map[string]bool{}
+	names := firstNames(all)
 	for _, a := range all {
 		for p, sum := range a.sums {
 			if where[sum] == "" {
@@ -533,7 +534,12 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 			m.Origin, m.Loaded = i.from, downloadedFrom(i.from)
 		}
 		r.Set = append(r.Set, m)
-		r.Refs = append(r.Refs, reference(s.Name, m.Path, sum))
+		name := m.Path
+		if was := names[sum]; m.Bytes > 0 && len(was) > 0 && !slices.Contains(was, name) { // one thing, one name to cite it by
+			name = was[0]
+			r.Renamed++
+		}
+		r.Refs = append(r.Refs, reference(s.Name, name, sum))
 	}
 	r.Handed = len(in)
 	order := inOrder(all)

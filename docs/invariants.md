@@ -135,7 +135,8 @@ is named in the code.
 
 **INV-20  A reference stays good, or says that it is not.** It stands for the bytes
 it was made for, whatever came in under that name since. Bytes that are gone or
-changed are never given; a text without any reference is not called fine.
+changed are never given; a text without any reference is not called fine. The same
+bytes in one source are cited by one name, the first that is not void.
 *Test:* a newer version, a damaged file, another source name, an empty report.
 
 **INV-21  Where it came from is written down at once.** Each arrival says who

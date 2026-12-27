@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -212,4 +213,22 @@ func (s *shelf) open(h *Home, r Ref, w io.Writer) error {
 		return errors.Join(fmt.Errorf("%s keeps it, but its bytes are missing or were changed; run keep check %s", s.source.Name, s.source.Name), forgot)
 	}
 	return ErrNoBytes
+}
+
+// firstNames gives, by hash, what the bytes were called in the first arrival that has them.
+func firstNames(all []*arrival) map[string][]string {
+	out := map[string][]string{}
+	for _, a := range all {
+		if a.void {
+			continue
+		}
+		here := map[string][]string{}
+		for _, m := range a.Set {
+			if out[m.SHA256] == nil {
+				here[m.SHA256] = append(here[m.SHA256], m.Path)
+			}
+		}
+		maps.Copy(out, here)
+	}
+	return out
 }

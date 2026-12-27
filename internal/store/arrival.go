@@ -74,7 +74,8 @@ type Record struct {
 	Notes       map[string]string `json:"notes,omitempty"`
 	Declaration string            `json:"declaration,omitempty"` // source.yaml as it was, when it was not the one before
 
-	Refs []string `json:"-"` // how to cite what was handed over
+	Refs    []string `json:"-"` // how to cite what was handed over
+	Renamed int      `json:"-"` // files among them that were kept first under another name, and are cited by it
 }
 
 type arrival struct {
