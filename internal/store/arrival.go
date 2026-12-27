@@ -79,12 +79,14 @@ type Record struct {
 	Declaration string            `json:"declaration,omitempty"` // source.yaml as it was, when it was not the one before
 
 	Said    *Said    `json:"-"` // keep run
+	script  *input   // keep run: the file with the commands
 	good    bool     // keep run: there was a good version already
 	dry     bool     // put --dry-run
 	Refs    []string `json:"-"` // how to cite what was handed over
 	Renamed int      `json:"-"` // files among them that were kept first under another name, and are cited by it
 
-	Unwaived []string `json:"-"` // put --not-a-login: names that nothing needed
+	Unshown  []Unshown `json:"-"` // files that came with a note latest will not show
+	Unwaived []string  `json:"-"` // put --not-a-login: names that nothing needed
 }
 
 type arrival struct {

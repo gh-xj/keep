@@ -47,7 +47,7 @@ func (h *Home) Arrivals(name string) (out []Came, err error) {
 	for i, a := range all {
 		if a.Run != nil { // how it ended; its command line can hold the name of a file
 			how := *a.Run
-			how.Command, how.Cwd = nil, ""
+			how.Command, how.Cwd, how.Script = nil, "", nil
 			out[i].Run = &how
 		}
 		if a.Pointers != nil {

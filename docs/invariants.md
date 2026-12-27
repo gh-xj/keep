@@ -116,7 +116,10 @@ list (token, cookie, password and the like) is refused whole; the field is
 named, the value is not. In the headers `Authorization` (after `Bearer`, `Basic`, `token`, `ApiKey`, `Bot`, `SSWS` or `OAuth`),
 `Cookie` and `x-api-key` it is looked for behind the first word too, also as `curl -v` prints
 them; so is a line of JSON inside another text, a YAML list, a line of `.git-credentials` and a
-private key in PEM. A value under eight characters, a `.netrc`, a field with another name, a header in the
+private key in PEM. A name that is longer than a listed one (`openai_api_key`, `X-Auth-Token`,
+`spring.datasource.password`), a switch in a text (`--token=...`, `curl -u NAME:PASSWORD`) and JSON
+inside a string of JSON, up to three deep, count too, but only with a value that looks made up: letters and
+digits, no word, date, address or piece of a program. A value under eight characters, a `.netrc`, a field with another name (`file_token`, `next_page_token`, `ticket`), an object under a listed name, a header in the
 middle of a line, or a token pasted into the text of a chat, gets through: the list lowers the risk and proves nothing. What a
 program or a manual writes in place of one (`api_key=os.getenv("X")`,
 `token: ${TOKEN}`, `password=your_password`, `xxxx-xxx-xxx`, `********`, `changeme`,
@@ -126,7 +129,7 @@ program or a manual writes in place of one (`api_key=os.getenv("X")`,
 the reason may not be empty or repeat the value or a cell of the table, what else is listed in the same files is still refused, a
 browser cookie file or a jar of cookies is never let through, the record says which field
 and why, and `check` shows it at every run without failing.
-*Test:* one per listed field, one from standard input, and a chat message that merely talks about a
+*Test:* one per listed field, each longer name, switch and depth beside one much like it that is no login, one from standard input, and a chat message that merely talks about a
 password, which must be stored. Let one field through with a second listed one behind it, in
 each form that is read; try it on a cookie file; hand the same over again without the switch.
 
@@ -200,13 +203,14 @@ their day, explained, void, and handed over later under another name.
 
 **INV-30  A command is kept as it spoke, and a failed one is never taken for an
 answer.** `run` stores standard output byte for byte, and standard error beside it,
-with the command line and how it ended. One that exits non-zero, is ended by a signal
-runs past its time, or prints nothing but something on standard error, is stored and said, exit 3: it is no look, fills no period, does
+with the command line and how it ended. One that exits with a code that is no answer, is ended by a signal,
+runs past its time, prints nothing but something on standard error, or lacks a text it had to say, is stored and said, exit 3: it is no look, fills no period, does
 not replace a good version in `latest`, and does not turn `check` red by itself. A
 command line with a login is refused before it runs, in the shapes that common tools take
 (`-u NAME:PASSWORD`, `PGPASSWORD=`, `mysql -p...`), which are not all there are, and so is what `put` would refuse
 whatever the output is; output with one is not stored,
-and it is said that the command ran.
+and it is said that the command ran. The script that was run is kept as it was before, apart from what came in,
+and goes through the door before anything runs; only for it does `run` take `--not-a-login`.
 *Test:* a failure after a success, only failures, a smaller and an empty output, a
 timeout with a child, only standard error with exit 0, a program that is not there, each form of a login.
 

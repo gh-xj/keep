@@ -38,6 +38,9 @@ func (c *lsCmd) arrivals(g *cli) error {
 			add(true, fmt.Sprintf("marked: %s: %d", d.What, d.Count))
 		}
 		add(a.Run != nil && !a.Run.Failed(), "a command's output")
+		if a.Run != nil && a.Run.Exit != 0 && !a.Run.Failed() {
+			add(true, fmt.Sprintf("exit %d, taken for an answer", a.Run.Exit))
+		}
 		if a.Run.Failed() {
 			add(true, "the command failed: "+a.Run.How())
 		}

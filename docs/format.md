@@ -125,13 +125,22 @@ then has `run`: `command` (the program and its arguments, as they were; no shell
 environment), `cwd` (the folder it ran in, from which a
 relative path in `command` counts; missing in what 0.5.0 wrote, where nobody knows it), `exit` (-1 when a signal ended it), `signal`, `timed_out`, `stopped` (keep was told to stop
 by that signal, and passed it on), `no_answer` (`exit` is 0, standard output has nothing but
-blanks, and standard error has something), `start` and `end`. A run failed when `exit` is not 0, or there is one of
-`signal`, `timed_out`, `stopped` and `no_answer`. 0.5.0 did not write `no_answer`: a run whose first file is
+blanks, and standard error has something), `start` and `end`. A run failed when `exit` is neither 0 nor in `ok`, or there is one of
+`signal`, `timed_out`, `stopped`, `no_answer` and `not_said`. 0.5.0 did not write `no_answer`: a run whose first file is
 empty and that has a second one, `.stderr`, is read as if it did. Its arrival is
 `partial`, so it is no look and fills no period, and readers pass over its files where an
 earlier version is from no failed run, until `explained` names the arrival. Its references
 open like any other. A program older than 0.5.0 knows it only as `partial`, and gives the
 failed output as the newest. Output of a run is never marked for being small, and may be empty.
+
+Since 0.5.2: `ok` (the exit codes the caller takes for an answer, 0 always among them; left out: only 0),
+`must_say` (texts that had to be in standard output, byte for byte), `not_said` (those that were not), and
+`script`, the file with the commands as it was before it ran: `path` (its name in the source, NAME`.script/`FILE),
+`origin`, `modified`, `at`, `sha256`, `bytes`. Its bytes are in `files/` and in `SHA256SUMS`, and never in
+`set`, `handed` or `kept`: it did not come in, so it is in no list and replaces nothing, and opens by its name or reference.
+Without `path` and `at` only its place and hash are known: it was above 1 MB or no text. What the script itself
+loads is not looked at. A program before 0.5.2 passes over these fields: it takes a run with a code from `ok` as failed
+and cannot open the script by name.
 
 ## Pointers: what was not kept
 
@@ -366,7 +375,8 @@ not know as a problem.
 name something without a hash, which is not looked at), `error` (only when
 the text could not be read) and `refs`, each with `line`, `source`, `sha256`, `ok`, `older`,
 `pointed`, `failed_command` (what a command printed that failed) and, when it does not hold,
-`problem`. No name of a kept file is in it.
+`problem`. No name of a kept file is in it. When hidden folders, or hidden files with `keep:` in them, were passed over, a last object has only
+`hidden_not_read`, their paths.
 
 Whatever else takes `--json` and cannot answer prints one object with `error`, the text that
 is also on standard error; the exit code says which kind it is.

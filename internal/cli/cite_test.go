@@ -172,13 +172,13 @@ func TestRefsInManyTexts(t *testing.T) { // INV-20
 	w.write("rep/.hidden/3.md", bad+"\n")
 	w.write("rep/pic.bin", "\x00"+bad+"\n")
 	out, said := w.keep(0, "check", "--refs-in", w.p("rep"))
-	w.has(said, "hold no reference: 2") // nobody should take them for checked
+	w.has(said, "cite nothing: 2: ") // nobody should take them for checked
 	w.has(out, "1.md: ok")
 	w.has(out, "2.md: ok")
-	if strings.Contains(out, "no-citation") || strings.Contains(out, "3.md") || strings.Contains(out, "pic.bin") {
+	if strings.Contains(out, "no-citation.md: ") || strings.Contains(out, "3.md") || strings.Contains(out, "pic.bin") {
 		t.Fatal(out)
 	}
-	w.has(first(w.keep(1, "check", "--refs-in", w.write("none/x.md", "nothing")[:len(w.p("none"))])), "holds no reference")
+	w.has(first(w.keep(1, "check", "--refs-in", w.write("none/x.md", "nothing")[:len(w.p("none"))])), "nothing to check")
 
 	// What the shell makes of --refs-in *.md: one after the flag, the others bare.
 	a, b := w.write("a.md", line), w.write("b.md", bad)
@@ -324,7 +324,7 @@ func TestRefsThatCannotBeRead(t *testing.T) { // INV-20
 	out, e := w.keep(0, "check", "--refs-in", w.write("r.md", line+"\nsee keep:evidence/x.md.\n"+name+" again, keep:work/... and keep:work/<name> and keep:work/\n| keep:bank/y | "+line+"\n"))
 	w.has(out, "ok; references: 2,")
 	w.has(e, "r.md: note: names without a hash, so not looked at, on line 2, 4")
-	w.has(first(w.keep(0, "check", "--json", "--refs-in", w.p("r.md"))), `"without_hash":[2,4]`)
+	w.has(first(w.keep(0, "check", "--json", "--refs-in", w.p("r.md"))), `"without_hash":[2,3,4]`)
 	w.write("dir/a.md", line)
 	w.write("dir/b.md", "keep:evidence/x.md")
 	w.write("away/c.md", name+" sha256:"+wrong)
@@ -355,4 +355,74 @@ func TestRefsNamesWithBlanksAndProse(t *testing.T) { // INV-20
 	w.keep(0, "put", "work", w.write("in/ch 1.txt", "chapter"))
 	out, _ := w.keep(0, "latest", "work", "ch 1.txt", "--refs")
 	w.has(first(w.keep(0, "check", "--refs-in", w.write("r.md", "as in "+strings.Replace(out, " sha256", "\nsha256", 1)))), "ok; references: 1,")
+}
+
+// Whatever happens to a citation, somebody is told: it is bad, or its line is pointed out. One good line
+// stands beside it, because that is what used to hide it.
+func TestNoBrokenReferencePassesInSilence(t *testing.T) { // INV-20
+	w := newWorld(t)
+	line, sum := w.kept()
+	w.keep(0, "put", "work", w.write("in/中文 名.md", "two"), w.write("in/README", "three"))
+	zero := strings.Repeat("0", 16)
+	said := func(broken string) (int, string) {
+		var out, e strings.Builder
+		code := Execute([]string{"check", "--refs-in", w.write("r.md", line+"\n\n"+broken+"\n\nthe end\n")}, &out, &e)
+		return code, out.String() + e.String()
+	}
+	for _, bad := range []string{
+		"keep：work/a.txt sha256:" + sum, "Keep:work/a.txt sha256:" + zero, "KEEP:work/a.txt sha256:" + zero, "keep:Work/a.txt sha256:" + zero, "keep: work/a.txt sha256:" + zero,
+		"keep:work／a.txt sha256:" + zero, "keep work/a.txt sha256:" + zero, "keep:work sha256:" + zero, "keep://work/a.txt sha256:" + zero, "见Keep:work/a.txt sha256：" + zero, "Keep:work/a.txt\nsha256:" + zero,
+	} {
+		if code, all := said(bad); code != 1 || !strings.Contains(all, "r.md:3: ") {
+			t.Errorf("%q: exit %d %s", bad, code, all)
+		}
+	}
+	for _, told := range []string{
+		"keep:work/中文 名.md", "keep:work/README", "keep:work/a.txt", "keep:work/b.txt sha256:", "keep:work/b.txt sha256", "Keep:work/b.txt", "work/a.txt sha256:" + zero,
+	} {
+		if code, all := said(told); code != 0 || !strings.Contains(all, "line 3") {
+			t.Errorf("%q: exit %d %s", told, code, all)
+		}
+	}
+	for _, fine := range []string{ // prose, and how to write one
+		"We keep the file; keep: the rest.", "keep:SOURCE/NAME sha256:HASH", "keep:SOURCE/NAME sha256:0123456789abcdef", "Keep the work/life balance", "image@sha256:" + strings.Repeat("0a", 32),
+	} {
+		if code, all := said(fine); code != 0 || strings.Contains(all, "line 3") || strings.Contains(all, ":3:") {
+			t.Errorf("%q: exit %d %s", fine, code, all)
+		}
+	}
+	out, _ := w.keep(0, "put", "work", "--under", "Takeout/Keep notes", "--refs", w.write("in/x.json", "k")) // a name may well say keep
+	w.has(first(w.keep(0, "check", "--refs-in", w.write("k.md", out))), "ok; references: 1,")
+
+	r := []rune(line)
+	for i := range r {
+		for _, to := range []string{"", "0", "Z", " ", "：", string(r[i]) + string(r[i])} {
+			broken := string(r[:i]) + to + string(r[i+1:])
+			if strings.TrimSpace(broken) == line || strings.HasPrefix(broken, line) || strings.HasSuffix(broken, line) {
+				continue
+			}
+			code, all := said(broken)
+			if code == 0 && !strings.Contains(all, "line 3") && !strings.Contains(all, ":3: note") && !strings.Contains(all, "references: 2,") {
+				t.Errorf("silence for %q: %s", broken, all)
+			}
+		}
+	}
+}
+
+func TestNothingToCheckIsNotBroken(t *testing.T) { // INV-20
+	w := newWorld(t)
+	line, _ := w.kept()
+	w.write("d/ok.md", line)
+	for i := range 7 {
+		w.write(fmt.Sprintf("d/n%d.md", i), "nothing")
+	}
+	_, e := w.keep(0, "check", "--refs-in", w.p("d"))
+	w.has(e, "cite nothing: 7: ")
+	w.has(e, "n0.md, ")
+	w.has(e, "n4.md and 2 more")
+	out, _ := w.keep(1, "check", "--refs-in", w.p("d/n1.md"))
+	w.has(out, "there is no citation in it, so there was nothing to check")
+	w.write("e/x.md", "nothing")
+	out, _ = w.keep(1, "check", "--refs-in", w.p("e"))
+	w.has(out, "there is no citation in it, so there was nothing to check")
 }

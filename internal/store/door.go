@@ -30,7 +30,42 @@ func plainName(s string) string {
 
 func isCredentialName(s string) bool { return credentialNames[plainName(s)] }
 
+// longer is a name that ends like a login: openai_api_key, disposable_login_token, X-Auth-Token, PGPASSWORD. Not every
+// name with token or secret at its end: file_token, next_page_token and the like are the number of a thing or a place.
+var longer = regexp.MustCompile(`(?:(?:access|refresh|auth|session|login|bearer|api)token|apikey|accesskey|secretkey|privatekey|clientsecret|password|passwd)$`)
+
+// ownName is the last part of a name with dots, as settings are written: spring.datasource.password
+func ownName(name string) string { return name[strings.LastIndexByte(name, '.')+1:] }
+
+// program is what stands there in a program or a setting and is no value: conf.v2.key, get_key2(x), db/creds/app1, CLIENT2_SECRET.
+// The parts of a name are short; those of a JWT are not.
+var program = regexp.MustCompile(`^[&*]?[A-Za-z_]\w{0,39}(?:\.[A-Za-z_]\w{0,39})*(?:[(\[]|\.[A-Za-z_]\w{0,39}[,;)}\]]*$)|^[a-z0-9_.-]+(?:/[a-z0-9_.-]+)+$|^[A-Z]+[0-9]?(?:[-_][A-Z]+[0-9]?)+[,;)}\]]*$`)
+
+// maybeLogin judges a field that is not on the list by its whole name, and a switch in a text: there the value has to look like one too.
+func maybeLogin(name, value string) bool {
+	own := ownName(name)
+	return canHoldLogin(own) && !strings.HasPrefix(name, "data-") && // an attribute of a page, which everybody gets
+		looksMade(value) && !noLogin(own, value) && !filledIn.MatchString(value) && !shellVar.MatchString(value) && !isCode(value, "") && !program.MatchString(value)
+}
+
+// canHoldLogin says that keep may refuse a field of this name.
+func canHoldLogin(name string) bool {
+	if name == "" || !strings.ContainsRune("nydtse", rune(name[len(name)-1]|0x20)) { // how all of them end; this is asked for every field
+		return false
+	}
+	return isCredentialName(name) || longer.MatchString(plainName(name))
+}
+
 const shortest = 8 // a value shorter than this is a word, a flag or a count
+
+// flagged is a switch of a command, anywhere in a line of a text: --token=..., --db-password ...
+var flagged = regexp.MustCompile(`(?:^|[\s"'` + "`" + `(])--([A-Za-z][A-Za-z0-9-]{2,40})(?:=|\s+)["']?([^\s"'` + "`" + `]{8,})`)
+
+// curlUser is the login behind -u of curl, a name and a password with a colon, in a line of a text; other programs mean other things by -u.
+var curlUser = regexp.MustCompile(`\bcurl\s(?:[^|;]*\s)?(?:-[A-Za-z]{0,6}u\s*|--(?:proxy-)?user[\s=]+)["']?[^\s:"'/]+:([^\s"'` + "`" + `]{8,})`)
+
+// setting is an assignment whose name has dots or digits, or is long.
+var setting = regexp.MustCompile(`^\s*(?:[<>]\s+)?(?:-\s+)?(?:export\s+)?["']?([A-Za-z][A-Za-z0-9._-]{2,80})["']?\s*[:=]\s*["']?([^\s"']{8,})`)
 
 var assigned = regexp.MustCompile(`^\s*(?:export\s+)?["']?([A-Za-z][A-Za-z_-]{2,30})["']?\s*[:=]\s*["']?([^\s"']{8,})`)
 
@@ -164,7 +199,7 @@ func credentialIn(path string, pass func(name, value string) bool) (name string,
 		_, _ = r.Discard(3)
 	}
 	if t := bytes.TrimLeft(head, " \t\r\n\ufeff"); len(t) > 0 && (t[0] == '{' || t[0] == '[') {
-		if name, never, ok := credentialInJSON(r, pass, false); ok || name != "" {
+		if name, never, ok := credentialInJSON(r, pass, false, 3); ok || name != "" {
 			return name, never, nil
 		}
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -188,7 +223,7 @@ func holdsLogin(name, value string) bool {
 
 // credentialInJSON walks the fields of one or many JSON values. ok is false when the text is not JSON after all.
 // inside says that it is one line of another text, such as a page or a log.
-func credentialInJSON(r io.Reader, pass func(name, value string) bool, inside bool) (name string, never, ok bool) {
+func credentialInJSON(r io.Reader, pass func(name, value string) bool, inside bool, deep int) (name string, never, ok bool) {
 	type level struct {
 		object, value bool // inside an object; the next token is a value
 		key, named    string
@@ -235,6 +270,14 @@ func credentialInJSON(r io.Reader, pass func(name, value string) bool, inside bo
 		if !isString {
 			continue
 		}
+		if t := strings.TrimSpace(s); deep > 0 && len(t) > shortest && (t[0] == '{' && t[len(t)-1] == '}' || t[0] == '[' && t[len(t)-1] == ']') && speaks.MatchString(t) && json.Valid([]byte(t)) {
+			if name, never, _ := credentialInJSON(strings.NewReader(t), pass, true, deep-1); name != "" {
+				return name, never, true // JSON as text in a field, as many services pass on what another one said
+			}
+		}
+		if maybeLogin(top.key, s) && !isCredentialName(top.key) && !pass(ownName(top.key), s) {
+			return ownName(top.key), false, true
+		}
 		long := len(s) >= shortest && !filledIn.MatchString(s) && (!inside || top.key == "name" || top.key == "key" || looksMade(s))
 		if long && holdsLogin(top.key, s) && !pass(top.key, s) {
 			return top.key, false, true
@@ -246,8 +289,8 @@ func credentialInJSON(r io.Reader, pass func(name, value string) bool, inside bo
 		if top.key == "value" && long {
 			top.held = s
 		}
-		if top.held != "" && holdsLogin(top.named, top.held) && !pass(top.named, top.held) {
-			return top.named, false, true
+		if top.held != "" && (holdsLogin(top.named, top.held) || maybeLogin(top.named, top.held)) && !pass(ownName(top.named), top.held) {
+			return ownName(top.named), false, true
 		}
 	}
 }
@@ -259,6 +302,21 @@ func credentialInText(r *bufio.Reader, pass func(name, value string) bool) (name
 		if m := assigned.FindStringSubmatchIndex(line); m != nil {
 			if name := line[m[2]:m[3]]; isCredentialName(name) && !noLogin(name, line[m[4]:m[5]]) && !isCode(line[m[4]:m[5]], line[m[5]:]) && !pass(name, line[m[4]:m[5]]) {
 				return name, false, nil
+			}
+		}
+		if m := setting.FindStringSubmatch(line); m != nil && maybeLogin(m[1], m[2]) && !isCredentialName(m[1]) && !pass(ownName(m[1]), m[2]) {
+			return ownName(m[1]), false, nil
+		}
+		if strings.Contains(line, "--") {
+			for _, m := range flagged.FindAllStringSubmatch(line, -1) {
+				if maybeLogin(m[1], m[2]) && !pass(m[1], m[2]) {
+					return m[1], false, nil
+				}
+			}
+		}
+		if strings.Contains(line, "curl") {
+			if m := curlUser.FindStringSubmatch(line); m != nil && maybeLogin("password", m[1]) && !pass("password", m[1]) {
+				return "password", false, nil
 			}
 		}
 		if m := header.FindStringSubmatch(line); m != nil && loginInHeader(m[1], m[2]) && !pass(m[1], m[2]) {
@@ -276,12 +334,12 @@ func credentialInText(r *bufio.Reader, pass func(name, value string) bool) (name
 		began = pem.MatchString(line)
 		if t := strings.TrimSpace(line); len(t) > 1 && (t[0] == '{' && t[len(t)-1] == '}' || t[0] == '[' && t[len(t)-1] == ']') && speaks.MatchString(t) { // the body of an answer, or one row of many
 			if json.Valid([]byte(t)) {
-				if name, never, _ := credentialInJSON(strings.NewReader(t), pass, true); name != "" {
+				if name, never, _ := credentialInJSON(strings.NewReader(t), pass, true, 2); name != "" {
 					return name, never, nil
 				}
 			} else {
 				for _, m := range quoted.FindAllStringSubmatch(t, -1) {
-					if holdsLogin(m[1], m[2]) && looksMade(m[2]) && !isCode(m[2], "") && !pass(m[1], m[2]) {
+					if (holdsLogin(m[1], m[2]) && looksMade(m[2]) && !isCode(m[2], "") || maybeLogin(m[1], m[2])) && !pass(m[1], m[2]) {
 						return m[1], false, nil
 					}
 				}

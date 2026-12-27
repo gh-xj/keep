@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,29 +11,52 @@ import (
 )
 
 type runCmd struct {
-	Source  string        `arg:"" help:"A source of files."`
-	Command []string      `arg:"" passthrough:"" name:"command" help:"After --: the command and its arguments. No shell reads them."`
-	Name    string        `required:"" help:"What its standard output is to be called; its standard error, if any, is NAME.stderr."`
-	Under   string        `placeholder:"FOLDER" help:"Put them into this folder of the source."`
-	Covers  string        `help:"As for put: the period this covers, or none."`
-	Timeout time.Duration `default:"10m" help:"End the command, and what it started, after this long."`
-	Note    []string      `sep:"none" placeholder:"KEY=VALUE" help:"As for put."`
-	By      string        `env:"KEEP_BY" help:"Who hands this over (default: $KEEP_BY)."`
-	Refs    bool          `help:"As for put: print the line by which to cite each file."`
-	JSON    bool          `help:"Answer with one JSON object."`
+	Source    string        `arg:"" help:"A source of files."`
+	Command   []string      `arg:"" passthrough:"" name:"command" help:"After --: the command and its arguments. No shell reads them."`
+	Name      string        `required:"" help:"What its standard output is to be called; its standard error, if any, is NAME.stderr."`
+	Under     string        `placeholder:"FOLDER" help:"Put them into this folder of the source."`
+	Covers    string        `help:"As for put: the period this covers, or none."`
+	Timeout   time.Duration `default:"10m" help:"End the command, and what it started, after this long."`
+	MustSay   []string      `sep:"none" placeholder:"TEXT" help:"What the output has to have in it, letter for letter; again for more. If it lacks one, the command counts as failed: exit 3, and no line to cite the output by."`
+	OK        []string      `name:"ok" placeholder:"CODES" help:"Exit codes that are an answer too, such as 0,1 for grep or diff."`
+	NotALogin []string      `name:"not-a-login" sep:"none" placeholder:"FIELD=WHY" help:"As for put, but only for the script that is kept: let this field of it through, with the reason."`
+	Note      []string      `sep:"none" placeholder:"KEY=VALUE" help:"As for put."`
+	By        string        `env:"KEEP_BY" help:"Who hands this over (default: $KEEP_BY)."`
+	Refs      bool          `help:"As for put: print the line by which to cite each file."`
+	JSON      bool          `help:"Answer with one JSON object."`
 }
 
 func (c *runCmd) Run(g *cli) error {
 	command := c.Command
+	c.MustSay, command = c.raw(g.args, command)
 	if len(command) > 0 && command[0] == "--" {
 		command = command[1:]
 	}
 	if len(c.Command) > 0 && strings.HasPrefix(c.Command[0], "-") && c.Command[0] != "--" { // or it would be taken for the program
 		return store.ErrUsage{Text: "run has no " + c.Command[0] + "; its own switches are in keep run --help, and the command comes after --. Nothing was run"}
 	}
-	r, err := g.home.Run(c.Source, store.RunOptions{Command: command, Name: c.Name, Under: c.Under, Covers: c.Covers, Timeout: c.Timeout, Notes: c.Note, By: c.By})
+	var ok []int
+	for _, x := range c.OK {
+		n, err := strconv.Atoi(strings.TrimSpace(x))
+		if err != nil {
+			return store.ErrUsage{Text: fmt.Sprintf("--ok takes exit codes, such as --ok 0,1; not %q. Nothing was run", x)}
+		}
+		ok = append(ok, n)
+	}
+	r, err := g.home.Run(c.Source, store.RunOptions{Command: command, Name: c.Name, Under: c.Under, Covers: c.Covers, Timeout: c.Timeout, Notes: c.Note, By: c.By, MustSay: c.MustSay, OK: ok, NotALogin: c.NotALogin})
 	if r == nil {
 		return err
+	}
+	if x := r.Run.Script; x != nil && x.Path != "" {
+		fmt.Fprintf(g.err, "%s: kept with it: %s, as it was before the run\n", r.Source, x.Path)
+	} else if x != nil {
+		fmt.Fprintf(g.err, "%s: the script is too large to keep, or no text, so only its place and hash are written down: %s\n", r.Source, x.Origin)
+	}
+	for _, x := range r.NotALogin {
+		fmt.Fprintf(g.err, "%s: let through in the script as no login: %s\n", r.Source, x.Field)
+	}
+	if len(r.Unwaived) > 0 {
+		fmt.Fprintf(g.err, "%s: --not-a-login was not needed, nothing was let through for: %s\n", r.Source, strings.Join(r.Unwaived, ", "))
 	}
 	for _, d := range r.Doubts {
 		fmt.Fprintf(g.err, "%s: arrival %d is stored but marked: %s: %d. keep check stays red until source.yaml explains or voids it\n", r.Source, r.Arrival, d.What, d.Count)
@@ -40,8 +64,8 @@ func (c *runCmd) Run(g *cli) error {
 	}
 	if r.Run.Failed() {
 		open := ""
-		if len(r.Refs) > 0 {
-			open = fmt.Sprintf(" Read it: keep latest '%s'.", r.Refs[0])
+		if r.Said.Read != "" {
+			open = fmt.Sprintf(" Read it: keep latest '%s'.", r.Said.Read)
 		}
 		good := "there is no good version of it yet"
 		if r.Said.Before != "" {
@@ -52,6 +76,9 @@ func (c *runCmd) Run(g *cli) error {
 	}
 	for _, l := range r.Said.Stderr {
 		fmt.Fprintf(g.err, "%s: standard error: %s\n", r.Source, l)
+	}
+	if r.Run.Exit != 0 && !r.Run.Failed() {
+		fmt.Fprintf(g.err, "%s: exit %d, which --ok takes for an answer\n", r.Source, r.Run.Exit)
 	}
 	if r.Said.Blank && r.Said.Quiet && !r.Run.Failed() {
 		fmt.Fprintf(g.err, "%s: it printed nothing at all, neither output nor an error; if you expected something, look again\n", r.Source)
@@ -77,4 +104,25 @@ func (c *runCmd) Run(g *cli) error {
 		fmt.Fprintln(g.out, l)
 	}
 	return err
+}
+
+// raw gives the texts and the command as they were given. The library that reads the command line turns
+// bytes that are not UTF-8 into other ones.
+func (c *runCmd) raw(args, command []string) (mustSay, given []string) {
+	if len(command) > len(args) {
+		return c.MustSay, command
+	}
+	given = args[len(args)-len(command):]
+	own := args[:len(args)-len(command)]
+	for i, a := range own {
+		if v, ok := strings.CutPrefix(a, "--must-say="); ok {
+			mustSay = append(mustSay, v)
+		} else if a == "--must-say" && i+1 < len(own) {
+			mustSay = append(mustSay, own[i+1])
+		}
+	}
+	if len(mustSay) != len(c.MustSay) {
+		mustSay = c.MustSay
+	}
+	return mustSay, given
 }

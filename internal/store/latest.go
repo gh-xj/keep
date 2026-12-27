@@ -109,6 +109,8 @@ type Entry struct {
 	Until      *time.Time        `json:"until,omitempty"`
 	Run        *Run              `json:"run,omitempty"` // the command that printed it
 
+	ScriptOf string `json:"script_of,omitempty"` // it was run, and this is what it printed
+
 	line []byte // of a row
 }
 
@@ -118,6 +120,7 @@ type Latest struct {
 	Objects, Items int
 	Left           int      // lines that are not JSON, which a reader cannot use
 	Pointed        int      // files that are only pointed at
+	Aside          []string // where each of them is, when everything was to be written out
 	Failed         []string // files that were printed by a command that failed, and there is nothing better
 	Passed         int      // files whose newest version is doubtful, so an older one was given
 }
@@ -217,6 +220,17 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				paths = append(paths, p)
 			}
 		}
+		asked := func(p string) bool {
+			return object != "" && p == object || folder != "" && strings.HasPrefix(p, folder)
+		}
+		if ran := newestScripts(all); o.Object != "" && !slices.ContainsFunc(paths, asked) { // only for whoever asks for them by name
+			for p, k := range ran {
+				if asked(p) {
+					now[p], newest[p] = k, k.Member
+					paths = append(paths, p)
+				}
+			}
+		}
 		sort.Strings(paths)
 		for _, path := range paths {
 			if p, ok := aside[path]; ok {
@@ -228,6 +242,9 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				}
 				if p.at == "" {
 					l.Pointed++
+					if to != "" {
+						l.Aside = append(l.Aside, p.whereabouts(s))
+					}
 				}
 				if list {
 					l.List = append(l.List, p.entry(s))
@@ -247,6 +264,10 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			m := now[path]
 			n, p, _ := strings.Cut(m.At, "/")
 			came := firstWith(all, path, m.SHA256)
+			script := came == nil
+			if script {
+				came = m.by
+			}
 			if object != "" && path != object || !strings.HasPrefix(path, folder) {
 				continue
 			}
@@ -254,8 +275,12 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			if came.Arrival <= o.Since {
 				continue
 			}
-			if came.Run.Failed() {
+			if came.Run.Failed() && !script {
 				l.Failed = append(l.Failed, fmt.Sprintf("(%s): %s", came.Run.How(), path))
+			}
+			if list && script {
+				l.List = append(l.List, s.scriptEntry(m))
+				continue
 			}
 			if list {
 				l.List = append(l.List, s.entry(came, path, m.SHA256))

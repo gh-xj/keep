@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -272,7 +273,13 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	for i := range in {
 		in[i].notes = own[in[i].path]
 	}
+	if o.run != nil {
+		waived = o.run.waived // it was asked before the command ran, and only about the script
+	}
 	if o.Under != "" {
+		if o.run != nil && o.run.script != nil {
+			o.run.Script.Path = path.Join(o.Under, o.run.Script.Path)
+		}
 		for i := range in {
 			in[i].path = path.Join(o.Under, in[i].path)
 		}
@@ -301,6 +308,9 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	r := &Record{Arrival: s.lastNumber + 1, Previous: s.lastSum, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers,
 		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared(), Looks: looks, Pointers: pointed,
 		Format: 1, By: o.By, Program: h.Program, Notes: notes, Run: o.run.record(), dry: o.DryRun}
+	if o.run != nil {
+		r.script = o.run.script
+	}
 	r.Machine, _ = os.Hostname()
 	if b, err := os.ReadFile(s.yaml()); err == nil && string(b) != lastDeclaration(all) {
 		r.Declaration = string(b)
@@ -349,6 +359,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		} else if waived.told || waived.repeats(i.from) {
 			return nil, ErrUsage{"--not-a-login: a reason repeats the value itself, or a number or code from the file, and it would be written down. Say in words what the value is. " + nothingStored}
 		} else if name != "" {
+			name = strings.TrimLeft(name, "-") // or --not-a-login could not take it
 			way := ""
 			if !never {
 				way = fmt.Sprintf("Only if that value is no login at all, hand it over again with --not-a-login '%s=WHY'; that is kept on record. ", name)
@@ -543,15 +554,15 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 			}
 		}
 	}
-	for _, i := range in {
+	keep := func(i input) (Member, bool, error) { // one file; false when the bytes were there already
 		p := path.Join("files", i.path)
 		to := filepath.Join(stage, filepath.FromSlash(p))
 		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
-			return err
+			return Member{}, false, err
 		}
 		sum, info, err := copyWhole(i.from, to)
 		if err != nil {
-			return fmt.Errorf("%s: %w", i.from, err)
+			return Member{}, false, fmt.Errorf("%s: %w", i.from, err)
 		}
 		if at := where[sum]; at != "" && !checked[at] { // point only at bytes that are still good
 			if now, err := hashFile(filepath.Join(s.arrivalsDir(), filepath.FromSlash(at))); err != nil || now != sum {
@@ -563,13 +574,31 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 			checked[at] = true
 		}
 		m := Member{Path: i.path, Modified: info.ModTime().UTC(), At: where[sum], SHA256: sum, Bytes: info.Size(), Notes: i.notes}
-		if m.At == "" {
-			m.At = number(r.Arrival) + "/" + p
-			where[sum] = m.At
-			sums[p] = sum
-			r.Kept++
-		} else if err := os.Remove(to); err != nil {
+		if m.At != "" {
+			return m, false, os.Remove(to)
+		}
+		m.At = number(r.Arrival) + "/" + p
+		where[sum] = m.At
+		sums[p] = sum
+		return m, true, nil
+	}
+	for _, i := range in {
+		m, fresh, err := keep(i)
+		if err != nil {
 			return err
+		}
+		if fresh {
+			r.Kept++
+		}
+		sum := m.SHA256
+		if was := firstWith(all, m.Path, sum); was != nil && r.Run == nil && !was.Run.Failed() {
+			had := s.entry(was, m.Path, sum).Notes
+			for _, notes := range []map[string]string{r.Notes, i.notes} {
+				if slices.ContainsFunc(slices.Collect(maps.Keys(notes)), func(k string) bool { return had[k] != notes[k] }) {
+					r.Unshown = append(r.Unshown, Unshown{m.Path, was.Arrival})
+					break
+				}
+			}
 		}
 		if !i.piped && firstWith(all, m.Path, sum) == nil { // new bytes, or known ones under a new name
 			m.Origin, m.Loaded = i.from, downloadedFrom(i.from)
@@ -581,6 +610,13 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 			r.Renamed++
 		}
 		r.Refs = append(r.Refs, reference(s.Name, name, sum))
+	}
+	if x := r.Run; x != nil && x.Script != nil && x.Script.Path != "" {
+		m, _, err := keep(input{from: r.script.from, path: x.Script.Path, piped: true})
+		if err != nil {
+			return err
+		}
+		x.Script.At = m.At
 	}
 	r.Handed = len(in)
 	order := inOrder(all)
@@ -667,4 +703,10 @@ func (s *Source) next(all []*arrival) (n int, previous string, err error) {
 		return 0, "", fmt.Errorf("source.yaml has a line for arrival %d, which does not exist yet; correct it first. %s", x, nothingStored)
 	}
 	return n, previous, nil
+}
+
+// Unshown is a file whose bytes were kept before under this name, with other notes: those are shown.
+type Unshown struct {
+	Path    string
+	Arrival int
 }

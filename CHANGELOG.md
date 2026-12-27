@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.5.2 — 2026-12-27
+
+- `check --refs-in`: a broken citation no longer passes in silence beside a good one. `Keep:`, `keep：`,
+  `keep: name`, a source in capitals or a name without `keep:` in front of a hash is read as somebody
+  meant it, and is bad; a name without a hash is pointed out in every form, also when it is cited in full elsewhere.
+- It names the first five files that cite nothing, and says "there is no citation in it, so there was
+  nothing to check" where it said "holds no reference". The exit code stays 1.
+- In a folder, hidden folders were passed over without a word, so `--refs-in .` left out all of `.work`. They still
+  are, and the last line names them, and hidden files that may cite something (not `.git`); with `--json` a last object, `hidden_not_read`.
+
+`put` says when the bytes were kept before with other notes: `latest` goes on showing those.
+
+`run`:
+
+- `--must-say TEXT`, again for more: when standard output lacks one, the command counts as failed: exit 3, and
+  no line to cite the output by.
+- `--ok 0,1`: exit codes that are an answer too. Programs before 0.5.2 take such a run as failed.
+- The script on the command line is kept too, as it was before the run: the program itself when it is a text
+  file named by its path, or the first file after `python3`, `bash`, `node` and the like, also behind `uv run` and `env`. It is in
+  `run.script`, not among the files that came in. Above 1 MB, or no text: only its place and hash.
+  **A login in it is refused, and nothing runs**, in the shapes that are refused in a file or on a command line; `--not-a-login FIELD=WHY` lets a wrong guess through.
+  No file is taken when the line moves to another folder first (`ruby -C`, `uv run --directory`).
+- `--must-say` and the arguments of the command are taken byte for byte; what was not UTF-8 was changed on the way.
+
+`latest`:
+
+- It refuses to write what is no text (exit 2) when standard output and standard error are the same place, as in
+  an agent's shell. `> FILE`, a pipe and `$(...)` work as before; `> FILE 2>&1` does not, nor does a
+  caller that joins the two.
+- `--to` says of each file that is only pointed at where it is, or was.
+
+The door sees more logins, each only when the value looks made up (letters and digits, no word, address or program text):
+
+- Names that end like a login: `accessKey`, `disposable_login_token`, `X-Auth-Token`, `aws_secret_access_key`, `db_password`, and the
+  last part of a name with dots, `spring.datasource.password`. Not `file_token`, `next_page_token` or `ticket`.
+- JSON inside a string of JSON, up to three deep.
+- In a text, `--token=...`, `--db-password ...` and `curl -u NAME:PASSWORD`. A command whose output or error has one is not stored.
+- `--not-a-login` takes these names too, as `keep` prints them.
+
+`keep search`, `find` and `grep` do not exist, and now say how to search.
+
 ## 0.5.1 — 2026-12-27
 
 **`check --refs-in` called bad citations good.** Some lines that passed will now fail:

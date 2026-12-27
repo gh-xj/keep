@@ -8,7 +8,7 @@ description: Use when a conclusion rests on something from outside (a web page, 
 A conclusion is worth what it rests on. `keep` holds that, and gives a line that opens it
 again. It knows nothing of tasks, trackers or reports; the folder and the line are yours.
 
-Needs `keep --version` 0.5.1 or later. The examples use a source called `notes`; `keep ls` shows yours.
+Needs `keep --version` 0.5.2 or later. The examples use a source called `notes`; `keep ls` shows yours.
 
 ## Before you fetch
 
@@ -59,7 +59,12 @@ them the command line and how it ended. A pipe into `keep put` cannot see an exi
 code that is not 0, or that nothing came but an error; this can. It cannot see a wrong question or an empty
 result: the answer says how many lines came and shows the start of standard error, so read the result once.
 
-- What printed nothing gets no line to cite.
+- Say what the answer must have in it, letter for letter: `--must-say 'Total rows'`, again for more. Without it the
+  command counts as failed. A code that is an answer too, as 1 is for `grep` and `diff`: `--ok 0,1`.
+- A script on the line (`-- python3 -I count.py fees.db`) is kept too, as it was before the run, as
+  `hits.json.script/count.py`; not the other files, nor what it imports. Only `keep latest notes visa/fees/hits.json.script/count.py`
+  gives it back; lists and `--to` leave it out. A login in it is refused before it runs.
+- What printed nothing gets no line to cite. To cite "no hit", let it print a number: `grep -c`, `select count(*)`.
 - There is no shell: for a pipe write `-- bash -o pipefail -c 'a | b'`. Without `pipefail` a failure
   of `a` is not seen; with it, `... | head` counts as failed when `head` stops first, so leave it out there.
 - Exit 3: **the command failed, and its output is stored all the same**. The answer says with
@@ -69,22 +74,18 @@ result: the answer says how many lines came and shows the start of standard erro
 
 ## When it refuses something that is no login
 
-Look at the value first. If it is a login, take it out and hand over the rest. If it is none
-(a page number called `token`), name the field and say why, without the value itself:
+Look at the value. A login: take it out. None: name the field and say why, without the value; it stays on record:
+`keep put notes --under visa/fees --refs --not-a-login 'token=the number of a page' page.json`
 
-    keep put notes --under visa/fees --refs --not-a-login 'token=the number of a page' page.json
+## When a note was wrong
 
-That holds for this one call, is written down, and every `keep check` shows it.
+What is kept is never changed. Void that arrival in the source's `source.yaml` (`void:` and `- {arrival: 12, why: ...}`), put ALL
+files of that arrival again with the right note, for `latest` no longer has those you leave out, and read it back with `keep latest`. Old citations stay good.
 
 ## Too large, or temporary
 
-Keep it if you can; a source can be declared on a large disk with `--at`. Only when the
-bytes can be made or fetched again, or nobody will need them after a while:
-
-    keep put notes --under scan --refs --pointer "40 GB, made again by run.sh" --until 2027-01-31 disk.img
-
-This keeps no bytes, only the place and the hash. The line opens the file while it is there;
-when it is gone, it is gone, and what rests on it no longer holds.
+Only for what can be made again or nobody will need later. This keeps the place and the hash, no bytes; once the file is gone, so is the evidence:
+`keep put notes --under scan --refs --pointer "40 GB, made again by run.sh" --until 2027-01-31 disk.img`
 
 ## Cite what is already kept
 
@@ -99,12 +100,15 @@ Without `--refs` you get the row or the file itself.
     keep latest notes visa/fees/ --to /some/empty/folder                   # all of one folder, or one file; writes .../visa/fees/page.html
     keep latest notes visa/fees/ --json                                    # who, when, from where
 
+A picture or a PDF needs `> FILE` (not `2>&1`) or `--to`. To search a whole source:
+`keep latest notes --to EMPTY-FOLDER`, then `rg` there; exit 1 only says that files it merely points at were left out.
+
 ## Before you call a report finished
 
     keep check --refs-in report.md              # does every citation in it hold?
-    keep check --refs-in reports/               # all in a folder, but for those that cite nothing (it says how many); or reports/*.md
+    keep check --refs-in reports/               # all in a folder; not in hidden folders, which it names; or reports/*.md
 
-Exit 0: every line that has a hash holds; a name without one is only pointed out ("without a hash, on line 4"). It says so when a newer version came in since, or when what is
+Exit 0: every line that has a hash holds; a name without one is only pointed out ("without a hash, on line 4"), so read the notes too. Exit 1 with "no citation in it" means there was nothing to check. It says so when a newer version came in since, or when what is
 cited was printed by a command that failed; neither fails the check. With `--json` they are counted
 (`older`) and named line by line. It cannot tell whether the original supports what you wrote; read that yourself.
 

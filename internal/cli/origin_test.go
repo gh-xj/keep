@@ -34,7 +34,7 @@ func TestCiteAndOpen(t *testing.T) { // INV-20
 	report := w.write("report.md", "We saw it ("+refs[0]+") and `"+refs[1]+"`.\n")
 	out, _ = w.keep(0, "check", "--refs-in", report)
 	w.has(out, "references: 2, all bytes are there")
-	w.has(first(w.keep(1, "check", "--refs-in", w.write("empty.md", "nothing here"))), "holds no reference")
+	w.has(first(w.keep(1, "check", "--refs-in", w.write("empty.md", "nothing here"))), "nothing to check")
 	bad := w.write("bad.md", "x\nkeep:work/page SECRETNAME.html sha256:0000000000000000\nkeep:elsewhere/a sha256:"+refs[0][len(refs[0])-16:]+"\n")
 	out, _ = w.keep(1, "check", "--refs-in", bad)
 	w.has(out, "bad.md:2: keep:work/... sha256:0000000000000000: nothing that is kept has that hash")

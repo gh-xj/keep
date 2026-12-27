@@ -29,7 +29,10 @@ type Ref struct {
 	Longer            []Ref  // in a text: other names it can be, longest first, when it seems to hold a mention of another
 	Word              string // in a text: the name up to the first blank, for one that has no hash of its own
 
-	at int // where in the line
+	Loose bool // in a text: keep NAME/..., which is a reference only if a source is called that
+	Shown bool // in a text: only shows how to write one: keep:notes/a.md sha256:<hash>
+
+	at, end int // where in the line
 }
 
 func ParseRef(text string) (Ref, bool) {
@@ -42,14 +45,18 @@ func ParseRef(text string) (Ref, bool) {
 
 // A reference in a text is found more broadly than it is read, so that a damaged one does not pass unseen.
 var (
-	mention   = regexp.MustCompile(`keep:([a-z0-9][a-z0-9-]*)/`)
-	cited     = regexp.MustCompile(`^(.*?)[ \t\x{a0}]+sha256:([0-9A-Za-z]*)`)
-	odd       = regexp.MustCompile(`(?i)\bsha[-_ ]?256\b[^0-9A-Za-z]{0,4}([0-9a-f]{8,})`)
-	wrapped   = regexp.MustCompile(`^[\s>*#/|-]*((?i:sha[-_]?256)\b.*)`) // the hash stands on the next line
-	wholeHash = regexp.MustCompile(`^[0-9a-f]{16,64}$`)
-	aHash     = regexp.MustCompile(`^(?:[0-9a-fA-F]{4}|[0-9a-fA-F]{1,3}$|[0-9A-Za-z]*[0-9][0-9A-Za-z]{11})`) // somebody meant a hash, not the word for one
-	blankName = regexp.MustCompile(`(^|/)(\.\.\.|…)($|/)|(^|[/#])<[A-Za-z _-]+>($|[/#])`)                    // keep:notes/... and <name>
-	word      = regexp.MustCompile("^[^\\s`\"'|<>*…，。、；：（）]+")
+	mention     = regexp.MustCompile(`keep:([a-z0-9][a-z0-9-]*)/`)
+	cited       = regexp.MustCompile(`^(.*?)[ \t\x{a0}]+sha256:([0-9A-Za-z]*)`)
+	odd         = regexp.MustCompile(`(?i)\bsha[-_ ]?256\b[^0-9A-Za-z]{0,4}([0-9a-f]{8,})`)
+	wrapped     = regexp.MustCompile(`^[\s>*#/|-]*((?i:sha[-_]?256)\b.*)`) // the hash stands on the next line
+	wholeHash   = regexp.MustCompile(`^[0-9a-f]{16,64}$`)
+	aHash       = regexp.MustCompile(`^(?:[0-9a-fA-F]{4}|[0-9a-fA-F]{1,3}$|[0-9A-Za-z]*[0-9][0-9A-Za-z]{11})`) // somebody meant a hash, not the word for one
+	blankName   = regexp.MustCompile(`(^|/)(\.\.\.|…)($|/)|(^|[/#])<[A-Za-z _-]+>($|[/#])`)                    // keep:notes/... and <name>
+	loosely     = regexp.MustCompile(`(?i)\bkeep(?:[ \t]*[:：∶﹕][ \t/]*|[ \t]+)([\pL\pN][\pL\pN-]*)([/／\\]?)`)  // Keep:, keep：, keep: work/..., keep work/...
+	hashLeft    = regexp.MustCompile(`(?i)sha[-_ ]?256[^0-9A-Za-z]{0,3}([0-9a-f]{12,24})\b`)                   // of about the length of a reference, and not of a whole hash
+	noPlace     = regexp.MustCompile(`^(?:NAME|FILE|PATH|OBJECT(?:#ID)?)$`)                                    // what a manual writes
+	placeholder = regexp.MustCompile(`^\s*(?:[<\[{(*$]|(?:HASH|HEX|SHA(?:256)?|DIGEST|SUM|[xX]{3,}|N+)\b)`)
+	word        = regexp.MustCompile("^(?:[（]?[^\\s`\"'|<>*…，。、；：（）]+[）]?)+")
 )
 
 // RefsIn reads the references in a text, and what looks like one without being one.
@@ -63,7 +70,7 @@ func RefsIn(f io.Reader) (out []Ref, err error) {
 			return out, err
 		}
 		l = strings.TrimRight(l, "\r\n")
-		if m := wrapped.FindStringSubmatch(l); m != nil && endsOpen(text) {
+		if m := wrapped.FindStringSubmatch(l); m != nil && len(starts) < 4 && endsOpen(text) {
 			text += " "
 			starts = append(starts, len(text))
 			text += m[1]
@@ -94,8 +101,11 @@ func RefsIn(f io.Reader) (out []Ref, err error) {
 
 // endsOpen says that the last thing on a line is a name that has no hash yet.
 func endsOpen(line string) bool {
+	if !strings.Contains(strings.ToLower(line), "keep") {
+		return false
+	}
 	refs := refsIn(line)
-	if len(refs) == 0 || !refs[len(refs)-1].Bare {
+	if len(refs) == 0 || !refs[len(refs)-1].Bare || refs[len(refs)-1].Source == "" {
 		return false
 	}
 	r := refs[len(refs)-1]
@@ -104,8 +114,70 @@ func endsOpen(line string) bool {
 	return last == name || strings.ContainsAny(strings.TrimRight(last, ".,;:!?"), ".#")
 }
 
-// refsIn reads one line. A mention without a hash before one that has it can be part of its name.
+// refsIn reads one line: first what is written as a reference, then, in what is left of the line,
+// whatever somebody may have meant as one. Nothing with such a hash or such a name is passed over.
 func refsIn(line string) (out []Ref) {
+	if low := strings.ToLower(line); !strings.Contains(low, "keep") && !strings.Contains(low, "256") {
+		return nil
+	}
+	if !strings.Contains(strings.ToLower(line), "keep") { // a list of hashes can be long
+		for _, m := range hashLeft.FindAllStringSubmatchIndex(line, -1) {
+			out = append(out, Ref{Bare: true, Sum: line[m[2]:m[3]], at: m[0], end: m[1]})
+		}
+		return out
+	}
+	out = written(line)
+	left := []byte(line)
+	for _, r := range out {
+		for i := r.at; i < r.end; i++ {
+			left[i] = 0
+		}
+	}
+	rest := string(left)
+	all := loosely.FindAllStringSubmatchIndex(rest, -1)
+	for i, m := range all {
+		end := len(rest)
+		if i+1 < len(all) {
+			end = all[i+1][0]
+		}
+		if z := strings.IndexByte(rest[m[1]:end], 0); z >= 0 {
+			end = m[1] + z
+		}
+		after, source, slash := rest[m[1]:end], rest[m[2]:m[3]], m[4] < m[5]
+		r := Ref{Source: strings.ToLower(source), Word: strings.TrimRight(word.FindString(after), ".,;:!?)]}_"), at: m[0], end: m[1]}
+		if strings.HasPrefix(rest[m[0]:], "keep") && (noPlace.MatchString(r.Word) || source == "SOURCE" && !odd.MatchString(after)) { // in a manual
+			for k := m[0]; k < end; k++ {
+				left[k] = 0
+			}
+			continue
+		}
+		colon := strings.ContainsAny(rest[m[0]:m[2]], ":：∶﹕")
+		r.Loose = !colon || strings.ContainsAny(rest[m[0]:m[2]], " \t")
+		o := odd.FindStringSubmatchIndex(after)
+		switch {
+		case o != nil && (slash || colon) && strings.Trim(after[len(r.Word):max(o[0], len(r.Word))], " \t\u3000\u00a0`*_(（[") == "" && !strings.HasSuffix(r.Word, "@"):
+			r.Sum, r.Cut, r.Odd, r.end = after[o[2]:o[3]], true, true, m[1]+o[1]
+			out = append(out, r)
+		case slash && colon && !strings.ContainsAny(rest[m[0]:m[2]], " \t"):
+			r.Bare = true
+			out = append(out, r)
+		default:
+			continue
+		}
+		for k := r.at; k < r.end; k++ {
+			left[k] = 0
+		}
+	}
+	for _, m := range hashLeft.FindAllStringSubmatchIndex(string(left), -1) {
+		out = append(out, Ref{Bare: true, Sum: string(left[m[2]:m[3]]), at: m[0], end: m[1]})
+	}
+	slices.SortStableFunc(out, func(a, b Ref) int { return a.at - b.at })
+	return out
+}
+
+// written reads what begins as a reference does. A mention without a hash before one that has it can be
+// part of its name.
+func written(line string) (out []Ref) {
 	var open []Ref
 	bare := func() {
 		for _, r := range open {
@@ -121,27 +193,36 @@ func refsIn(line string) (out []Ref) {
 			end = all[i+1][0]
 		}
 		rest := line[m[1]:end]
-		r := Ref{Source: line[m[2]:m[3]], Word: strings.TrimRight(word.FindString(rest), ".,;:!?)]}_"), at: m[0]}
-		c := cited.FindStringSubmatch(rest)
+		r := Ref{Source: line[m[2]:m[3]], Word: strings.TrimRight(word.FindString(rest), ".,;:!?)]}_"), at: m[0], end: m[1]}
+		r.end += len(r.Word)
+		c := cited.FindStringSubmatchIndex(rest)
 		o := odd.FindStringSubmatchIndex(rest)
 		if o != nil && !strings.ContainsAny(rest[o[0]:o[2]], ":=") && strings.ContainsAny(strings.TrimRight(strings.TrimPrefix(rest[:o[0]], r.Word), " \t`*_(["), " \t") {
 			o = nil // In keep:notes/a.md the checksum (sha256 ...) is of something else
 		}
 		switch {
-		case c != nil && aHash.MatchString(c[2]):
+		case c != nil && aHash.MatchString(rest[c[4]:c[5]]):
 			for k := range open {
 				x := &open[k]
-				x.Name, x.Sum, x.Cut = line[x.at+len("keep:"+x.Source+"/"):m[1]]+c[1], c[2], !wholeHash.MatchString(c[2])
+				x.Name, x.Sum, x.Cut = line[x.at+len("keep:"+x.Source+"/"):m[1]]+rest[:c[3]], rest[c[4]:c[5]], !wholeHash.MatchString(rest[c[4]:c[5]])
 			}
-			r.Name, r.Sum, r.Cut, r.Example, r.Longer = c[1], c[2], !wholeHash.MatchString(c[2]), blankName.MatchString(c[1]), open
+			r.Name, r.Sum, r.Cut, r.Example, r.Longer = rest[:c[3]], rest[c[4]:c[5]], !wholeHash.MatchString(rest[c[4]:c[5]]), blankName.MatchString(rest[:c[3]]), open
+			r.end = m[1] + c[1]
 			open = nil
 			out = append(out, r)
 		case o != nil:
 			bare()
 			r.Name, r.Sum, r.Cut, r.Odd, r.Example = r.Word, rest[o[2]:o[3]], true, true, blankName.MatchString(r.Word)
+			r.end = m[1] + o[1]
+			out = append(out, r)
+		case c != nil && !placeholder.MatchString(rest[c[4]:]): // sha256: and nothing after it, or something else, such as TODO
+			bare()
+			r.Bare, r.end = true, m[1]+c[1]
 			out = append(out, r)
 		case c != nil: // keep:notes/a.md sha256:<hash> shows how to write one
 			bare()
+			r.Shown, r.end = true, m[1]+c[1]
+			out = append(out, r)
 		default:
 			open = append(open, r)
 		}
@@ -159,6 +240,7 @@ type Finder struct {
 	loaded  map[string]*shelf
 	pointed map[string]bool  // hashes that were found only by a pointer
 	moved   map[string]Moved // references that hold, but elsewhere than they say
+	known   map[string]bool
 }
 
 type shelf struct {
@@ -178,7 +260,7 @@ type heldAs struct {
 }
 
 func (h *Home) Finder() *Finder {
-	return &Finder{h, map[string]*shelf{}, map[string]bool{}, map[string]Moved{}}
+	return &Finder{h, map[string]*shelf{}, map[string]bool{}, map[string]Moved{}, map[string]bool{}}
 }
 
 func (f *Finder) shelf(name string) (*shelf, error) {
@@ -199,6 +281,10 @@ func (f *Finder) shelf(name string) (*shelf, error) {
 			if len(m.SHA256) == 64 {
 				s.sets[m.SHA256[:16]] = append(s.sets[m.SHA256[:16]], heldAs{m, a.void})
 			}
+		}
+		if a.Run != nil && a.Run.Script != nil && len(a.Run.Script.SHA256) == 64 && a.Run.Script.Path != "" {
+			x := a.Run.Script
+			s.sets[x.SHA256[:16]] = append(s.sets[x.SHA256[:16]], heldAs{Member{Path: x.Path, SHA256: x.SHA256, At: x.At}, a.void})
 		}
 		for p, sum := range a.sums {
 			if src.Kind == Files && len(sum) == 64 {
@@ -228,6 +314,17 @@ func (f *Finder) Look(r Ref) (e *Entry, named, newer bool) {
 	}
 	a := firstWith(s.all, r.Name, r.Sum)
 	if a == nil {
+		var mine *kept
+		for _, x := range scripts(s.all) {
+			if x.Path == r.Name && strings.HasPrefix(x.SHA256, r.Sum) {
+				k := kept(x)
+				mine = &k
+			}
+		}
+		if mine != nil {
+			e := s.source.scriptEntry(*mine)
+			return &e, true, !strings.HasPrefix(newestScripts(s.all)[r.Name].SHA256, r.Sum)
+		}
 		for _, p := range pointers(s.all) { // it vouches for the name, also when the bytes came in under another
 			if cleanName(p.Path) == cleanName(r.Name) && strings.HasPrefix(p.SHA256, r.Sum) {
 				e := p.entry(s.source)
@@ -272,6 +369,9 @@ func (f *Finder) called(r Ref) (there, sure bool) {
 	}
 	for _, a := range s.all {
 		if slices.ContainsFunc(a.Set, func(m Member) bool { return cleanName(m.Path) == cleanName(r.Name) }) {
+			return true, true
+		}
+		if a.Run != nil && a.Run.Script != nil && cleanName(a.Run.Script.Path) == cleanName(r.Name) {
 			return true, true
 		}
 	}
@@ -589,4 +689,18 @@ func firstNames(all []*arrival) map[string][]string {
 		maps.Copy(out, here)
 	}
 	return out
+}
+
+// Placeholder says that a name is what a manual writes where a name belongs.
+func Placeholder(name string) bool { return noPlace.MatchString(name) }
+
+// Known says whether there is a source of that name, also when it cannot be read: that is said elsewhere.
+func (f *Finder) Known(name string) bool {
+	is, ok := f.known[name]
+	if !ok {
+		_, err := f.shelf(name)
+		is = err == nil || !errors.As(err, new(ErrUndeclared))
+		f.known[name] = is
+	}
+	return is
 }

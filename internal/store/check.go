@@ -214,7 +214,11 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 	}
 	for _, a := range all {
 		gone := 0
-		for _, m := range a.Set {
+		set := a.Set
+		if a.Run != nil && a.Run.Script != nil && a.Run.Script.At != "" {
+			set = append(set[:len(set):len(set)], Member{At: a.Run.Script.At, SHA256: a.Run.Script.SHA256})
+		}
+		for _, m := range set {
 			if have[m.At] != m.SHA256 && !strings.HasPrefix(m.At, number(a.Arrival)+"/") {
 				gone++
 			}

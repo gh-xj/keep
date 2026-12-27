@@ -18,7 +18,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.5.1"
+var version = "0.5.2"
 
 const (
 	exitOK = iota
@@ -42,7 +42,8 @@ type cli struct {
 	out, err io.Writer
 	home     *store.Home
 	code     int
-	answered bool // some JSON went out
+	args     []string // as they were given
+	answered bool     // some JSON went out
 }
 
 // cannot says an error as JSON too, for whoever asked for JSON and has got none.
@@ -164,6 +165,13 @@ func (c *putCmd) Run(g *cli) error {
 		through = append(through, x.Field)
 		fmt.Fprintf(g.err, "%s: %s: let through as no login: %s\n", r.Source, it, x.Field)
 	}
+	if n := len(r.Unshown); n > 0 && !c.DryRun {
+		x, more := r.Unshown[0], ""
+		if n > 1 {
+			more = fmt.Sprintf(" and %d more", n-1)
+		}
+		fmt.Fprintf(g.err, "%s: these bytes were kept before, and latest goes on showing the notes of arrival %d, not yours: %s%s. If those are wrong: void that arrival in source.yaml, and put all of its files again\n", r.Source, x.Arrival, x.Path, more)
+	}
 	if len(r.Unwaived) > 0 {
 		fmt.Fprintf(g.err, "%s: %s: --not-a-login was not needed, nothing was let through for: %s\n", r.Source, it, strings.Join(r.Unwaived, ", "))
 	}
@@ -249,7 +257,14 @@ func (c *latestCmd) Run(g *cli) error {
 			return err
 		}
 		if !c.JSON {
-			err := say(f.Open(ref, g.out))
+			err := say(f.Open(ref, g.guarded()))
+			if errors.Is(err, errBinary) {
+				size := int64(0)
+				if e, _, _ := f.Look(ref); e != nil {
+					size = e.Bytes
+				}
+				return noScreen(size)
+			}
 			if err == nil && f.Pointed(ref) {
 				fmt.Fprintln(g.err, "only a pointer: these bytes are not kept, they were read from where they are")
 			}
@@ -273,7 +288,14 @@ func (c *latestCmd) Run(g *cli) error {
 	if (c.JSON || c.Refs) && c.To != "" {
 		return store.ErrUsage{Text: "--json and --refs say what there is, --to writes it; take one of them"}
 	}
-	l, err := g.home.Latest(c.Source, store.LatestOptions{Object: c.Object, To: c.To, Since: c.Since, Cite: c.JSON || c.Refs}, g.out)
+	l, err := g.home.Latest(c.Source, store.LatestOptions{Object: c.Object, To: c.To, Since: c.Since, Cite: c.JSON || c.Refs}, g.guarded())
+	if errors.Is(err, errBinary) {
+		size := int64(0)
+		if l, err := g.home.Latest(c.Source, store.LatestOptions{Object: c.Object, Cite: true}, io.Discard); err == nil && len(l.List) == 1 {
+			size = l.List[0].Bytes
+		}
+		return noScreen(size)
+	}
 	if err != nil {
 		return err
 	}
@@ -297,6 +319,13 @@ func (c *latestCmd) Run(g *cli) error {
 		}
 		fmt.Fprintf(g.err, "%s: files that are not kept, only pointed at%s: %d\n", c.Source, left, l.Pointed)
 	}
+	for i, p := range l.Aside {
+		if i == 20 {
+			fmt.Fprintf(g.err, "%s: and %d more; keep latest %s --json has them all, as only_pointer_to\n", c.Source, len(l.Aside)-i, c.Source)
+			break
+		}
+		fmt.Fprintf(g.err, "%s: %s\n", c.Source, p)
+	}
 	for _, f := range l.Failed {
 		fmt.Fprintf(g.err, "%s: printed by a command that failed %s\n", c.Source, f)
 	}
@@ -317,6 +346,10 @@ func (c *latestCmd) Run(g *cli) error {
 		fmt.Fprintf(g.err, "%s: after arrival %d, up to arrival %d\n", c.Source, c.Since, l.Newest)
 	}
 	return nil
+}
+
+func noScreen(size int64) error {
+	return store.ErrUsage{Text: fmt.Sprintf("%s: %d bytes. Write it to a file: the same line with > FILE at its end (not 2>&1), or keep latest SOURCE NAME --to EMPTY-FOLDER", errBinary, size)}
 }
 
 func (c *latestCmd) gone(g *cli) error {
@@ -489,7 +522,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		args = []string{"--help"}
 	}
-	g := &cli{out: stdout, err: stderr}
+	g := &cli{out: stdout, err: stderr, args: args}
 	exited, code := false, 0
 	p, err := kong.New(g, kong.Name("keep"),
 		kong.Description("One door for data that comes in: stores it as it came, recognises what it has, says what is missing.\n\nIt does not fetch, read, change or delete anything. Exit codes: 0 fine, 1 refused, a problem found or a difference (diff), 2 not understood, 3 stored but marked, 4 could not be done or looked up at all (no such source or object; the list, a declaration, a folder or a disk that cannot be read)."),
@@ -505,6 +538,9 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "keep: %s\n", err)
 		g.cannot(args, err.Error())
+		if slices.Contains([]string{"search", "find", "grep", "rg", "query"}, args[0]) {
+			fmt.Fprintln(stderr, "keep does not look inside what it holds. To search a source: keep latest SOURCE --to EMPTY-FOLDER, then: rg WORD EMPTY-FOLDER. keep latest SOURCE lists the names.")
+		}
 		if strings.HasPrefix(err.Error(), "unexpected argument") && ctx != nil {
 			fmt.Fprintln(stderr, "Commands: declare, put, run, latest, ls, check, diff. keep COMMAND --help says more.")
 		}

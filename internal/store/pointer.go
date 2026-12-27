@@ -226,3 +226,15 @@ func (p Pointer) entry(s *Source) Entry {
 	}
 	return e
 }
+
+// whereabouts says in words where the file is, or was.
+func (p Pointer) whereabouts(s *Source) string {
+	if err := p.look(false); err != nil {
+		return fmt.Sprintf("%s was at %s: %s", p.Path, p.Where, err)
+	}
+	until := ""
+	if u := p.by.Pointers.Until; u != nil {
+		until = ", until " + u.Add(-time.Second).In(p.by.zone(s)).Format(time.DateOnly)
+	}
+	return fmt.Sprintf("%s is at %s%s", p.Path, p.Where, until)
+}

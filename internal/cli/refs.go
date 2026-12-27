@@ -39,10 +39,14 @@ type refJSON struct {
 	Problem string `json:"problem,omitempty"`
 }
 
+// Exit 1 goes with it: whoever asks expects citations, and 0 would read as if they had all been looked at.
+const nothingToCheck = "there is no citation in it, so there was nothing to check"
+
 // text is one thing to look through: a file, or one found in a folder that was named.
 type text struct {
 	name  string
 	found bool // in a folder: nothing is said of one that cites nothing
+	dark  bool // in a folder: a hidden folder, or a hidden file that may cite something; not looked into
 	link  bool // in a folder: a link to another folder, which could lead anywhere
 	err   error
 }
@@ -64,7 +68,13 @@ func texts(named []string) (out []text) {
 				out = append(out, text{name: p, err: err})
 			case p != root && strings.HasPrefix(d.Name(), "."):
 				if d.IsDir() {
+					if d.Name() != ".git" {
+						out = append(out, text{name: p, dark: true})
+					}
 					return fs.SkipDir
+				}
+				if b, err := os.ReadFile(p); err == nil && bytes.Contains(b, []byte("keep:")) { // .DS_Store and the like are not worth a word
+					out = append(out, text{name: p, dark: true})
 				}
 			case !d.IsDir():
 				if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
@@ -117,10 +127,24 @@ func (c *checkCmd) refs(g *cli) error {
 		}
 	}
 	f := g.home.Finder()
-	total, silent := 0, 0
+	total, silent := 0, []string{}
 	all := texts(append(slices.Clone(c.RefsIn), c.Sources...))
+	hidden := []string{}
+	given := map[string]bool{} // by name, so it is read after all
+	for _, n := range append(slices.Clone(c.RefsIn), c.Sources...) {
+		if p, err := filepath.EvalSymlinks(n); err == nil {
+			p, _ = filepath.Abs(p)
+			given[p] = true
+		}
+	}
 	for _, t := range all {
 		name := t.name
+		if t.dark {
+			if p, _ := filepath.Abs(name); !given[p] {
+				hidden = append(hidden, name)
+			}
+			continue
+		}
 		if name == "-" {
 			name = "standard input"
 		}
@@ -144,7 +168,7 @@ func (c *checkCmd) refs(g *cli) error {
 		total += j.References
 		if j.References == 0 {
 			if t.found {
-				silent++
+				silent = append(silent, name)
 				continue
 			}
 			g.code = max(g.code, exitProblem)
@@ -160,7 +184,7 @@ func (c *checkCmd) refs(g *cli) error {
 		}
 		switch {
 		case j.References == 0:
-			fmt.Fprintf(g.out, "%s: holds no reference\n", name)
+			fmt.Fprintf(g.out, "%s: %s\n", name, nothingToCheck)
 		case j.Bad > 0:
 			fmt.Fprintf(g.out, "%s: references: %d, of which %d do not hold\n", name, j.References, j.Bad)
 		default:
@@ -174,14 +198,30 @@ func (c *checkCmd) refs(g *cli) error {
 			fmt.Fprintln(g.out)
 		}
 	}
-	if silent > 0 {
-		fmt.Fprintf(g.err, "note: files in these folders that hold no reference: %d\n", silent)
+	if n := len(silent); n > 0 && total > 0 {
+		some := silent
+		more := ""
+		if n > 5 {
+			some, more = silent[:5], fmt.Sprintf(" and %d more", n-5)
+		}
+		fmt.Fprintf(g.err, "note: files that cite nothing: %d: %s%s\n", n, strings.Join(some, ", "), more)
 	}
 	if total == 0 && g.code == exitOK { // only folders, and nothing in them cites anything
 		g.code = exitProblem
-		if !c.JSON && !slices.ContainsFunc(all, func(t text) bool { return !t.found }) {
-			fmt.Fprintf(g.out, "%s: holds no reference\n", strings.Join(append(c.RefsIn, c.Sources...), ", "))
+		if !c.JSON && !slices.ContainsFunc(all, func(t text) bool { return !t.found && !t.dark }) {
+			fmt.Fprintf(g.out, "%s: %s\n", strings.Join(append(c.RefsIn, c.Sources...), ", "), nothingToCheck)
 		}
+	}
+	if len(hidden) > 0 { // last, where nobody can miss it: this is where a green answer would mislead
+		slices.SortStableFunc(hidden, func(a, b string) int { return strings.Count(a, "/") - strings.Count(b, "/") })
+		if c.JSON {
+			return g.json(map[string]any{"hidden_not_read": hidden})
+		}
+		some, more := hidden, ""
+		if n := len(hidden); n > 10 {
+			some, more = hidden[:10], fmt.Sprintf(" and %d more", n-10)
+		}
+		fmt.Fprintf(g.err, "note: hidden folders and files were NOT looked into: %d: %s%s. Name one to have it checked too\n", len(hidden), strings.Join(some, ", "), more)
 	}
 	return nil
 }
@@ -192,6 +232,16 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 	var bare []store.Ref
 	cites := map[string]bool{} // SOURCE/NAME up to the first blank
 	for _, r := range found {
+		if r.Shown {
+			j.Examples++
+			continue
+		}
+		if r.Loose && !f.Known(r.Source) { // We keep src/main.go (sha256 ...)
+			if len(r.Sum) <= 24 {
+				bare = append(bare, store.Ref{Line: r.Line, Sum: r.Sum})
+			}
+			continue
+		}
 		if r.Bare {
 			bare = append(bare, r)
 			continue
@@ -262,14 +312,40 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 		}
 		j.Refs = append(j.Refs, x)
 	}
+	var hashes, again []int
 	for _, r := range bare {
-		shown := r.Word == "" || strings.HasSuffix(r.Word, "/") || strings.Contains(r.Word, "...") || r.Word == strings.ToUpper(r.Word) && !strings.ContainsAny(r.Word, "./#0123456789")
-		if !shown && !cites[r.Source+"/"+r.Word] && !slices.Contains(j.Bare, r.Line) {
-			j.Bare = append(j.Bare, r.Line)
+		to := &j.Bare
+		switch {
+		case r.Source == "": // a hash, and nothing before it that can be read
+			to = &hashes
+		case r.Word == "" || strings.HasSuffix(r.Word, "/") || strings.Contains(r.Word, "...") || store.Placeholder(r.Word):
+			continue
+		case cites[r.Source+"/"+r.Word]:
+			to = &again
+		}
+		if n := len(*to); n == 0 || (*to)[n-1] != r.Line { // they come line by line, but for a few
+			*to = append(*to, r.Line)
 		}
 	}
-	if slices.Sort(j.Bare); len(j.Bare) > 0 && !quiet {
-		fmt.Fprintf(g.err, "%s: note: names without a hash, so not looked at, on line %s\n", name, strings.Trim(strings.Join(strings.Fields(fmt.Sprint(j.Bare)), ", "), "[]"))
+	for _, x := range []struct {
+		lines []int
+		text  string
+	}{
+		{j.Bare, "names without a hash, so not looked at"},
+		{again, "names without a hash, but cited in full elsewhere in this text"},
+		{hashes, "a hash as in a reference, but no reference that can be read"},
+	} {
+		slices.Sort(x.lines)
+		if x.lines = slices.Compact(x.lines); len(x.lines) > 0 && !quiet {
+			some, more := x.lines, ""
+			if n := len(some); n > 20 {
+				some, more = some[:20], fmt.Sprintf(" and %d more", n-20)
+			}
+			fmt.Fprintf(g.err, "%s: note: %s, on line %s%s\n", name, x.text, strings.Trim(strings.Join(strings.Fields(fmt.Sprint(some)), ", "), "[]"), more)
+		}
 	}
+	j.Bare = append(append(j.Bare, again...), hashes...)
+	slices.Sort(j.Bare)
+	j.Bare = slices.Compact(j.Bare)
 	return j
 }

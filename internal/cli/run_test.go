@@ -223,7 +223,7 @@ func TestRunLoginInTheOutput(t *testing.T) { // INV-30, INV-17
 	before := tree(t, w.p("root/bank"))
 	for _, script := range []string{`echo '{"access_token":"s3cr3tvalue99"}'`, `echo ok; echo 'password=s3cr3tvalue99' >&2`} {
 		f := w.write("s.sh", "touch "+mark+"\n"+script+"\n")
-		out, errs := w.keep(exitProblem, "run", "bank", "--name", "a", "--", "sh", f)
+		out, errs := w.keep(exitProblem, "run", "bank", "--name", "a", "--", "sh", "-c", `. "$0"`, f) // no script on the line, or it would be refused before
 		w.has(errs, "the command did run")
 		w.has(errs, "Nothing was stored")
 		if strings.Contains(out+errs, "s3cr3tvalue99") {
@@ -394,8 +394,8 @@ func TestRunSaysHowMuchItPrinted(t *testing.T) { // INV-30
 	if strings.Contains(e, "fourth") {
 		t.Fatal(e)
 	}
-	f := w.write("s.sh", "echo ok; echo 'cu"+"rl -u a:"+secret+" failed' >&2")
-	_, e = w.keep(0, "run", "bank", "--name", "r", "--", "sh", f)
+	f := w.write("s.sh", "echo ok; echo 'mys"+"ql -p"+secret+" failed' >&2") // a shape that the door for files does not know
+	_, e = w.keep(0, "run", "bank", "--name", "r", "--", "sh", "-c", `. "$0"`, f)
 	if strings.Contains(e, secret) {
 		t.Fatal("a login was printed")
 	}
