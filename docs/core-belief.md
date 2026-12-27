@@ -30,7 +30,10 @@ has, and says what is missing.
 6. When in doubt, keep it and say so. An arrival that looks wrong is stored
    and marked. The only arrivals refused are those that storing would make
    worse: a login credential, a private file git would hold in plain text, a
-   source nobody declared.
+   source nobody declared. The list of login fields can be wrong about a value, so one
+   field can be let through: this is not `--force`, which would turn the door off. It
+   takes the name of one field and a written reason, holds for one hand-over, is kept
+   on record and is shown at every `check`.
 
 7. All or nothing, and never in silence. An arrival is stored whole or not at
    all; whatever was not taken is reported.

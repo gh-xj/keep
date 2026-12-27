@@ -206,7 +206,7 @@ func (s *Source) pointedAt(all []*arrival, now map[string]kept) map[string]Point
 	}
 	out := map[string]Pointer{}
 	for _, p := range pointers(all) {
-		if k, ok := now[p.Path]; !ok || place[k.by] < place[p.by] {
+		if k, ok := now[p.Path]; !ok || place[k.by] < place[p.by] || !s.sound(k.by) {
 			out[p.Path] = p
 		}
 	}
@@ -217,9 +217,12 @@ func (s *Source) pointedAt(all []*arrival, now map[string]kept) map[string]Point
 func (f *Finder) Pointed(r Ref) bool { return f.pointed[r.Sum] }
 
 func (p Pointer) entry(s *Source) Entry {
-	e := Entry{Name: p.Path, Ref: reference(s.Name, p.Path, p.SHA256), Bytes: p.Bytes, Modified: &p.Modified, Arrival: p.by.Arrival, Taken: p.by.Taken, By: p.by.By, Notes: p.by.Notes}
+	e := Entry{Name: p.Path, Ref: reference(s.Name, p.Path, p.SHA256), Bytes: p.Bytes, Modified: s.local(p.Modified), Arrival: p.by.Arrival, Taken: p.by.Taken.In(s.Loc), By: p.by.By, Notes: p.by.Notes}
 	if p.at == "" {
-		e.Pointer, e.Until = p.Where, p.by.Pointers.Until
+		e.Pointer = p.Where
+		if u := p.by.Pointers.Until; u != nil {
+			e.Until = s.local(*u)
+		}
 	}
 	return e
 }

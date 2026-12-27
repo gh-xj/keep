@@ -143,7 +143,7 @@ func TestExitCodes(t *testing.T) {
 	cites := w.write("cites.md", ref+"\n")
 	w.keep(1, "check", "--refs-in", cites) // looked, and it does not hold
 	w.keep(4, "check", "--refs-in", w.p("no such text"))
-	w.keep(2, "check", "--json", "--refs-in", cites)
+	w.keep(1, "check", "--json", "--refs-in", cites)
 	list, _ := os.ReadFile(w.p("cfg/sources.yaml"))
 	w.write("cfg/sources.yaml", string(list)+"film: /Volumes/no such disk of keep/film\n")
 	w.keep(4, "check", "--refs-in", w.write("film.md", strings.Replace(ref, "bank", "film", 1)+"\n"+ref+"\n"))

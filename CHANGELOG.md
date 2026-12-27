@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.5.0 — 2026-12-27
+
+- `run SOURCE --name NAME -- COMMAND ARGS...`: runs a command and stores what it printed,
+  with the command line and how it ended, for a source of files. A command that fails is
+  stored too, with exit 3; it is no look and does not replace a good version. A command line
+  with a login is refused before it runs. The command has no terminal, so it cannot ask.
+- `put --not-a-login FIELD=WHY`: when the door refuses a value that is no login, that one
+  field can be let through for this hand-over. It is written in `record.json`, and `check`
+  shows it as a note every time. A cookie file is never let through.
+- Versions before 0.5.0 read what is written now, but do not know that a command failed: their
+  `latest` may give you its output. Update every machine that reads the same store.
+- `diff`: what differs between two references, or, with `SOURCE NAME`, between the newest
+  version and the one before it: lines for text, added and changed rows by id. Exit 0
+  the same, 1 different, 4 it could not be compared.
+- `put --dry-run`: says what this would do, with the exit code it would have, and stores
+  nothing. With `--refs` also what each file would be called.
+- `ls SOURCE --arrivals`: one line for each arrival: when, by whom, how much came, and what
+  is marked, void, or the output of a command that failed. With `--json` too.
+- `latest SOURCE FILE --to FOLDER` works for one file. `latest --json` gives times in the
+  zone of the source, and the command a file is the output of.
+- With `--json`, an error is `{"error": ...}` on standard output, beside the text on
+  standard error. `check --json` on a source is as before: a problem has its code there.
+- `ls` lines up when a name has Chinese letters.
+- When `source.yaml` is gone, `check` says which arrival wrote its text down.
+- `check --refs-in` takes many texts at once: `--refs-in reports/*.md`, a folder, or `-` for
+  standard input; one that cannot be opened no longer stops the others. `--json` gives one
+  object per text.
+- It no longer refuses a line that only shows how to write a reference (`keep:notes/<name>`),
+  or one where a mention of another stands before it on the same line.
+- **It now fails on a reference whose hash is cut short or mistyped.** Before, such a line
+  was passed over in silence.
+- **The door now sees a login behind `Authorization: Bearer`** (or `Basic`, `token`, `ApiKey`), behind a
+  short cookie in `Cookie:`, and in what `curl -v` prints. Before, these were stored.
+- Fewer false alarms at the door: masks (`********`, `sk-xxxx`), words that stand in for a
+  value (`changeme`, `[REDACTED]`, `required`), placeholders in JSON as in text, and a
+  cursor or a name under `token` are no login. What was refused for a real value still is.
+
+For whoever used one of the trial builds 0.3.5 to 0.3.18, which were never released:
+
+| there | here |
+| --- | --- |
+| `keep due` | `keep ls --json \| jq -r 'select(.next_look) \| [.next_look, .source, .who] \| @tsv' \| sort`; what is overdue: `keep check` |
+| `keep status` | `keep check --json \| jq -s '{sources: length, problems: (map(.problems[].code) \| group_by(.) \| map({(.[0]): length}) \| add // {})}'` |
+| `keep log SOURCE` | `keep ls SOURCE --arrivals` |
+| `keep run --shell 'a \| b'` | `keep run SOURCE --name NAME -- bash -o pipefail -c 'a \| b'` |
+| `keep run --if-changed` | leave it out: the same bytes are not stored twice |
+| `keep run --propagate-exit`, `--allow-exit` | exit 3 when the command failed; its own code is `run.exit` with `--json` |
+| `keep run --max-bytes`, `--tee` | not there; read it back with `keep latest` |
+| `keep diff --from N --to M` | two references: `keep diff 'keep:...' 'keep:...'` |
+| `keep diff --stat`, `--lines`, `--handed`, `--json` | not there |
+| `check --refs-in DIR --strict`, `--fail-on older` | `keep check --refs-in DIR --json \| jq -e -s 'length > 0 and all(.[]; .bad == 0 and .older == 0 and .error == null)'` |
+| `check --refs-in DIR --diff` | `keep diff` on the line it names |
+| a login is stored and marked | it is refused; `put --not-a-login FIELD=WHY` when it is none |
+
 ## 0.4.0 — 2026-12-27
 
 - `put --pointer WHY`: for a file that is too large to keep or will not last. Only where it

@@ -102,3 +102,9 @@ func localZone() string {
 	}
 	return "UTC"
 }
+
+// local is a moment as said of this source: in its zone.
+func (s *Source) local(t time.Time) *time.Time {
+	t = t.In(s.Loc)
+	return &t
+}

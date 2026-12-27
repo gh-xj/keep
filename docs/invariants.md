@@ -113,12 +113,21 @@ can ring on new lines only, so an old hole does not cover a new one.
 
 **INV-17  Listed credential fields are refused.** An arrival with a field on the
 list (token, cookie, password and the like) is refused whole; the field is
-named, the value is not. A value under eight characters, a field with another name, or a token pasted into the
-text of a chat, gets through: the list lowers the risk and proves nothing. What a
+named, the value is not. In the headers `Authorization` (after `Bearer`, `Basic` or `token`),
+`Cookie` and `x-api-key` it is looked for behind the first word too, also as `curl -v` prints
+them. A value under eight characters, a field with another name, a header in the
+middle of a line, or a token pasted into the text of a chat, gets through: the list lowers the risk and proves nothing. What a
 program or a manual writes in place of one (`api_key=os.getenv("X")`,
-`token: ${TOKEN}`, `password=your_password`, `xxxx-xxx-xxx`) is not a login.
+`token: ${TOKEN}`, `password=your_password`, `xxxx-xxx-xxx`, `********`, `changeme`,
+`[REDACTED]`) is not a login, and neither is a name made of words under `token`
+(`next_page_cursor`); under any other listed field, words may be a password.
+`put --not-a-login FIELD=WHY` lets that one name through, in the files of that hand-over only;
+the reason may not be empty, what else is listed in the same files is still refused, a
+browser cookie file or a jar of cookies is never let through, the record says which field
+and why, and `check` shows it at every run without failing.
 *Test:* one per listed field, one from standard input, and a chat message that merely talks about a
-password, which must be stored.
+password, which must be stored. Let one field through with a second listed one behind it, in
+each form that is read; try it on a cookie file; hand the same over again without the switch.
 
 **INV-18  No private plain text in git.** A path inside a git work tree that is
 neither encrypted nor ignored is refused, and `check` looks again every time,
@@ -181,6 +190,29 @@ given out. Until its day, a file that is gone or changed rings, unless the disk 
 is not attached. The same bytes, once handed over, take its place.
 *Test:* files that are there, changed, changed with the same size and time, gone, past
 their day, explained, void, and handed over later under another name.
+
+## A command
+
+**INV-30  A command is kept as it spoke, and a failed one is never taken for an
+answer.** `run` stores standard output byte for byte, and standard error beside it,
+with the command line and how it ended. One that exits non-zero, is ended by a signal
+or runs past its time is stored and said, exit 3: it is no look, fills no period, does
+not replace a good version in `latest`, and does not turn `check` red by itself. A
+command line with a login is refused before it runs, and so is what `put` would refuse
+whatever the output is; output with one is not stored,
+and it is said that the command ran.
+*Test:* a failure after a success, only failures, a smaller and an empty output, a
+timeout with a child, a program that is not there, each form of a login.
+
+## Comparing
+
+**INV-31  Different means compared.** `diff` exits 1 only when it has both sides and they
+differ, 0 when they are the same, and 4 when one could not be looked up, also when a kept
+file is damaged or a name has only one version. It takes versions by the rules of `latest`,
+so void arrivals do not count, writes nothing to a source, and above its limits says that
+the two differ without showing how.
+*Test:* two references and a name, for files and rows; a void version, one edited back, a
+damaged file, binary and large content; random lines, put together again from the diff.
 
 ## For programs
 

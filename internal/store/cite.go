@@ -106,7 +106,7 @@ func (s *Source) rowEntries(object string, rows []row, past []reading) (out []En
 	}
 	for _, r := range rows {
 		a, name := came[string(r.line)], object+"#"+r.name(r.fields())
-		out = append(out, Entry{Name: name, Ref: reference(s.Name, name, hash(r.line)), Bytes: int64(len(r.line)), Arrival: a.Arrival, Taken: a.Taken, By: a.By, Notes: a.Notes, line: r.line})
+		out = append(out, Entry{Name: name, Ref: reference(s.Name, name, hash(r.line)), Bytes: int64(len(r.line)), Arrival: a.Arrival, Taken: a.Taken.In(s.Loc), By: a.By, Notes: a.Notes, line: r.line})
 	}
 	return out
 }
@@ -114,6 +114,9 @@ func (s *Source) rowEntries(object string, rows []row, past []reading) (out []En
 // piped puts what comes from standard input into a file, so that it passes the same door as any other.
 func (s *Source) piped(o *PutOptions) (in []input, done func(), err error) {
 	done = func() {}
+	if o.run != nil {
+		return o.run.files, done, nil
+	}
 	n := 0
 	for _, p := range o.Paths {
 		if p == "-" {

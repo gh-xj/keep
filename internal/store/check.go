@@ -76,6 +76,9 @@ func (h *Home) check(name string, full bool) *Report {
 	s, err := h.Open(name)
 	if err != nil {
 		r.blind(err)
+		if errors.Is(err, errGone) {
+			r.Hints = append(r.Hints, h.written(r.Name)...)
+		}
 		return r
 	}
 	r.Source = s
@@ -98,6 +101,7 @@ func (h *Home) check(name string, full bool) *Report {
 	h.checkFiles(s, r, all, full)
 	s.checkDeclaration(r, all, h.Now())
 	s.checkDoubts(r, all, h.Now())
+	checkWaivers(r, all)
 	s.checkLooks(r, all)
 	s.checkPointers(r, all, h.Now(), full)
 	s.checkSilence(r, all, h.Now())
@@ -451,7 +455,7 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 	}
 	if s.Kind == Files {
 		for _, a := range all { // files without a period: there is nothing to miss
-			if len(had) == 0 && !a.void && len(a.Set) > 0 && a.Covers == "" {
+			if len(had) == 0 && !a.void && !a.Run.Failed() && len(a.Set) > 0 && a.Covers == "" {
 				return
 			}
 		}

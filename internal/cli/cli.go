@@ -1,4 +1,4 @@
-// Package cli is the command line of keep: five verbs over internal/store.
+// Package cli is the command line of keep: seven verbs over internal/store.
 package cli
 
 import (
@@ -8,9 +8,9 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"github.com/alecthomas/kong"
@@ -18,7 +18,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.4.0"
+var version = "0.5.0"
 
 const (
 	exitOK = iota
@@ -31,15 +31,28 @@ const (
 type cli struct {
 	Declare declareCmd `cmd:"" help:"Say once what a source is: who fetches it, how often, how long it may be silent."`
 	Put     putCmd     `cmd:"" help:"Store what came in, whole or not at all. Also to say that you looked and there was nothing."`
+	Run     runCmd     `cmd:"" help:"Run a command and store what it printed, with the command line and how it ended. A command that failed is stored too: exit 3."`
 	Latest  latestCmd  `cmd:"" help:"Give back what is kept: every row or file once, in its newest version, rows in order of time. With only a SOURCE, list what there is."`
 	Ls      lsCmd      `cmd:"" aliases:"list" help:"List the sources: last look, newest item, size, number of problems, and when that was checked. Quick; what changed since is checked now."`
 	Check   checkCmd   `cmd:"" help:"Look for holes, silence, and lost or changed files. Exits 1 when there is one, 4 when a source could not be looked at; one line each."`
+	Diff    diffCmd    `cmd:"" help:"Say what differs between two references, or between the newest version of a name and the one before it. Exits 0 when the same, 1 when different, 4 when it could not be compared."`
 
 	Version kong.VersionFlag `help:"Print the version."`
 
 	out, err io.Writer
 	home     *store.Home
 	code     int
+	answered bool // some JSON went out
+}
+
+// cannot says an error as JSON too, for whoever asked for JSON and has got none.
+func (g *cli) cannot(args []string, err string) {
+	if i := slices.Index(args, "--"); i >= 0 {
+		args = args[:i]
+	}
+	if slices.Contains(args, "--json") && !g.answered {
+		_ = g.json(map[string]any{"error": err})
+	}
 }
 
 type declareCmd struct {
@@ -85,6 +98,9 @@ type putCmd struct {
 	By      string   `env:"KEEP_BY" help:"Who hands this over (default: $KEEP_BY)."`
 	Refs    bool     `help:"Print one line per file or row by which to cite it. What was kept before is cited by its first name. Paste the line into the report; keep latest opens it, keep check --refs-in verifies it."`
 	JSON    bool     `help:"Answer with one JSON object."`
+
+	DryRun    bool     `help:"Store nothing, only say what this would do, with the exit code it would have; with --refs also what each file would be called."`
+	NotALogin []string `name:"not-a-login" sep:"none" placeholder:"FIELD=WHY" help:"Only after a refusal, and only for a value that is no login: let this field through, in these files, and say why; repeat for more. Kept on record and shown at every check. A cookie file is never let through."`
 }
 
 // onlineOnly explains what macOS says when a program reads a file of iCloud or Dropbox that is not on this machine.
@@ -113,13 +129,43 @@ func (c *putCmd) Run(g *cli) error {
 		}
 	}
 	r, err := g.home.Put(c.Source, store.PutOptions{Paths: c.Paths, Covers: c.Covers, Taken: c.Taken, Failed: c.Failed, Partial: c.Partial, Nothing: c.Nothing,
-		Under: c.Under, Notes: c.Note, List: list, By: c.By, Saw: saw, Of: c.Of, Name: c.Name, In: os.Stdin, Pointer: c.Pointer, Until: c.Until})
+		Under: c.Under, Notes: c.Note, List: list, By: c.By, Saw: saw, Of: c.Of, Name: c.Name, In: os.Stdin, Pointer: c.Pointer, Until: c.Until, NotALogin: c.NotALogin, DryRun: c.DryRun})
 	if r == nil {
 		return onlineOnly(err)
 	}
+	it, arrival := fmt.Sprintf("arrival %d", r.Arrival), any(r.Arrival)
+	if c.DryRun { // nothing that could be cited: it is not there. The names are for whoever asks for lines
+		if c.Refs && !c.JSON {
+			names := []string{}
+			for _, m := range r.Set {
+				names = append(names, m.Path)
+			}
+			if r.Pointers != nil {
+				for _, p := range r.Pointers.Files {
+					names = append(names, p.Path)
+				}
+			}
+			for _, n := range names {
+				fmt.Fprintf(g.out, "%s: it would be called %s\n", r.Source, n)
+			}
+		}
+		it, arrival, c.Refs = "dry run, nothing was stored", nil, false
+	}
 	for _, d := range r.Doubts {
-		fmt.Fprintf(g.err, "%s: arrival %d is stored but marked: %s: %d. keep check stays red until source.yaml explains or voids it\n", r.Source, r.Arrival, d.What, d.Count)
+		if c.DryRun {
+			fmt.Fprintf(g.err, "%s: this would be marked: %s: %d\n", r.Source, d.What, d.Count)
+		} else {
+			fmt.Fprintf(g.err, "%s: %s is stored but marked: %s: %d. keep check stays red until source.yaml explains or voids it\n", r.Source, it, d.What, d.Count)
+		}
 		g.code = exitMarked
+	}
+	through := []string{}
+	for _, x := range r.NotALogin {
+		through = append(through, x.Field)
+		fmt.Fprintf(g.err, "%s: %s: let through as no login: %s\n", r.Source, it, x.Field)
+	}
+	if len(r.Unwaived) > 0 {
+		fmt.Fprintf(g.err, "%s: %s: --not-a-login was not needed, nothing was let through for: %s\n", r.Source, it, strings.Join(r.Unwaived, ", "))
 	}
 	if !c.Refs {
 		r.Refs = nil
@@ -127,10 +173,10 @@ func (c *putCmd) Run(g *cli) error {
 		fmt.Fprintf(g.err, "%s: kept before under another name, and cited by that one: %d\n", r.Source, r.Renamed)
 	}
 	if c.JSON {
-		return errors.Join(err, g.json(map[string]any{"source": r.Source, "arrival": r.Arrival, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "only_pointers": r.Pointers != nil}))
+		return errors.Join(err, g.json(map[string]any{"source": r.Source, "arrival": arrival, "dry_run": c.DryRun, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "only_pointers": r.Pointers != nil, "not_a_login": through}))
 	}
 	if r.Pointers != nil {
-		fmt.Fprintf(g.out, "%s: arrival %d: only pointers, the bytes are not kept: %d files\n", r.Source, r.Arrival, len(r.Pointers.Files))
+		fmt.Fprintf(g.out, "%s: %s: only pointers, the bytes are not kept: %d files\n", r.Source, it, len(r.Pointers.Files))
 		for _, l := range r.Refs {
 			fmt.Fprintln(g.out, l)
 		}
@@ -140,7 +186,7 @@ func (c *putCmd) Run(g *cli) error {
 	if r.Declared.Kind == store.Rows {
 		unit = "rows"
 	}
-	fmt.Fprintf(g.out, "%s: arrival %d: %d new %s", r.Source, r.Arrival, r.Kept, unit)
+	fmt.Fprintf(g.out, "%s: %s: %d new %s", r.Source, it, r.Kept, unit)
 	if r.Versions > 0 {
 		fmt.Fprintf(g.out, " (%d are new versions)", r.Versions)
 	}
@@ -171,7 +217,7 @@ func readList(p string) ([]byte, error) {
 type latestCmd struct {
 	Source string `arg:"" help:"A source; or a reference, such as 'keep:bank/a.pdf sha256:0123456789abcdef', to get exactly those bytes."`
 	Object string `arg:"" optional:"" help:"One chat, account or file, written to standard output. OBJECT#ID: one row, in its newest version; several id fields are joined with commas. With a / at its end: everything in that folder. Put -- before a name that begins with a dash."`
-	To     string `type:"path" help:"Write everything, or everything in that folder, into this empty folder."`
+	To     string `type:"path" help:"Write everything, or what OBJECT names (a file, a folder), into this empty folder."`
 	Since  int    `placeholder:"ARRIVAL" help:"Only what came in, or in a newer version, after this arrival. The answer says which arrival to give next time."`
 	Refs   bool   `help:"Not the content, but the line by which to cite it, for each file or row asked for."`
 	JSON   bool   `help:"The list, or the one file, row or reference asked for, as one JSON object per line: name, reference, arrival, who, notes, where it came from."`
@@ -193,6 +239,9 @@ func (c *latestCmd) Run(g *cli) error {
 			if err == nil && f.Pointed(ref) {
 				fmt.Fprintln(g.err, "only a pointer: these bytes are not kept, they were read from where they are")
 			}
+			if e, _, _ := f.Look(ref); err == nil && e != nil && e.Run.Failed() {
+				fmt.Fprintf(g.err, "printed by a command that failed: %s\n", e.Run.How())
+			}
 			return err
 		}
 		if err := f.Open(ref, io.Discard); err != nil {
@@ -206,10 +255,6 @@ func (c *latestCmd) Run(g *cli) error {
 	}
 	if c.Gone {
 		return c.gone(g)
-	}
-	one := c.Object != "" && !strings.HasSuffix(c.Object, "/")
-	if one && c.To != "" {
-		return store.ErrUsage{Text: "--to is for everything or for a folder; leave out " + c.Object + ", or leave out --to and redirect the output"}
 	}
 	if (c.JSON || c.Refs) && c.To != "" {
 		return store.ErrUsage{Text: "--json and --refs say what there is, --to writes it; take one of them"}
@@ -238,8 +283,11 @@ func (c *latestCmd) Run(g *cli) error {
 		}
 		fmt.Fprintf(g.err, "%s: files that are not kept, only pointed at%s: %d\n", c.Source, left, l.Pointed)
 	}
+	if l.Failed > 0 {
+		fmt.Fprintf(g.err, "%s: files printed by a command that failed, with nothing better kept: %d\n", c.Source, l.Failed)
+	}
 	if l.Passed > 0 {
-		fmt.Fprintf(g.err, "%s: files whose newest version is marked as doubtful, so you get the one before it: %d\n", c.Source, l.Passed)
+		fmt.Fprintf(g.err, "%s: files whose newest version is doubtful (marked, or from a command that failed), so you get the one before it: %d\n", c.Source, l.Passed)
 	}
 	if l.Left > 0 {
 		fmt.Fprintf(g.err, "%s: %d kept lines are not JSON and were left out\n", c.Source, l.Left)
@@ -273,11 +321,15 @@ func (c *latestCmd) gone(g *cli) error {
 }
 
 type lsCmd struct {
-	Sources []string `arg:"" optional:"" name:"source" help:"Default: every declared source."`
-	JSON    bool     `name:"json" help:"One JSON object per source and line, the same as check --json. docs/format.md lists its fields."`
+	Sources  []string `arg:"" optional:"" name:"source" help:"Default: every declared source."`
+	JSON     bool     `name:"json" help:"One JSON object per source and line, the same as check --json. docs/format.md lists its fields."`
+	Arrivals bool     `help:"Instead: one line for each arrival of the one SOURCE, oldest first: when, by whom, how much came, and what is marked or void."`
 }
 
 func (c *lsCmd) Run(g *cli) error {
+	if c.Arrivals {
+		return c.arrivals(g)
+	}
 	rs, err := g.home.Overview(c.Sources)
 	if err != nil {
 		return err
@@ -292,8 +344,7 @@ func (c *lsCmd) Run(g *cli) error {
 		fmt.Fprintln(g.out, "no sources yet; see keep declare --help")
 		return nil
 	}
-	w := tabwriter.NewWriter(g.out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "SOURCE\tKIND\tWHO\tLAST LOOK\tNEWEST\tITEMS\tARRIVALS\tMB\tPROBLEMS\tCHECKED")
+	t := table{{"SOURCE", "KIND", "WHO", "LAST LOOK", "NEWEST", "ITEMS", "ARRIVALS", "MB", "PROBLEMS", "CHECKED"}}
 	for _, r := range rs {
 		kind, who, look, newest, checked := "?", "?", "-", "-", "-"
 		if s := r.Source; s != nil {
@@ -307,16 +358,16 @@ func (c *lsCmd) Run(g *cli) error {
 				newest = lastMoment(r).Format("2006-01-02 15:04")
 			}
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%.1f\t%d\t%s\n", r.Name, kind, who, look, newest, r.Items, r.Arrivals, float64(r.Bytes)/1e6, len(r.Problems), checked)
+		t = append(t, []string{r.Name, kind, who, look, newest, strconv.Itoa(r.Items), strconv.Itoa(r.Arrivals), fmt.Sprintf("%.1f", float64(r.Bytes)/1e6), strconv.Itoa(len(r.Problems)), checked})
 	}
-	return w.Flush()
+	return t.print(g.out)
 }
 
 type checkCmd struct {
 	Sources []string `arg:"" optional:"" name:"source" help:"Default: every declared source."`
-	RefsIn  []string `type:"path" placeholder:"FILE" help:"Instead: open every reference in this text and say which ones do not hold; repeat for more."`
+	RefsIn  []string `type:"path" placeholder:"FILE" help:"Instead: open every reference in this text and say which ones do not hold. Also a folder (every text in it that cites something), or - for standard input. More texts can follow: --refs-in reports/*.md"`
 	Full    bool     `help:"Read every byte. Otherwise a file of 64 MB or more that was read within 30 days passes by its size and time. A TB on a USB disk takes about 20 minutes. Do this on a copy."`
-	JSON    bool     `name:"json" help:"One JSON object per source and line, also for a source without a problem. docs/format.md lists its fields and the code of each kind of problem."`
+	JSON    bool     `name:"json" help:"One JSON object per source and line, also for a source without a problem; with --refs-in, one per text. docs/format.md lists the fields and the code of each kind of problem."`
 }
 
 func (c *checkCmd) Run(g *cli) error {
@@ -348,61 +399,9 @@ func (c *checkCmd) Run(g *cli) error {
 	return nil
 }
 
-// refs opens every reference in the given texts. A text without any is no success: somebody expected some.
-func (c *checkCmd) refs(g *cli) error {
-	if len(c.Sources) > 0 {
-		return store.ErrUsage{Text: "--refs-in looks wherever the references point; leave out the sources"}
-	}
-	if c.JSON {
-		return store.ErrUsage{Text: "--json is for the sources; with --refs-in the exit code says whether all references hold"}
-	}
-	f := g.home.Finder()
-	for _, file := range c.RefsIn {
-		refs, err := store.RefsIn(file)
-		if err != nil {
-			return store.ErrUnreached{Err: err}
-		}
-		bad, older, pointed := 0, 0, 0
-		for _, r := range refs {
-			if err := f.Open(r, io.Discard); err != nil {
-				bad++
-				if errors.As(err, new(store.ErrUnreached)) && !errors.Is(err, store.ErrNoBytes) {
-					g.code = exitUnreached
-				}
-				fmt.Fprintf(g.out, "%s:%d: keep:%s/... sha256:%.16s: %s\n", file, r.Line, r.Source, r.Sum, err)
-				continue
-			}
-			if f.Pointed(r) {
-				pointed++
-				fmt.Fprintf(g.err, "%s:%d: note: only a pointer, its bytes are not kept\n", file, r.Line)
-				continue
-			}
-			_, named, newer := f.Look(r)
-			if !named {
-				bad++
-				fmt.Fprintf(g.out, "%s:%d: keep:%s/... sha256:%.16s: these bytes were never kept under that name; name or hash is wrong\n", file, r.Line, r.Source, r.Sum)
-			}
-			if newer {
-				older++
-				fmt.Fprintf(g.err, "%s:%d: note: a newer version of what is cited came in since\n", file, r.Line)
-			}
-		}
-		switch {
-		case len(refs) == 0:
-			fmt.Fprintf(g.out, "%s: holds no reference\n", file)
-			g.code = max(g.code, exitProblem)
-		case bad > 0:
-			fmt.Fprintf(g.out, "%s: references: %d, of which %d do not hold\n", file, len(refs), bad)
-			g.code = max(g.code, exitProblem)
-		default:
-			fmt.Fprintf(g.out, "%s: ok; references: %d, all bytes are there and unchanged%s%s\n", file, len(refs), map[bool]string{true: fmt.Sprintf("; not kept, only a pointer: %d", pointed)}[pointed > 0], map[bool]string{true: fmt.Sprintf("; cited in an older version: %d", older)}[older > 0])
-		}
-	}
-	return nil
-}
-
 // json writes one object on one line.
 func (g *cli) json(v any) error {
+	g.answered = true
 	e := json.NewEncoder(g.out)
 	e.SetEscapeHTML(false)
 	return e.Encode(v)
@@ -479,7 +478,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	g := &cli{out: stdout, err: stderr}
 	exited, code := false, 0
 	p, err := kong.New(g, kong.Name("keep"),
-		kong.Description("One door for data that comes in: stores it as it came, recognises what it has, says what is missing.\n\nIt does not fetch, read, change or delete anything. Exit codes: 0 fine, 1 refused or a problem found, 2 not understood, 3 stored but marked, 4 could not be done or looked up at all (no such source or object; the list, a declaration, a folder or a disk that cannot be read)."),
+		kong.Description("One door for data that comes in: stores it as it came, recognises what it has, says what is missing.\n\nIt does not fetch, read, change or delete anything. Exit codes: 0 fine, 1 refused, a problem found or a difference (diff), 2 not understood, 3 stored but marked, 4 could not be done or looked up at all (no such source or object; the list, a declaration, a folder or a disk that cannot be read)."),
 		kong.Writers(stdout, stderr), kong.Vars{"version": version}, kong.Exit(func(c int) { exited, code = true, c }))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -491,8 +490,9 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "keep: %s\n", err)
+		g.cannot(args, err.Error())
 		if strings.HasPrefix(err.Error(), "unexpected argument") && ctx != nil {
-			fmt.Fprintln(stderr, "Commands: declare, put, latest, ls, check. keep COMMAND --help says more.")
+			fmt.Fprintln(stderr, "Commands: declare, put, run, latest, ls, check, diff. keep COMMAND --help says more.")
 		}
 		return exitUsage
 	}
@@ -505,6 +505,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "keep: %s\n", err)
+		g.cannot(args, err.Error())
 		var usage store.ErrUsage
 		if errors.As(err, &usage) {
 			return exitUsage

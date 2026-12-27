@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -91,4 +93,24 @@ func (r *Report) blind(err error) {
 		code = Unreadable
 	}
 	r.add(code, "%s", text)
+}
+
+// written says where the text of a lost source.yaml can be had again: every arrival that saw it change wrote it down.
+func (h *Home) written(name string) []string {
+	m, err := h.folders()
+	if err != nil {
+		return nil
+	}
+	s := &Source{Name: name, Folder: m[name]}
+	all, _, err := s.loadOnce()
+	if err != nil {
+		return nil
+	}
+	for _, a := range slices.Backward(all) {
+		if a.Declaration != "" {
+			return []string{fmt.Sprintf("to write source.yaml again: it is the text of \"declaration\" in %s, as of that arrival (jq -r .declaration THAT-FILE); lines added since are not in it",
+				filepath.Join(a.dir, "record.json"))}
+		}
+	}
+	return nil
 }

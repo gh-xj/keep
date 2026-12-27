@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -20,6 +21,9 @@ var refRule = regexp.MustCompile(`keep:([a-z0-9][a-z0-9-]*)/([^\n]*?) sha256:([0
 type Ref struct {
 	Source, Name, Sum string
 	Line              int
+	Cut               bool  // in a text: the hash is cut short or mistyped
+	Example           bool  // in a text: the name has a blank, as in keep:notes/<name>, unless something is called that
+	Longer            []Ref // in a text: other names it can be, longest first, when it seems to hold a mention of another
 }
 
 func ParseRef(text string) (Ref, bool) {
@@ -30,24 +34,39 @@ func ParseRef(text string) (Ref, bool) {
 	return Ref{Source: m[1], Name: m[2], Sum: m[3]}, true
 }
 
-// RefsIn gives the references in a text file.
-func RefsIn(file string) (out []Ref, err error) {
-	f, err := os.Open(file)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
+// A reference in a text is found more broadly than it is read, so that a damaged one does not pass unseen.
+var (
+	cited     = regexp.MustCompile(`keep:([a-z0-9][a-z0-9-]*)/([^\n]*?) sha256:([0-9A-Za-z]*)`)
+	mention   = regexp.MustCompile(`keep:[a-z0-9][a-z0-9-]*/`)
+	wholeHash = regexp.MustCompile(`^[0-9a-f]{16,64}$`)
+	aHash     = regexp.MustCompile(`^(?:[0-9a-fA-F]{4}|[0-9a-fA-F]{1,3}$)`)               // somebody meant a hash, not the word for one
+	blankName = regexp.MustCompile(`(^|/)(\.\.\.|…)($|/)|(^|[/#])<[A-Za-z _-]+>($|[/#])`) // keep:notes/... and <name>
+)
+
+// RefsIn reads the references in a text.
+func RefsIn(f io.Reader) (out []Ref, err error) {
 	r := bufio.NewReader(f)
 	for n := 1; ; n++ {
 		l, err := r.ReadString('\n')
-		for _, m := range refRule.FindAllStringSubmatch(l, -1) {
-			out = append(out, Ref{m[1], m[2], m[3], n})
+		for _, whole := range cited.FindAllString(l, -1) {
+			var all []Ref // a mention of another before it on the line is not part of the name, but could be
+			for _, at := range mention.FindAllStringIndex(whole, -1) {
+				if m := cited.FindStringSubmatch(whole[at[0]:]); m != nil {
+					all = append(all, Ref{Source: m[1], Name: m[2], Sum: m[3], Line: n, Cut: !wholeHash.MatchString(m[3]), Example: blankName.MatchString(m[2])})
+				}
+			}
+			if len(all) == 0 || !aHash.MatchString(all[0].Sum) {
+				continue
+			}
+			r := all[len(all)-1]
+			r.Longer = all[:len(all)-1]
+			out = append(out, r)
 		}
 		if errors.Is(err, io.EOF) {
 			return out, nil
 		}
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 	}
 }
@@ -69,6 +88,7 @@ type shelf struct {
 	rows   map[string][][]byte // the same for rows, for the objects read so far
 	read   map[string]bool
 	now    map[string]kept
+	whole  bool // nothing is missing or unreadable
 }
 
 func (h *Home) Finder() *Finder { return &Finder{h, map[string]*shelf{}, map[string]bool{}} }
@@ -81,11 +101,11 @@ func (f *Finder) shelf(name string) (*shelf, error) {
 	if err != nil {
 		return nil, err
 	}
-	all, _, err := src.load()
+	all, bad, err := src.load()
 	if err != nil {
 		return nil, ErrUnreached{err}
 	}
-	s := &shelf{src, all, map[string][]string{}, map[string][][]byte{}, map[string]bool{}, nil}
+	s := &shelf{src, all, map[string][]string{}, map[string][][]byte{}, map[string]bool{}, nil, src.unsure(all, bad) == ""}
 	for _, a := range all {
 		for p, sum := range a.sums {
 			if src.Kind == Files && len(sum) == 64 {
@@ -120,6 +140,41 @@ func (f *Finder) Look(r Ref) (e *Entry, named, newer bool) {
 	}
 	x := s.source.entry(a, r.Name, r.Sum)
 	return &x, true, !strings.HasPrefix(s.now[r.Name].SHA256, r.Sum)
+}
+
+// Meant settles what a reference in a text stands for: the longest name that something has. It gives
+// false for a line that only shows how to write one, which takes a source that can tell: in a damaged
+// one a name that is not found may be what was lost.
+func (f *Finder) Meant(r Ref) (Ref, bool) {
+	for _, x := range r.Longer {
+		if there, _ := f.called(x); there {
+			return x, true
+		}
+	}
+	if !r.Example {
+		return r, true
+	}
+	there, sure := f.called(r)
+	return r, there || !sure
+}
+
+// called says whether the source has, or points at, something of that name, whatever its bytes, and
+// whether that is sure.
+func (f *Finder) called(r Ref) (there, sure bool) {
+	s, err := f.shelf(r.Source)
+	if err != nil {
+		return false, errors.As(err, new(ErrUndeclared))
+	}
+	if s.source.Kind == Rows {
+		_, err := s.source.rowCalled(s.all, r.Name)
+		return err == nil, s.whole && (err == nil || errors.As(err, new(ErrUnreached)))
+	}
+	for _, a := range s.all {
+		if slices.ContainsFunc(a.Set, func(m Member) bool { return m.Path == r.Name }) {
+			return true, true
+		}
+	}
+	return slices.ContainsFunc(pointers(s.all), func(p Pointer) bool { return p.Path == r.Name }), s.whole
 }
 
 func (s *shelf) readRows(h *Home, object string) {

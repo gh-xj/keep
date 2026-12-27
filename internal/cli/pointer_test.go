@@ -25,7 +25,7 @@ func TestPointer(t *testing.T) { // INV-29
 	got, _ = w.keep(0, "latest", "work", "x/raw/a.img")
 	w.want(got, "large a")
 	out, _ = w.keep(0, "check", "--refs-in", report)
-	w.has(out, "not kept, only a pointer: 2")
+	w.has(out, "not kept, only pointed at: 2")
 	out, _ = w.keep(0, "check", "work")
 	w.has(out, "not kept, only pointed at: 2 files")
 	out, _ = w.keep(0, "latest", "work", "--json")

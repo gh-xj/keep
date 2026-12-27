@@ -50,24 +50,26 @@ type Declared struct {
 
 // Record is one record.json. It is written once, together with the files it describes.
 type Record struct {
-	Arrival  int       `json:"arrival"`
-	Source   string    `json:"source"`
-	Put      time.Time `json:"put"`
-	Taken    time.Time `json:"taken"`
-	Declared Declared  `json:"declared"`
-	Covers   string    `json:"covers,omitempty"`
-	Failed   []string  `json:"failed,omitempty"`
-	Partial  bool      `json:"partial,omitempty"`
-	Folders  []string  `json:"folders,omitempty"` // files: the folders handed over, also empty ones
-	Handed   int       `json:"handed"`
-	Kept     int       `json:"kept"`
-	Versions int       `json:"new_versions,omitempty"`
-	Doubts   []Doubt   `json:"doubts,omitempty"`
-	Set      []Member  `json:"set,omitempty"`
-	Looks    []Look    `json:"looks,omitempty"` // put --saw
-	Pointers *Pointers `json:"pointers,omitempty"`
-	Sums     string    `json:"sums"`
-	Previous string    `json:"previous,omitempty"`
+	Arrival   int       `json:"arrival"`
+	Source    string    `json:"source"`
+	Put       time.Time `json:"put"`
+	Taken     time.Time `json:"taken"`
+	Declared  Declared  `json:"declared"`
+	Covers    string    `json:"covers,omitempty"`
+	Failed    []string  `json:"failed,omitempty"`
+	Partial   bool      `json:"partial,omitempty"`
+	Folders   []string  `json:"folders,omitempty"` // files: the folders handed over, also empty ones
+	Handed    int       `json:"handed"`
+	Kept      int       `json:"kept"`
+	Versions  int       `json:"new_versions,omitempty"`
+	Doubts    []Doubt   `json:"doubts,omitempty"`
+	Set       []Member  `json:"set,omitempty"`
+	Looks     []Look    `json:"looks,omitempty"` // put --saw
+	Pointers  *Pointers `json:"pointers,omitempty"`
+	Run       *Run      `json:"run,omitempty"`         // keep run
+	NotALogin []Waiver  `json:"not_a_login,omitempty"` // put --not-a-login
+	Sums      string    `json:"sums"`
+	Previous  string    `json:"previous,omitempty"`
 
 	Format      int               `json:"format,omitempty"` // 1; missing before 0.3.0, which wrote the same without the fields below
 	By          string            `json:"by,omitempty"`
@@ -76,8 +78,11 @@ type Record struct {
 	Notes       map[string]string `json:"notes,omitempty"`
 	Declaration string            `json:"declaration,omitempty"` // source.yaml as it was, when it was not the one before
 
+	dry     bool     // put --dry-run
 	Refs    []string `json:"-"` // how to cite what was handed over
 	Renamed int      `json:"-"` // files among them that were kept first under another name, and are cited by it
+
+	Unwaived []string `json:"-"` // put --not-a-login: names that nothing needed
 }
 
 type arrival struct {

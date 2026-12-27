@@ -33,6 +33,9 @@ type memberOf struct {
 func (s *Source) shrinks(all []*arrival) map[memberOf]*shrink {
 	out, open := map[memberOf]*shrink{}, map[string]*shrink{}
 	for _, a := range inOrder(all) {
+		if a.Run.Failed() {
+			continue // it says nothing about what is at the source
+		}
 		for _, m := range a.Set {
 			if !m.Shrunk {
 				delete(open, m.Path)
@@ -55,6 +58,9 @@ func (s *Source) explains(arrival int) bool {
 	return slices.ContainsFunc(s.Explained, func(e Explained) bool { return e.Arrival == arrival })
 }
 
+// sound says that an arrival is not what a failed command printed, or that source.yaml accepts it.
+func (s *Source) sound(a *arrival) bool { return !a.Run.Failed() || s.explains(a.Arrival) }
+
 type kept struct {
 	Member
 	by *arrival
@@ -67,6 +73,10 @@ func (s *Source) current(all []*arrival) map[string]kept {
 	now := map[string]kept{}
 	for _, a := range inOrder(all) {
 		for _, m := range a.Set {
+			// What a failed command printed stands in only where there is nothing better.
+			if had, ok := now[m.Path]; ok && s.sound(had.by) && !s.sound(a) {
+				continue
+			}
 			if e := small[memberOf{a.Arrival, m.Path}]; e == nil || e.fine {
 				now[m.Path] = kept{m, a}
 			}
@@ -97,6 +107,7 @@ type Entry struct {
 	Downloaded []string          `json:"downloaded_from,omitempty"`
 	Pointer    string            `json:"only_pointer_to,omitempty"` // its bytes are not kept
 	Until      *time.Time        `json:"until,omitempty"`
+	Run        *Run              `json:"run,omitempty"` // the command that printed it
 
 	line []byte // of a row
 }
@@ -107,6 +118,7 @@ type Latest struct {
 	Objects, Items int
 	Left           int // lines that are not JSON, which a reader cannot use
 	Pointed        int // files that are only pointed at
+	Failed         int // files that were printed by a command that failed, and there is nothing better
 	Passed         int // files whose newest version is doubtful, so an older one was given
 }
 
@@ -242,6 +254,9 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			if came.Arrival <= o.Since {
 				continue
 			}
+			if came.Run.Failed() {
+				l.Failed++
+			}
 			if list {
 				l.List = append(l.List, s.entry(came, path, m.SHA256))
 				continue
@@ -267,7 +282,7 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			e := Entry{Name: o}
 			for _, a := range all {
 				if a.sums[rowsPath(o)] != "" && !a.void {
-					e.Arrival, e.Taken, e.By, e.Notes = a.Arrival, a.Taken, a.By, a.Notes
+					e.Arrival, e.Taken, e.By, e.Notes = a.Arrival, a.Taken.In(s.Loc), a.By, a.Notes
 				}
 			}
 			if e.Arrival <= since {
@@ -315,23 +330,30 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 	return l, nil
 }
 
-// firstWith gives the arrival that first brought these bytes under this name, or nil.
-func firstWith(all []*arrival, path, sum string) *arrival {
+// firstWith gives the arrival that first brought these bytes under this name, or nil. One of a command
+// that failed counts only when no other has them.
+func firstWith(all []*arrival, path, sum string) (failed *arrival) {
 	for _, a := range all {
 		for _, m := range a.Set {
-			if !a.void && m.Path == path && strings.HasPrefix(m.SHA256, sum) {
+			if a.void || m.Path != path || !strings.HasPrefix(m.SHA256, sum) {
+				continue
+			}
+			if !a.Run.Failed() {
 				return a
+			}
+			if failed == nil {
+				failed = a
 			}
 		}
 	}
-	return nil
+	return failed
 }
 
 func (s *Source) entry(a *arrival, path, sum string) Entry {
-	e := Entry{Name: path, Arrival: a.Arrival, Taken: a.Taken, By: a.By, Notes: a.Notes}
+	e := Entry{Name: path, Arrival: a.Arrival, Taken: a.Taken.In(s.Loc), By: a.By, Notes: a.Notes, Run: a.Run}
 	for _, m := range a.Set {
 		if m.Path == path {
-			e.Ref, e.Bytes, e.Modified, e.Origin, e.Downloaded = reference(s.Name, path, m.SHA256), m.Bytes, &m.Modified, m.Origin, m.Loaded
+			e.Ref, e.Bytes, e.Modified, e.Origin, e.Downloaded = reference(s.Name, path, m.SHA256), m.Bytes, s.local(m.Modified), m.Origin, m.Loaded
 			if len(m.Notes) > 0 {
 				e.Notes = map[string]string{}
 				maps.Copy(e.Notes, a.Notes)

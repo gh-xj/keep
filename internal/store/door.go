@@ -24,9 +24,11 @@ var credentialNames = func() map[string]bool {
 	return m
 }()
 
-func isCredentialName(s string) bool {
-	return credentialNames[strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(s))]
+func plainName(s string) string {
+	return strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(s))
 }
+
+func isCredentialName(s string) bool { return credentialNames[plainName(s)] }
 
 const shortest = 8 // a value shorter than this is a word, a flag or a count
 
@@ -36,8 +38,23 @@ var assigned = regexp.MustCompile(`^\s*(?:export\s+)?["']?([A-Za-z][A-Za-z_-]{2,
 // client_secret=os.getenv("X"), api_key=self.api_key, token: ${TOKEN}, password=your_password
 var code = regexp.MustCompile(`^(?:[A-Za-z_.]+[(\[]|\$[({]|\$[A-Za-z_]+[,;)]*$|<[^>]*>|\{\{|(?i:your[_-]|process\.env\.))`)
 
-// blank is what a manual puts in the place of a login: xxxx-xxx-xxx
-var blank = regexp.MustCompile(`^[xX-]+$`)
+// mask is what stands in the place of a login: xxxx-xxx-xxx, ********, sk-xxxxxxxxxxxx
+var mask = regexp.MustCompile(`^(?:[A-Za-z]{2,8}[-_])?[xX*•.…_-]+[,;)\]}]*$`)
+
+// standIn is a word that says there is, was or should be a value: changeme, [REDACTED], required
+var standIn = regexp.MustCompile(`^[\[({<*_]*(?i:change[_-]?me|redacted|hidden|masked|required|optional|placeholder)[\])}>*_]*[,;.]*$`)
+
+// filledIn is a place that something else fills: ${TOKEN}, $(cat f), <your password>, {{ secret }}, your_key
+var filledIn = regexp.MustCompile(`^(?:\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_]+|<[^>]*>|\{\{.*\}\}|\{[A-Za-z_.]+\}|(?i:your[_-][a-z_-]+))$`)
+
+// words is a name made of words, such as next_page_cursor. Under "token", which also means a piece of
+// text or a cursor, that is what it is; a password may well be words, so nowhere else.
+var words = regexp.MustCompile(`^(?:[a-z]{1,15}|[a-z][0-9]{1,2})(?:[_-](?:[a-z]{1,15}|[a-z][0-9]{1,2}))+[,;.)\]}]*$`)
+
+// noLogin says that a value under a listed name cannot be the login itself.
+func noLogin(name, value string) bool {
+	return mask.MatchString(value) || standIn.MatchString(value) || plainName(name) == "token" && words.MatchString(value)
+}
 
 // variable is a name without a digit in it; it counts as code when it ends like a listed field: self.openai_api_key
 var variable = regexp.MustCompile(`^([A-Za-z_.]+)[,;)\]}]*$`)
@@ -57,42 +74,91 @@ func isCode(value, rest string) bool {
 			}
 		}
 	}
-	return blank.MatchString(value) || code.MatchString(value)
+	return code.MatchString(value)
 }
 
-// credentialIn gives the name of the first listed field that holds a value, or "".
-func credentialIn(path string) (string, error) {
+// header is a line of a request or an answer, also as curl -v prints it: > Authorization: Bearer ...
+var header = regexp.MustCompile(`^\s*(?:[<>]\s+)?["']?((?i:(?:proxy-)?authorization|(?:set-)?cookie|x-api-key))["']?\s*[:=]\s*["']?([^\r\n]*)`)
+
+// scheme is what an Authorization header says before the login itself.
+var scheme = regexp.MustCompile(`^(?i:bearer|basic|token|api-?key)\s+["']?`)
+
+// prose is what a sentence has where a login would be: Bearer authentication is ..., Basic ESTA/visa-waiver,
+// a day, or a login that is cut short: eyJhbGci...
+var prose = regexp.MustCompile(`^(?:(?:[A-Z]?[a-z]+|[A-Z]+)(?:[-/](?:[A-Z]?[a-z]+|[A-Z]+))*|\d{4}-\d\d-\d\d\S*|\S*(?:\.\.\.|…))[.,;:!?)]*$`)
+
+// loginInHeader says whether the value of a header holds a login that its first word does not show.
+func loginInHeader(name, value string) bool {
+	real := func(v string) bool {
+		if i := strings.IndexAny(v, " \t\"'"); i >= 0 {
+			v = v[:i]
+		}
+		return len(v) >= shortest && !strings.ContainsAny(v[:1], "{[<%$(") && !prose.MatchString(v) && !noLogin(name, v) && !isCode(v, "")
+	}
+	switch plain := plainName(name); {
+	case strings.HasSuffix(plain, "authorization"):
+		at := scheme.FindString(value)
+		return at != "" && real(value[len(at):])
+	case strings.HasSuffix(plain, "cookie"):
+		for i, pair := range strings.Split(value, ";") {
+			if _, v, ok := strings.Cut(pair, "="); ok && real(strings.TrimSpace(v)) {
+				return true
+			}
+			if i == 0 && plain == "setcookie" {
+				return false // the others are its path, its age and the like
+			}
+		}
+		return false
+	}
+	return real(value)
+}
+
+// credentialIn gives the name of the first listed field that holds a value and that pass does not
+// let through, or "". never says that it is a browser's cookies, which nothing lets through.
+func credentialIn(path string, pass func(name, value string) bool) (name string, never bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer f.Close()
 	r := bufio.NewReaderSize(f, 1<<16)
 	head, _ := r.Peek(8192)
 	if bytes.IndexByte(head, 0) >= 0 {
-		return "", nil // binary: not read, and the documents say so
+		return "", false, nil // binary: not read, and the documents say so
 	}
 	if t := string(head); strings.HasPrefix(t, "# Netscape HTTP Cookie File") || strings.HasPrefix(t, "# HTTP Cookie File") {
-		return "cookie file", nil
+		return "cookie file", true, nil
 	}
 	if t := bytes.TrimLeft(head, " \t\r\n\ufeff"); len(t) > 0 && (t[0] == '{' || t[0] == '[') {
-		if name, ok := credentialInJSON(r); ok || name != "" {
-			return name, nil
+		if name, never, ok := credentialInJSON(r, pass); ok || name != "" {
+			return name, never, nil
 		}
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			return "", err
+			return "", false, err
 		}
 		r.Reset(f)
 	}
-	return credentialInText(r)
+	name, err = credentialInText(r, pass)
+	return name, false, err
+}
+
+// holdsLogin judges a value in JSON, where it is all there is and no code follows it.
+func holdsLogin(name, value string) bool {
+	if strings.HasSuffix(plainName(name), "authorization") {
+		value = value[len(scheme.FindString(value)):]
+	}
+	if len(value) < shortest || filledIn.MatchString(value) {
+		return false
+	}
+	return isCredentialName(name) && !noLogin(name, value)
 }
 
 // credentialInJSON walks the fields of one or many JSON values. ok is false when the text is not JSON after all.
-func credentialInJSON(r io.Reader) (name string, ok bool) {
+func credentialInJSON(r io.Reader, pass func(name, value string) bool) (name string, never, ok bool) {
 	type level struct {
 		object, value bool // inside an object; the next token is a value
 		key, named    string
-		held          bool // a "value" of 8 or more characters was seen in this object
+		held          string // a "value" of 8 or more characters that was seen in this object
 	}
 	d := json.NewDecoder(r)
 	d.UseNumber()
@@ -100,10 +166,10 @@ func credentialInJSON(r io.Reader) (name string, ok bool) {
 	for {
 		t, err := d.Token()
 		if errors.Is(err, io.EOF) {
-			return "", true
+			return "", false, true
 		}
 		if err != nil {
-			return "", false
+			return "", false, false
 		}
 		var top *level
 		if len(stack) > 0 {
@@ -114,7 +180,7 @@ func credentialInJSON(r io.Reader) (name string, ok bool) {
 				if top != nil && top.object {
 					top.value = false
 					if strings.Contains(strings.ToLower(top.key), "cookie") && isCredentialName(top.key) && d.More() {
-						return top.key, true
+						return top.key, true, true
 					}
 				}
 				stack = append(stack, level{object: delim == '{'})
@@ -135,34 +201,37 @@ func credentialInJSON(r io.Reader) (name string, ok bool) {
 		if !isString {
 			continue
 		}
-		held := len(s) >= shortest && !blank.MatchString(s)
-		if held && isCredentialName(top.key) {
-			return top.key, true
+		long := len(s) >= shortest && !filledIn.MatchString(s)
+		if long && holdsLogin(top.key, s) && !pass(top.key, s) {
+			return top.key, false, true
 		}
 		// {"name": "Cookie", "value": "..."} as browsers export it
 		if top.key == "name" {
 			top.named = s
 		}
-		if top.key == "value" && held {
-			top.held = true
+		if top.key == "value" && long {
+			top.held = s
 		}
-		if top.held && isCredentialName(top.named) {
-			return top.named, true
+		if top.held != "" && holdsLogin(top.named, top.held) && !pass(top.named, top.held) {
+			return top.named, false, true
 		}
 	}
 }
 
-func credentialInText(r *bufio.Reader) (string, error) {
+func credentialInText(r *bufio.Reader, pass func(name, value string) bool) (string, error) {
 	for n := 0; ; n++ {
 		line, err := r.ReadString('\n')
 		if m := assigned.FindStringSubmatchIndex(line); m != nil {
-			if name := line[m[2]:m[3]]; isCredentialName(name) && !isCode(line[m[4]:m[5]], line[m[5]:]) {
+			if name := line[m[2]:m[3]]; isCredentialName(name) && !noLogin(name, line[m[4]:m[5]]) && !isCode(line[m[4]:m[5]], line[m[5]:]) && !pass(name, line[m[4]:m[5]]) {
 				return name, nil
 			}
 		}
+		if m := header.FindStringSubmatch(line); m != nil && loginInHeader(m[1], m[2]) && !pass(m[1], m[2]) {
+			return m[1], nil
+		}
 		if n == 0 { // the header of a table
 			for _, c := range strings.FieldsFunc(line, func(c rune) bool { return c == ',' || c == ';' || c == '\t' }) {
-				if c = strings.Trim(c, " \"'\r\n\ufeff"); isCredentialName(c) && strings.ContainsAny(line, ",;\t") {
+				if c = strings.Trim(c, " \"'\r\n\ufeff"); isCredentialName(c) && strings.ContainsAny(line, ",;\t") && !pass(c, "") {
 					return c, nil
 				}
 			}

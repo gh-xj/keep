@@ -6,6 +6,9 @@ Requests that sound reasonable and are refused. Cite by number.
 **Looks like:** `keep pull chats`, a login, a browser step, a retry.
 **Why not:** each site breaks in its own way; a door that also fetches breaks
 with all of them. **Instead:** the collector fetches, then calls `keep`.
+`keep run -- COMMAND` is not fetching: it runs what is handed over on the command
+line, once, and stores what it printed. `keep` knows no site, no login and no
+retry; the caller fetches.
 
 ## NO-2  Deleting
 **Looks like:** `rm`, retention, pruning old versions, compaction, dedupe by
@@ -42,6 +45,9 @@ daily check runs `keep check` and passes the failure on.
 **Looks like:** ignoring an unknown file, `--force`, storing the good half,
 exit 0 with a warning. **Why not:** this is the failure `keep` exists to stop.
 **Instead:** whole or nothing, name what was not taken, exit non-zero.
+`put --not-a-login FIELD=WHY` is not `--force`: it answers one refusal, for one
+named field, with a written reason, for one hand-over, and it is not quiet: the
+record keeps it and every `check` shows it. No other refusal has such a switch.
 
 ## NO-7  Learning what is normal
 **Looks like:** creating a source on first use, guessing the id field, working

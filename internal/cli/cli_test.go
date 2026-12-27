@@ -344,7 +344,7 @@ func TestShrunkFileIsKeptAndMarked(t *testing.T) { // belief 6
 	if out != big {
 		t.Fatalf("latest gave %d bytes", len(out))
 	}
-	w.has(e, "marked as doubtful")
+	w.has(e, "is doubtful (marked")
 	if out, _ = w.keep(0, "latest", "bank", "s/other.csv"); out != "two" {
 		t.Fatalf("a good file next to a doubtful one: %q", out)
 	}
@@ -688,4 +688,67 @@ func TestOnlineOnlyFileSaysWhatToDo(t *testing.T) {
 	if other := errors.New("x"); onlineOnly(other) != other || onlineOnly(nil) != nil {
 		t.Fatal("other errors stay as they are")
 	}
+}
+
+// What stands in the place of a login is no login, in text and in JSON alike; what may be one still is.
+func TestNoLoginAfterAll(t *testing.T) { // INV-17
+	w := newWorld(t)
+	w.set("31d")
+	for i, l := range []string{
+		"password: changeme", "password: CHANGE_ME", "password: ********", "token: ••••••••••••", "token: xxxxxxxx...", "token: sk-xxxxxxxxxxxx",
+		"secret: REDACTED", "secret: [redacted]", "password: required,", "token: q3_cross_pane_collaboration", "token: next-page-cursor",
+	} {
+		w.keep(0, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/%d.md", i), l+"\n"))
+		name, v, _ := strings.Cut(l, ": ")
+		w.keep(0, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/%d.json", i), fmt.Sprintf(`{%q:%q,"headers":[{"name":%q,"value":%q}]}`, name, v, name, v)))
+	}
+	w.keep(0, "put", "bank", "--covers", "none", w.write("in/code.json", `{"token":"${API_TOKEN}","password":"<your password>","secret":"{{ vault.secret }}","api_key":"your_key_here"}`))
+	for i, l := range []string{
+		"pass" + "word: correct-horse-battery-staple", "secret: q3_cross_pane_collaboration", // words can be a password
+		"tok" + "en: Zq_16C7e42F292c6912E7710c838347Ae", "tok" + "en: a8f3k2_q9x7m1", "tok" + "en: 123e4567-e89b-12d3-a456-426614174000",
+		"pass" + "word: changeme2026!", "pass" + "word: redacted-Zx81pq", "tok" + "en: sk-xxxx9fQ2", "tok" + "en: abcdefghijklmnop",
+	} {
+		w.keep(1, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/real%d.md", i), l+"\n"))
+		name, v, _ := strings.Cut(l, ": ")
+		w.keep(1, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/real%d.json", i), fmt.Sprintf(`{%q:%q}`, name, v)))
+	}
+}
+
+// A login in a header: its scheme, or a short cookie before it, does not hide it.
+func TestLoginInAHeader(t *testing.T) { // INV-17
+	w := newWorld(t)
+	w.set("31d")
+	v := strings.Repeat("Zq7", 8) // made up
+	put := func(want int, i int, body string) {
+		t.Helper()
+		_, e := w.keep(want, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/%d-%d", want, i), body))
+		if strings.Contains(e, v) {
+			t.Fatalf("the value was printed: %s", e)
+		}
+	}
+	for i, l := range []string{
+		"Authorization: Bearer " + v, "authorization: bearer " + v, "> Authorization: Bearer " + v, "Authorization: Basic " + v + "==", "Authorization: token " + v,
+		`"Authorization": "Bearer ` + v + `",`, "Proxy-Authorization: Basic " + v, "x-api-key: " + v, "> x-api-key: " + v, "Cookie: a=1; sid=" + v, "> cookie: sid=" + v,
+		"< Set-Cookie: s=" + v + "; Path=/",
+	} {
+		put(1, i, "GET / HTTP/1.1\n"+l+"\n")
+	}
+	put(1, 90, `{"headers":{"Authorization":"Bearer `+v+`"}}`)
+	for i, l := range []string{
+		"Authorization: Bearer authentication is what most services use.", "Authorization: Bearer <access token>", "Authorization: Bearer ${ACCESS_TOKEN}",
+		"Authorization: Bearer $ACCESS_TOKEN", "Authorization: Bearer YOUR_ACCESS_TOKEN", "Authorization: Bearer xxxxxxxxxxxxxxxx", "Authorization: Bearer [REDACTED]",
+		`"Authorization": f"Bearer {access_token}",`, `"Authorization": "Bearer {access_token}"`, `'Authorization': 'Bearer ' + accessToken,`, "Authorization: Bearer",
+		"The header Authorization: Bearer " + "carries the token.", "Cookie: a small file that a site leaves behind; see page=12",
+		"> Authorization: a quoted remark about it", "Authorization: Basic ESTA/visa-waiver", "authorization: basic 2026-03-01", "Authorization: Bearer (JWT-based)",
+		"Authorization: Bearer eyJhbGci...", "Cookie: used for x; duration=13 months; purpose=analytics", "Cookie: a=b; expires=2026-12-31",
+	} {
+		put(0, i, "# how it works\n"+l+"\n")
+	}
+	for i, l := range []string{ // in JSON a value is a value, not prose
+		`{"authorization":"Bearer correcthorsebattery"}`, `{"name":"Authorization","value":"Bearer abcdefghijklmnop"}`, `{"password":"your_real_pw_99"}`,
+		`{"password":"${not a placeholder}hunter2"}`, `{"Authorization":"ApiKey ` + v + `"}`,
+	} {
+		put(1, 200+i, l)
+	}
+	put(0, 90, `{"headers":{"Authorization":"Bearer <access token>","X":1},"more":[{"authorization":"Bearer {access_token}"}]}`)
 }

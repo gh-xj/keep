@@ -131,3 +131,130 @@ func TestPutFromStandardInput(t *testing.T) { // INV-17, INV-28
 		t.Fatalf("something was stored: %d", len(left))
 	}
 }
+
+// kept stores one file and gives the line to cite it, and its hash.
+func (w *world) kept() (line, sum string) {
+	w.Helper()
+	w.papers()
+	out, _ := w.keep(0, "put", "work", "--refs", w.write("in/a.txt", "one"))
+	line = strings.TrimSpace(strings.SplitAfterN(out, "\n", 2)[1])
+	_, sum, _ = strings.Cut(line, "sha256:")
+	return line, sum
+}
+
+func TestRefsAsPeopleWriteThem(t *testing.T) { // INV-20
+	w := newWorld(t)
+	line, sum := w.kept()
+	out, _ := w.keep(0, "check", "--refs-in", w.write("r.md", "as keep:work/old says, "+line+"\n"+
+		"("+line+"), \""+line+"\"。"+line+"…\n"))
+	w.has(out, "references: 4,")
+	// How to write one is not one: nothing is opened for it, and that is said.
+	out, e := w.keep(0, "check", "--refs-in", w.write("how.md", line+"\nkeep:work/... sha256:"+sum+"\n"+
+		"keep:work/dir/<name> sha256:"+sum+"\nkeep:work/… sha256:"+sum+"\nkeep:work/a.txt sha256:<hash>\nkeep:work/a.txt sha256:…\n"))
+	w.has(out, "references: 1,")
+	w.has(e, "written as an example")
+	// A hash that is cut short or mistyped cannot be verified; it must not pass unseen.
+	for _, cut := range []string{sum[:12], sum[:8] + "…", strings.ToUpper(sum), sum + "xyz"} {
+		out, _ = w.keep(1, "check", "--refs-in", w.write("cut.md", line+"\nkeep:work/a.txt sha256:"+cut+"\n"))
+		w.has(out, "cut.md:2: keep:work/... sha256:")
+		w.has(out, "references: 2, of which 1 do not hold")
+	}
+	w.has(first(w.keep(0, "check", "--refs-in", w.write("it.md", "_"+line+"_\n"))), "references: 1,")
+}
+
+func TestRefsInManyTexts(t *testing.T) { // INV-20
+	w := newWorld(t)
+	line, _ := w.kept()
+	bad := "keep:work/a.txt sha256:" + strings.Repeat("0", 16)
+	w.write("rep/1.md", line+"\n")
+	w.write("rep/sub/2.md", line+"\n")
+	w.write("rep/no-citation.md", "nothing here\n")
+	w.write("rep/.hidden/3.md", bad+"\n")
+	w.write("rep/pic.bin", "\x00"+bad+"\n")
+	out, said := w.keep(0, "check", "--refs-in", w.p("rep"))
+	w.has(said, "hold no reference: 2") // nobody should take them for checked
+	w.has(out, "1.md: ok")
+	w.has(out, "2.md: ok")
+	if strings.Contains(out, "no-citation") || strings.Contains(out, "3.md") || strings.Contains(out, "pic.bin") {
+		t.Fatal(out)
+	}
+	w.has(first(w.keep(1, "check", "--refs-in", w.write("none/x.md", "nothing")[:len(w.p("none"))])), "holds no reference")
+
+	// What the shell makes of --refs-in *.md: one after the flag, the others bare.
+	a, b := w.write("a.md", line), w.write("b.md", bad)
+	out, _ = w.keep(4, "check", "--refs-in", a, w.p("missing.md"), b)
+	w.has(out, "a.md: ok")
+	w.has(out, "b.md: references: 1, of which 1 do not hold")
+	_, e := w.keep(2, "check", "work", "--refs-in", a)
+	w.has(e, "leave out the source")
+
+	out, _ = w.piped(0, line+"\n", "check", "--refs-in", "-")
+	w.has(out, "standard input: ok; references: 1,")
+
+	out, _ = w.keep(1, "check", "--json", "--refs-in", a, "--refs-in", b)
+	l := strings.Split(strings.TrimSpace(out), "\n")
+	if len(l) != 2 {
+		t.Fatal(out)
+	}
+	w.has(l[0], `"references":1,"bad":0,"older":0,"pointed":0,"examples":0,`)
+	w.has(l[0], `"line":1,"source":"work","sha256":"`)
+	w.has(l[1], `"bad":1,`)
+	w.has(l[1], `"problem":"nothing that is kept has that hash"`)
+	if strings.Contains(out, "a.txt") {
+		t.Fatalf("INV-15: a name is printed: %s", out)
+	}
+}
+
+// A name can look like a blank, or hold what looks like a mention. What is kept decides.
+func TestRefsWithOddNames(t *testing.T) { // INV-20
+	w := newWorld(t)
+	good, _ := w.kept()
+	out, _ := w.keep(0, "put", "work", "--under", "<draft>", "--refs", w.write("in/a.md", "draft"))
+	draft := strings.TrimSpace(strings.SplitAfterN(out, "\n", 2)[1])
+	out, _ = w.keep(0, "put", "work", "--under", "see keep:work", "--refs", w.write("in/b.md", "inner"))
+	inner := strings.TrimSpace(strings.SplitAfterN(out, "\n", 2)[1])
+	w.has(first(w.keep(0, "check", "--refs-in", w.write("r.md", good+"\n"+draft+"\n"+inner+"\n"))), "references: 3,")
+	wrong := draft[:len(draft)-16] + strings.Repeat("0", 16)
+	w.has(first(w.keep(1, "check", "--refs-in", w.write("r.md", good+"\n"+wrong+"\n"))), "references: 2, of which 1 do not hold")
+	w.has(first(w.keep(1, "check", "--refs-in", w.write("r.md", good+"\nkeep:work/a.txt sha256:abc\n"))), "of which 1 do not hold")
+	w.keep(1, "check", "--refs-in", w.write("r.md", "keep:work/<name> sha256:"+strings.Repeat("0", 16))) // only an example: no reference
+
+	w.chat()
+	at := "2026-12-26T19:00:00Z"
+	w.keep(0, "declare", "mail", "--what", "m", "--who", "x", "--kind", "rows", "--every", "none", "--quiet", "none", "--id", "id", "--time", "ts")
+	out, _ = w.keep(0, "put", "mail", "--refs", w.write("in/in.jsonl", `{"id":"<abc-def>","ts":"`+at+`"}`+"\n"))
+	row := strings.TrimSpace(strings.SplitAfterN(out, "\n", 2)[1])
+	w.has(first(w.keep(0, "check", "--refs-in", w.write("r.md", row))), "references: 1,")
+}
+
+// In a damaged source, a name with a blank that is not found may be what was lost: no example then.
+func TestOddNamesInADamagedSource(t *testing.T) { // INV-20
+	for name, harm := range map[string]struct {
+		code int
+		do   func(w *world)
+	}{
+		"arrival gone":      {1, func(w *world) { _ = os.Rename(w.p("root/work/arrivals/000002"), w.p("away")) }},
+		"record unreadable": {1, func(w *world) { _ = os.Rename(w.p("root/work/arrivals/000002/record.json"), w.p("away")) }},
+		"source gone":       {4, func(w *world) { _ = os.Rename(w.p("root/work"), w.p("away")) }},
+		"row file changed": {1, func(w *world) {
+			p := w.p("root/mail/arrivals/000001/files/in.jsonl")
+			_ = os.Chmod(p, 0o600)
+			_ = os.WriteFile(p, []byte("{}\n"), 0o600)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.kept()
+			line := func(out, _ string) string { return strings.TrimSpace(strings.SplitAfterN(out, "\n", 2)[1]) }
+			w.keep(0, "declare", "other", "--what", "m", "--who", "x", "--kind", "files", "--every", "none")
+			good := line(w.keep(0, "put", "other", "--refs", w.write("in/g", "good")))
+			draft := line(w.keep(0, "put", "work", "--under", "<draft>", "--refs", w.write("in/a.md", "draft")))
+			w.keep(0, "declare", "mail", "--what", "m", "--who", "x", "--kind", "rows", "--every", "none", "--quiet", "none", "--id", "id", "--time", "ts")
+			row := line(w.keep(0, "put", "mail", "--refs", w.write("in/in.jsonl", `{"id":"<abc-def>","ts":"2026-12-26T19:00:00Z"}`+"\n")))
+			text := w.write("r.md", good+"\n"+draft+"\n"+row+"\n")
+			w.keep(0, "check", "--refs-in", text)
+			harm.do(w)
+			w.has(first(w.keep(harm.code, "check", "--refs-in", text)), "do not hold")
+		})
+	}
+}

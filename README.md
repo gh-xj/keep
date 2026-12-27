@@ -46,20 +46,29 @@ A file that is too large to keep, or a temporary one, can be pointed at instead:
 can be made again" --refs disk.img` writes down where it is and its hash, and no bytes. `check` says when it is gone;
 `keep` cannot bring it back.
 
-Fetching is not its work: whatever fetches hands the files over.
+Fetching is not its work: whatever fetches hands the files over. What a command prints can be handed over with
+the command line and how it ended, so that a failure is not taken for an answer:
 
-## The five commands
+```sh
+keep run evidence --name rows.csv --refs -- sqlite3 -csv my.db 'select * from fee'    # exit 3: it failed, and is kept
+keep diff evidence rows.csv                                                          # what changed since the last time
+keep check --refs-in reports/                                                        # every citation in a folder of texts
+```
+
+## The seven commands
 
 | | |
 | --- | --- |
 | `declare` | name a source: what it is, who brings it, how often |
 | `put` | hand over files or rows (JSON Lines); what is there already is not stored twice |
+| `run` | run a command you give it and store what it printed, with the command line and how it ended |
 | `latest` | get something back: a file, a row by its id, or whatever a cited line points to |
-| `ls` | one line per source |
+| `diff` | what differs: two cited lines, or the newest version of a name and the one before it |
+| `ls` | one line per source; `--arrivals`: one line for each time something came |
 | `check` | what is missing, late, damaged or shrunk |
 
-`ls`, `check`, `latest` and `put` take `--json`. Exit codes: 0 fine, 1 refused or a problem, 2 not understood,
-3 stored but marked, 4 could not be done or looked up.
+`ls`, `check`, `latest`, `put` and `run` take `--json`. Exit codes: 0 fine, 1 refused or a problem (`diff`: they differ),
+2 not understood, 3 stored but marked (`run`: the command failed), 4 could not be done or looked up.
 
 ## Why not one of these
 
@@ -83,7 +92,8 @@ should have come did not.
 - What it stores is **plain text on your disk**, with the path a file came from and the name of your machine
   beside it. Encrypt the disk.
 - It refuses files with fields that look like a login (`password`, `access_token` and the like). That lowers the
-  risk and proves nothing.
+  risk and proves nothing. When it is wrong about a value, `--not-a-login FIELD=WHY` lets that field through once,
+  and every `check` shows that it was.
 - Windows does not work. That a disk is not attached, rather than a folder gone, is only recognised under
   `/Volumes` on macOS.
 - By default the data is in `~/.local/share/keep/<source>` and the list of sources in

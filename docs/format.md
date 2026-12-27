@@ -95,6 +95,11 @@ in, says so), `folders` (files: the folders handed over, also empty ones),
 `shrunk`), `sums` (hash of `SHA256SUMS`),
 `previous` (hash of the record before it).
 
+`not_a_login` is there only when `put --not-a-login FIELD=WHY` let a listed field through
+the door: one `{field, why}` each, never the value. The files were stored with that value
+in them. `check` shows it as a note at every run, also for a void arrival. Older programs
+pass over it.
+
 Since 0.3.0 it also says where things came from, because nobody can find that out
 later: `format` (1), `program` (name and version), `machine`, `by` (`--by`,
 `$KEEP_BY`), `notes` (`--note key=value`; use `from` for an
@@ -110,6 +115,20 @@ hashes of two cannot be joined.
 
 `looks` is there only after `--saw`: for each part (`of`; left out: the whole source)
 how many names were `seen`.
+
+## A command's output
+
+`keep run` stores what a command printed: its standard output as the name given, its
+standard error as that name with `.stderr`, only when it is not empty (so `latest` of
+`NAME.stderr` gives the last one there was, which may be older than `NAME`). `record.json`
+then has `run`: `command` (the program and its arguments, as they were; no shell, folder or
+environment), `exit` (-1 when a signal ended it), `signal`, `timed_out`, `stopped` (keep was told to stop
+by that signal, and passed it on), `start` and `end`. A run failed when `exit` is not 0, or there is one of
+`signal`, `timed_out` and `stopped`. Its arrival is
+`partial`, so it is no look and fills no period, and readers pass over its files where an
+earlier version is from no failed run, until `explained` names the arrival. Its references
+open like any other. A program older than 0.5.0 knows it only as `partial`, and gives the
+failed output as the newest. Output of a run is never marked for being small, and may be empty.
 
 ## Pointers: what was not kept
 
@@ -249,7 +268,8 @@ copy is gone.
   hand it over as `failed`. What must ring alone is a source of its own.
 - `every` is about now: a long time without a look rings until the next look. What
   the source dropped meanwhile shows only as a hole.
-- An arrival in which every file is empty is refused: a broken collector looks
+- An arrival in which every file is empty is refused, but for that of `run`, which
+  has how the command ended: a broken collector looks
   like that. A look that found nothing is said with `--nothing`.
 - A source that has ended gets `every: none` and, for rows, `quiet: none`, with
   their `changed` lines. Nothing is removed.
@@ -335,17 +355,36 @@ last moment; without `to` it still goes on), `arrival` and `count`:
 A code keeps its meaning too. A new kind of problem gets a new one, so treat one you do
 not know as a problem.
 
+`check --refs-in --json` prints one object per text instead: `file`, `references`, `bad`,
+`older`, `pointed`, `examples` (lines that only show how to write one), `error` (only when
+the text could not be read) and `refs`, each with `line`, `source`, `sha256`, `ok`, `older`,
+`pointed`, `failed_command` (what a command printed that failed) and, when it does not hold,
+`problem`. No name of a kept file is in it.
+
+Whatever else takes `--json` and cannot answer prints one object with `error`, the text that
+is also on standard error; the exit code says which kind it is.
+
+`ls SOURCE --arrivals --json` prints one object per arrival, oldest first: `source`,
+`arrival`, `put`, `taken`, `handed`, `kept`, `new_versions`, and only where there is
+something to say `by`, `covers`, `failed` (how many parts), `partial`, `marked`,
+`explained`, `void`, `nothing`, `only_pointers`, `pointers` (how many),
+`run` (how the command ended, without its command line), `not_a_login`. No name of a file.
+
 Exit codes, of every command:
 
 - 0: fine. For `ls` also when there are problems: it lists, `check` judges.
-- 1: `check`: every source was looked at, and there is a problem. `put`: refused,
-  nothing was stored. `latest`: do not use what you got.
+- 1: `check`: every source was looked at, and there is a problem. `put`, `run`: refused,
+  nothing was stored. `latest`: do not use what you got. `diff`: the two were
+  compared and differ.
 - 2: the call was not understood; nothing was done.
-- 3: `put`: stored whole, but marked.
+- 3: `put`: stored whole, but marked. `run`: stored, but look at it: the command failed,
+  or the arrival is marked.
 - 4: it could not be done or looked up at all: no such source, object, row, folder or
-  hash, no source declared yet, no `--saw` yet for `--gone`, or the list, a
+  hash, no source declared yet, no `--saw` yet for `--gone`, only one version or a
+  damaged file for `diff`, or the list, a
   declaration, a folder, a disk or a text to check that cannot be read.
-  `put` stored nothing, and what was handed over is not the reason. `check` gives it
+  `put` stored nothing, and what was handed over is not the reason; `run` also when the
+  command could not be started. `check` gives it
   when one source or more could not be looked at; it still looked at the others and
   names every problem. A disk that is not attached is such a source: a 1 would say
   that somebody looked at what is on it.

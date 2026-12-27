@@ -10,9 +10,14 @@ cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test)
 
 ## Where things are
 
-- `internal/cli/cli.go`: five verbs, all output, exit codes (0 fine, 1 refused or
+- `internal/cli/cli.go`: the verbs, all output but that of `run` and `diff`, exit codes (0 fine, 1 refused or
   a problem, 2 not understood, 3 stored but marked, 4 could not be done or looked up).
 - `internal/cli/json.go`: `--json` of `ls` and `check`; its names are a contract.
+- `internal/cli/diff.go`, `internal/store/diff.go`: `diff`, the line diff and its limits.
+- `internal/cli/run.go`, `internal/store/run.go`: `run`, a command and what it printed.
+- `internal/cli/arrivals.go`, `internal/store/history.go`: `ls SOURCE --arrivals`.
+- `internal/cli/table.go`: columns, also with Chinese letters.
+- `internal/cli/refs.go`: `check --refs-in`, many texts and their references.
 - `internal/store/source.go`: `source.yaml`, the list of sources, `declare`.
 - `internal/store/put.go`: one arrival, from files handed over to one rename.
 - `internal/store/list.go`: `put --list`, files that each have their own address.
