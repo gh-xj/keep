@@ -34,4 +34,5 @@ cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test)
 ## Verify
 
 `task ci` (about 20 s, parts run side by side). Commit only when it exits 0.
-Private repository: do not push, publish or create a remote without xj.
+Private repository. The window `keep` pushes each release with its tag, never by
+force (xj, 2026-12-26); making it public needs xj.
