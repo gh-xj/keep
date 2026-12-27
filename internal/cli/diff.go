@@ -44,8 +44,13 @@ func (c *diffCmd) Run(g *cli) error {
 	if d.Left > 0 {
 		fmt.Fprintf(g.err, "%s: %d kept lines are not JSON and were left out\n", c.Source, d.Left)
 	}
+	if d.Same != nil {
+		_, err = fmt.Fprintf(g.out, "the same: %s\n", d.Same)
+		return err
+	}
 	if !d.ByID && d.Old.Sum() == d.New.Sum() {
-		return nil
+		_, err = fmt.Fprintln(g.out, "the same")
+		return err
 	}
 	g.code = exitProblem // different
 	out := &strings.Builder{}
@@ -62,6 +67,15 @@ func (c *diffCmd) Run(g *cli) error {
 				fmt.Fprintf(out, "-%s\n", r.Old)
 			}
 			fmt.Fprintf(out, "+%s\n", r.New)
+		}
+	case d.Old.Empty() || d.New.Empty():
+		small := &strings.Builder{}
+		if !d.Old.Over && !d.New.Over && !binary(d.Old.Data) && !binary(d.New.Data) && unified(small, d.Old.Data, d.New.Data) {
+			out.WriteString(small.String())
+		} else if d.Old.Empty() {
+			out.WriteString("the first one is empty, the second is not\n")
+		} else {
+			out.WriteString("the second one is empty, the first is not\n")
 		}
 	case binary(d.Old.Data) || binary(d.New.Data):
 		out.WriteString("binary content differs\n")

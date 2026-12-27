@@ -254,6 +254,11 @@ Declare it once, with your own words for the capitals, then put again:
 files is an export, a statement or a folder that comes again from time to time; rows is something that keeps growing, one JSON object per line. Lengths of time look like 30h, 1d or 31d; none if nothing is expected.`, e.Name, e.Known, e.Name, e.Name)
 }
 
+// Short is for whoever only wanted to read.
+func (e ErrUndeclared) Short() string {
+	return fmt.Sprintf("no source is called %q. Known: %s", e.Name, e.Known)
+}
+
 // Open reads the declaration of one source.
 func (h *Home) Open(name string) (s *Source, err error) {
 	defer func() {

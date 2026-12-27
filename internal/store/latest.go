@@ -116,10 +116,10 @@ type Latest struct {
 	List           []Entry
 	Newest         int // the newest arrival; give it to Since next time
 	Objects, Items int
-	Left           int // lines that are not JSON, which a reader cannot use
-	Pointed        int // files that are only pointed at
-	Failed         int // files that were printed by a command that failed, and there is nothing better
-	Passed         int // files whose newest version is doubtful, so an older one was given
+	Left           int      // lines that are not JSON, which a reader cannot use
+	Pointed        int      // files that are only pointed at
+	Failed         []string // files that were printed by a command that failed, and there is nothing better
+	Passed         int      // files whose newest version is doubtful, so an older one was given
 }
 
 // Latest gives the current state of a source: one object to w, everything into an empty folder,
@@ -255,7 +255,7 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				continue
 			}
 			if came.Run.Failed() {
-				l.Failed++
+				l.Failed = append(l.Failed, fmt.Sprintf("(%s): %s", came.Run.How(), path))
 			}
 			if list {
 				l.List = append(l.List, s.entry(came, path, m.SHA256))
@@ -325,7 +325,7 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 		}
 	}
 	if o.Object != "" && !found {
-		return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is", s.Name, o.Object, s.Name)}
+		return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is%s", s.Name, o.Object, s.Name, s.alike(all, o.Object))}
 	}
 	return l, nil
 }
@@ -405,4 +405,51 @@ func currentRows(past []reading) (out []row, left int) {
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].at.Before(out[j].at) })
 	return out, len(broken)
+}
+
+// alike names what has the same last name in another folder: ledger/W-0090/ was asked for, and there
+// is finance/W-0090/. It knows nothing about what a name means.
+func (s *Source) alike(all []*arrival, asked string) string {
+	last := func(p string) string { return p[strings.LastIndexByte(p, '/')+1:] }
+	name, folder := strings.CutSuffix(asked, "/")
+	if name = last(name); name == "" {
+		return ""
+	}
+	paths := objects(all)
+	if s.Kind == Files {
+		seen := map[string]bool{}
+		for p := range s.current(all) {
+			seen[p] = true
+		}
+		for _, p := range pointers(all) {
+			seen[p.Path] = true
+		}
+		paths = slices.Sorted(maps.Keys(seen))
+	}
+	in := map[string]int{}
+	for _, p := range paths {
+		if last(p) == name && !folder {
+			in[p]++
+		}
+		for i := strings.LastIndexByte(p, '/'); i > 0; i = strings.LastIndexByte(p[:i], '/') {
+			if last(p[:i]) == name {
+				in[p[:i+1]]++
+			}
+		}
+	}
+	var out []string
+	for _, p := range slices.Sorted(maps.Keys(in)) {
+		if strings.HasSuffix(p, "/") {
+			p += fmt.Sprintf(" (%d files)", in[p])
+		}
+		out = append(out, p)
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	more := ""
+	if n := len(out) - 5; n > 0 {
+		out, more = out[:5], fmt.Sprintf(" and %d more", n)
+	}
+	return "; under the same last name there is: " + strings.Join(out, ", ") + more
 }

@@ -18,7 +18,7 @@ func TestCiteAndOpen(t *testing.T) { // INV-20
 	w := newWorld(t)
 	w.papers()
 	out, _ := w.keep(0, "put", "work", "--under", "trip/visa", "--refs", w.write("in/page 1.html", "first"), w.write("in/table.csv", "a,b\n"))
-	refs := strings.Split(strings.TrimSpace(out), "\n")[1:]
+	refs := strings.Split(strings.TrimSpace(out), "\n")
 	if len(refs) != 2 {
 		t.Fatalf("want two references: %q", out)
 	}
@@ -68,7 +68,7 @@ func TestCiteARow(t *testing.T) { // INV-20
 	w.keep(0, "put", "chat", w.write("in/a#b.jsonl", msg(1, "2026-12-26T19:00:00Z", "one")+msg(2, "2026-12-26T19:01:00Z", "two")))
 	// the same row with its keys in another order is kept already; the reference is to the line that is kept
 	out, _ := w.keep(0, "put", "chat", "--refs", w.write("in/a#b.jsonl", msg(2, "2026-12-26T19:01:00Z", "two")))
-	ref := strings.Split(strings.TrimSpace(out), "\n")[1]
+	ref := strings.Split(strings.TrimSpace(out), "\n")[0]
 	w.has(ref, "keep:chat/a#b#2,")
 	if got, _ := w.keep(0, "latest", ref); got != msg(2, "2026-12-26T19:01:00Z", "two") {
 		t.Fatalf("got %q", got)
@@ -173,14 +173,14 @@ func TestCiteWhatWasThereFirst(t *testing.T) { // INV-20
 			args = append(args, w.p("in/"+f))
 		}
 		out, e := w.keep(0, args...)
-		return strings.Split(strings.TrimSpace(out), "\n")[1:], e
+		return strings.Split(strings.TrimSpace(out), "\n"), e
 	}
 	w.write("in/letter.eml", "dear")
 	w.write("in/copy.eml", "dear")
 	w.write("in/new.eml", "other")
 	w.write("in/empty", "")
 	one, e := put("a", "letter.eml", "new.eml", "empty")
-	if strings.Contains(e, "already") {
+	if strings.Contains(e, "another name") {
 		t.Fatal(e)
 	}
 	w.write("in/new.eml", "news")

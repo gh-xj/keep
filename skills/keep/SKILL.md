@@ -8,7 +8,7 @@ description: Use when a conclusion rests on something from outside (a web page, 
 A conclusion is worth what it rests on. `keep` holds that, and gives a line that opens it
 again. It knows nothing of tasks, trackers or reports; the folder and the line are yours.
 
-Needs `keep --version` 0.5.0 or later. The examples use a source called `notes`; `keep ls` shows yours.
+Needs `keep --version` 0.5.1 or later. The examples use a source called `notes`; `keep ls` shows yours.
 
 ## Before you fetch
 
@@ -55,8 +55,11 @@ record. Pass on to other agents the conclusion and the line, not a retelling.
     keep run notes --under visa/fees --name hits.json --refs -- sqlite3 -json fees.db 'select * from fee'
 
 It stores the output as `hits.json`, what went to standard error, if anything, as `hits.json.stderr`, and with
-them the command line and how it ended. A pipe into `keep put` cannot see that the command failed; this can.
+them the command line and how it ended. A pipe into `keep put` cannot see an exit
+code that is not 0, or that nothing came but an error; this can. It cannot see a wrong question or an empty
+result: the answer says how many lines came and shows the start of standard error, so read the result once.
 
+- What printed nothing gets no line to cite.
 - There is no shell: for a pipe write `-- bash -o pipefail -c 'a | b'`. Without `pipefail` a failure
   of `a` is not seen; with it, `... | head` counts as failed when `head` stops first, so leave it out there.
 - Exit 3: **the command failed, and its output is stored all the same**. The answer says with
@@ -101,7 +104,7 @@ Without `--refs` you get the row or the file itself.
     keep check --refs-in report.md              # does every citation in it hold?
     keep check --refs-in reports/               # all in a folder, but for those that cite nothing (it says how many); or reports/*.md
 
-Exit 0: every line holds. It says so when a newer version came in since, or when what is
+Exit 0: every line that has a hash holds; a name without one is only pointed out ("without a hash, on line 4"). It says so when a newer version came in since, or when what is
 cited was printed by a command that failed; neither fails the check. With `--json` they are counted
 (`older`) and named line by line. It cannot tell whether the original supports what you wrote; read that yourself.
 
@@ -115,5 +118,5 @@ cited was printed by a command that failed; neither fails the check. With `--jso
 
 0 fine; 1 refused and nothing stored, or a problem found, or `diff` found a difference; 2 not
 understood; 3 stored, but look at it: marked, or the command of `run` failed; 4 could not be
-done or looked up at all: no such source, file or folder, only one version for `diff`, or a
+done or looked up at all: no such source, file or folder, only one version, seen once, for `diff`, or a
 disk that is not attached. "Holds nothing" above is such a 4.

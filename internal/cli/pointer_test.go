@@ -11,9 +11,9 @@ func TestPointer(t *testing.T) { // INV-29
 	w.papers()
 	big := w.write("out/raw/a.img", "large a")
 	w.write("out/raw/b.img", "large b")
-	out, _ := w.keep(0, "put", "work", "--under", "x", "--refs", "--pointer", "too large", "--until", "2027-01-31", w.p("out/raw"))
-	refs := strings.Split(strings.TrimSpace(out), "\n")[1:]
-	w.has(out, "the bytes are not kept: 2 files")
+	out, said := w.keep(0, "put", "work", "--under", "x", "--refs", "--pointer", "too large", "--until", "2027-01-31", w.p("out/raw"))
+	refs := strings.Split(strings.TrimSpace(out), "\n")
+	w.has(said, "the bytes are not kept: 2 files")
 	w.has(refs[0], "keep:work/x/raw/a.img sha256:")
 	if n, _ := os.ReadDir(w.p("root/work/arrivals/000001/files")); len(n) != 0 {
 		t.Fatal("bytes were kept")
@@ -81,7 +81,7 @@ func TestPointerSettled(t *testing.T) { // INV-29
 	w.keep(2, "put", "work", "--pointer", "x", "--name", "y", "-")
 	w.keep(2, "put", "work", "--pointer", "x", "--list", w.write("list", f+"\thttps://example.org\n"))
 	out, _ := w.keep(0, "put", "work", "--pointer", "x", "--refs", f)
-	ref := strings.Split(out, "\n")[1]
+	ref := strings.Split(out, "\n")[0]
 	out, _ = w.keep(0, "latest", ref, "--json")
 	w.has(out, "only_pointer_to")
 	i, _ := os.Stat(f) // other bytes, same size and time: only reading tells

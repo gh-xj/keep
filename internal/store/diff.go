@@ -10,6 +10,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 )
 
 // DiffMax is the most of one file that is held in memory to be compared line by line.
@@ -39,6 +40,9 @@ func (s *Side) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// Empty says that there is not one byte.
+func (s *Side) Empty() bool { return !s.Over && len(s.Data) == 0 }
+
 func (s *Side) Sum() string {
 	if s.sum == nil {
 		s.sum = sha256.New()
@@ -57,8 +61,9 @@ type Diff struct {
 	Old, New Side
 	ByID     bool
 	Rows     []RowChange
-	Passed   bool // the newest version of the file is marked as doubtful, so it is not one of the two
-	Left     int  // lines that are not JSON, which a reader cannot use
+	Passed   bool  // the newest version of the file is marked as doubtful, so it is not one of the two
+	Same     *Seen // there is only one version, and it came more than once
+	Left     int   // lines that are not JSON, which a reader cannot use
 }
 
 // DiffRefs gets the bytes that two references stand for.
@@ -116,8 +121,32 @@ func (s *Source) nothing(name string) error {
 	return fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is", s.Name, name, s.Name)
 }
 
-func (s *Source) single(name string) error {
-	return fmt.Errorf("%s: there is only one version of %q, so there is nothing to compare it with", s.Name, name)
+// Seen says how often one version was read, and when.
+type Seen struct {
+	Times       int
+	First, Last time.Time
+}
+
+func (x Seen) String() string {
+	return fmt.Sprintf("seen %d times, first %s, last %s", x.Times, x.First.Format(Printed), x.Last.Format(Printed))
+}
+
+// once answers when there is only one version: read again and unchanged is an answer, read once is none.
+func (s *Source) once(name string, came []*arrival) (d Diff, err error) {
+	x := Seen{Times: len(came)}
+	for _, a := range came {
+		if t := a.Taken.In(s.Loc); x.First.IsZero() || t.Before(x.First) {
+			x.First = t
+		}
+		if t := a.Taken.In(s.Loc); t.After(x.Last) {
+			x.Last = t
+		}
+	}
+	if x.Times > 1 {
+		d.Same = &x
+		return d, nil
+	}
+	return d, fmt.Errorf("%s: there is only one version of %q, seen once, %s; hand it over again, then there is something to compare", s.Name, name, x.First.Format(Printed))
 }
 
 func (h *Home) diffFile(s *Source, all []*arrival, path string) (d Diff, err error) {
@@ -176,7 +205,24 @@ func (h *Home) diffFile(s *Source, all []*arrival, path string) (d Diff, err err
 		}
 		return d, nil
 	}
-	return d, s.single(path)
+	var came []*arrival
+	for _, a := range ordered {
+		if s.sound(a) && slices.ContainsFunc(a.Set, func(m Member) bool { return m.SHA256 == now.SHA256 }) {
+			came = append(came, a)
+		}
+	}
+	if len(came) == 0 { // only ever printed by a command that failed
+		came = append(came, now.by)
+	}
+	same, err := s.once(path, came)
+	if d.Passed {
+		what := "that was read once"
+		if same.Same != nil {
+			what = same.Same.String()
+		}
+		return Diff{}, fmt.Errorf("%s: the newest version of %q is doubtful (marked, or from a command that failed), so it is not compared; before it there is one version, %s", s.Name, path, what)
+	}
+	return same, err
 }
 
 // diffRows takes OBJECT, or OBJECT#ID for one row of it.
@@ -224,7 +270,13 @@ func (s *Source) diffRows(all []*arrival, name string) (d Diff, err error) {
 		}
 	}
 	if change == 0 {
-		return d, s.single(name)
+		var came []*arrival
+		for _, p := range past {
+			if len(p.rows) > 0 {
+				came = append(came, p.from)
+			}
+		}
+		return s.once(name, came)
 	}
 	before, _ := currentRows(past[:change])
 	now, left := currentRows(past)

@@ -19,7 +19,7 @@ func (w *world) diffSource(name string) {
 func (w *world) ref(source, name, body string) string {
 	w.Helper()
 	out, _ := w.keep(0, "put", source, "--refs", w.write("in/"+name, body))
-	return strings.Split(out, "\n")[1]
+	return strings.Split(out, "\n")[0]
 }
 
 // tree says what is on disk, so that a command can be shown to have written nothing.
@@ -51,7 +51,7 @@ func TestDiffFiles(t *testing.T) { // INV-31
 	if got, _ := w.keep(1, "diff", one, two); got != want {
 		t.Fatalf("by references:\n%s", got)
 	}
-	if got, _ := w.keep(0, "diff", two, two); got != "" {
+	if got, _ := w.keep(0, "diff", two, two); got != "the same\n" {
 		t.Fatalf("same, yet: %q", got)
 	}
 	if w.tree() != before {
@@ -142,8 +142,7 @@ func TestDiffRows(t *testing.T) { // INV-31
 	if strings.Contains(out, "three") {
 		t.Fatal(out)
 	}
-	_, e = w.keep(4, "diff", "chat", "ann#"+id(2))
-	w.has(e, "only one version")
+	w.has(first(w.keep(0, "diff", "chat", "ann#"+id(2))), "the same: seen 2 times")
 	_, e = w.keep(4, "diff", "chat", "ann#99,1")
 	w.has(e, "no row with the id")
 	w.keep(4, "diff", "chat", "bob")
@@ -201,4 +200,84 @@ func TestDiffLines(t *testing.T) { // INV-31: the lines shown turn the one into 
 			t.Fatalf("%q %q: %v", x, y, edits)
 		}
 	}
+}
+
+func TestDiffOfTheSame(t *testing.T) { // INV-31: read again and unchanged is not the same as read once
+	w := newWorld(t)
+	w.diffSource("notes")
+	w.clock("2026-12-20T20:00:00Z")
+	one := w.ref("notes", "a.txt", "same\n")
+	_, e := w.keep(4, "diff", "notes", "a.txt")
+	w.has(e, "only one version")
+	w.has(e, "seen once, 2026-12-20")
+	w.clock("2026-12-24T20:00:00Z")
+	w.keep(0, "put", "notes", w.write("in/b.txt", "other")) // not about it
+	w.keep(4, "diff", "notes", "a.txt")
+	w.clock("2026-12-26T20:00:00Z")
+	w.ref("notes", "a.txt", "same\n")
+	out, _ := w.keep(0, "diff", "notes", "a.txt")
+	w.has(out, "the same: seen 2 times, first 2026-12-20")
+	w.has(out, "last 2026-12-26")
+	w.has(first(w.keep(0, "diff", one, one)), "the same")
+
+	w.keep(3, "put", "notes", w.write("in/a.txt", "")+"", w.write("in/c.txt", "c")) // came back empty: marked
+	_, e = w.keep(4, "diff", "notes", "a.txt")
+	w.has(e, "the newest version")
+	w.has(e, "seen 2 times")
+
+	w.chat()
+	at := "2026-12-26T19:00:00Z"
+	f := w.write("in/c.jsonl", msg(1, at, "one"))
+	w.keep(0, "put", "chat", f)
+	w.keep(4, "diff", "chat", "c")
+	w.keep(0, "put", "chat", f)
+	w.has(first(w.keep(0, "diff", "chat", "c")), "the same: seen 2 times")
+}
+
+func TestDiffWithAnEmptyOne(t *testing.T) { // INV-31
+	w := newWorld(t)
+	w.diffSource("notes")
+	refs, _ := w.keep(0, "put", "notes", "--refs", w.write("in/a", ""), w.write("in/b", strings.Repeat("a line\n", 3000)))
+	l := strings.Split(strings.TrimSpace(refs[strings.Index(refs, "keep:"):]), "\n")
+	none, much := l[0], l[1]
+	out, _ := w.keep(1, "diff", none, much)
+	w.has(out, "the first one is empty, the second is not")
+	out, _ = w.keep(1, "diff", much, none)
+	w.has(out, "the second one is empty, the first is not")
+	if strings.Contains(out, "too large") {
+		t.Fatal(out)
+	}
+}
+
+func TestLatestSaysWhereItCouldBe(t *testing.T) { // INV-22
+	w := newWorld(t)
+	w.diffSource("notes")
+	w.keep(0, "put", "notes", "--under", "finance/W-0090", w.write("in/a.txt", "1"), w.write("in/b.txt", "2"))
+	_, e := w.keep(4, "latest", "notes", "ledger/W-0090/")
+	w.has(e, "holds nothing called")
+	w.has(e, "under the same last name there is: finance/W-0090/ (2 files)")
+	_, e = w.keep(4, "latest", "notes", "a.txt")
+	w.has(e, "there is: finance/W-0090/a.txt")
+	_, e = w.keep(4, "latest", "notes", "nothing/of-that/")
+	if strings.Contains(e, "there is:") {
+		t.Fatal(e)
+	}
+	_, e = w.keep(4, "latest", "nosuch", "a")
+	w.has(e, `no source is called "nosuch"`)
+	if strings.Contains(e, "declare") || strings.Contains(e, "stored") {
+		t.Fatal(e)
+	}
+	_, e = w.keep(4, "put", "nosuch", w.p("in/a.txt"))
+	w.has(e, "keep declare nosuch")
+}
+
+func TestPutRefsAreAllThatIsPrinted(t *testing.T) { // INV-28: L=$(keep put ... --refs)
+	w := newWorld(t)
+	w.diffSource("notes")
+	out, e := w.keep(0, "put", "notes", "--refs", w.write("in/a.txt", "1"))
+	if !strings.HasPrefix(out, "keep:notes/a.txt sha256:") || strings.Count(out, "\n") != 1 {
+		t.Fatalf("%q", out)
+	}
+	w.has(e, "notes: arrival 1: 1 new files")
+	w.has(first(w.keep(0, "put", "notes", w.p("in/a.txt"))), "0 new files, 1 already kept")
 }

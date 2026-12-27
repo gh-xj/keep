@@ -84,7 +84,7 @@ func TestCiteFiles(t *testing.T) { // INV-28
 	w := newWorld(t)
 	w.papers()
 	put, _ := w.keep(0, "put", "work", "--under", "f", "--refs", w.write("in/a#1.txt", "one"), w.write("in/b.txt", "two"))
-	refs := strings.SplitAfterN(put, "\n", 2)[1]
+	refs := put
 	out, _ := w.keep(0, "latest", "work", "f/", "--refs")
 	w.want(out, refs)
 	out, _ = w.keep(0, "latest", "work", "f/a#1.txt", "--refs")
@@ -137,7 +137,7 @@ func (w *world) kept() (line, sum string) {
 	w.Helper()
 	w.papers()
 	out, _ := w.keep(0, "put", "work", "--refs", w.write("in/a.txt", "one"))
-	line = strings.TrimSpace(strings.SplitAfterN(out, "\n", 2)[1])
+	line = strings.TrimSpace(out)
 	_, sum, _ = strings.Cut(line, "sha256:")
 	return line, sum
 }
@@ -210,9 +210,9 @@ func TestRefsWithOddNames(t *testing.T) { // INV-20
 	w := newWorld(t)
 	good, _ := w.kept()
 	out, _ := w.keep(0, "put", "work", "--under", "<draft>", "--refs", w.write("in/a.md", "draft"))
-	draft := strings.TrimSpace(strings.SplitAfterN(out, "\n", 2)[1])
+	draft := strings.TrimSpace(out)
 	out, _ = w.keep(0, "put", "work", "--under", "see keep:work", "--refs", w.write("in/b.md", "inner"))
-	inner := strings.TrimSpace(strings.SplitAfterN(out, "\n", 2)[1])
+	inner := strings.TrimSpace(out)
 	w.has(first(w.keep(0, "check", "--refs-in", w.write("r.md", good+"\n"+draft+"\n"+inner+"\n"))), "references: 3,")
 	wrong := draft[:len(draft)-16] + strings.Repeat("0", 16)
 	w.has(first(w.keep(1, "check", "--refs-in", w.write("r.md", good+"\n"+wrong+"\n"))), "references: 2, of which 1 do not hold")
@@ -223,7 +223,7 @@ func TestRefsWithOddNames(t *testing.T) { // INV-20
 	at := "2026-12-26T19:00:00Z"
 	w.keep(0, "declare", "mail", "--what", "m", "--who", "x", "--kind", "rows", "--every", "none", "--quiet", "none", "--id", "id", "--time", "ts")
 	out, _ = w.keep(0, "put", "mail", "--refs", w.write("in/in.jsonl", `{"id":"<abc-def>","ts":"`+at+`"}`+"\n"))
-	row := strings.TrimSpace(strings.SplitAfterN(out, "\n", 2)[1])
+	row := strings.TrimSpace(out)
 	w.has(first(w.keep(0, "check", "--refs-in", w.write("r.md", row))), "references: 1,")
 }
 
@@ -245,7 +245,7 @@ func TestOddNamesInADamagedSource(t *testing.T) { // INV-20
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			w.kept()
-			line := func(out, _ string) string { return strings.TrimSpace(strings.SplitAfterN(out, "\n", 2)[1]) }
+			line := func(out, _ string) string { return strings.TrimSpace(out) }
 			w.keep(0, "declare", "other", "--what", "m", "--who", "x", "--kind", "files", "--every", "none")
 			good := line(w.keep(0, "put", "other", "--refs", w.write("in/g", "good")))
 			draft := line(w.keep(0, "put", "work", "--under", "<draft>", "--refs", w.write("in/a.md", "draft")))
@@ -257,4 +257,102 @@ func TestOddNamesInADamagedSource(t *testing.T) { // INV-20
 			w.has(first(w.keep(harm.code, "check", "--refs-in", text)), "do not hold")
 		})
 	}
+}
+
+// firstRef gives the first line that a put --refs printed.
+func firstRef(out, _ string) string { return strings.SplitN(out, "\n", 2)[0] }
+
+// The same line gets the same answer whatever is checked with it, and name and hash belong together.
+func TestRefNameAndHashBelongTogether(t *testing.T) { // INV-20
+	w := newWorld(t)
+	file, sum := w.kept()
+	w.set("none")
+	w.keep(0, "declare", "mail", "--what", "m", "--who", "x", "--kind", "rows", "--every", "none", "--quiet", "none", "--id", "id", "--time", "ts")
+	at := `,"ts":"2026-12-26T19:00:00Z"}` + "\n"
+	in := w.write("in/box.jsonl", `{"id":"a#1","n":1`+at+`{"id":7.0,"n":2`+at)
+	w.keep(0, "put", "mail", in, w.write("in/other.jsonl", `{"id":"z","n":3`+at))
+	row := firstRef(w.keep(0, "put", "mail", "--refs", in))
+	_, h, _ := strings.Cut(row, "sha256:")
+	good := []string{file, row, "keep:mail/box#7.0 " + strings.SplitN(first(w.keep(0, "latest", "mail", "box#7", "--refs")), " ", 2)[1], strings.Replace(row, "keep:mail/", "keep:oldname/", 1), strings.Replace(file, "keep:work/", "keep:oldname/", 1), strings.Replace(row, "/box#", "/renamed#", 1), "keep:nosuch/b.txt sha256:" + sum}
+	for _, bad := range []string{
+		"keep:nosuch/x.md sha256:" + h, "keep:mail/box#0000000000000000 sha256:" + h, "keep:mail/box#7 sha256:" + h, "keep:mail/box sha256:" + h, "keep:mail/other#z sha256:" + h,
+		"keep:bank/a.txt sha256:" + sum, "keep:work/b.txt sha256:" + sum, "keep:work/a.txt sha256:" + h,
+	} {
+		w.has(first(w.keep(1, "check", "--refs-in", w.write("one.md", bad))), "of which 1 do not hold")
+		w.has(first(w.keep(1, "check", "--refs-in", w.write("all.md", strings.Join(good, "\n")+"\n"+bad+"\n"))), "references: 8, of which 1 do not hold")
+		c := program("latest", bad)
+		if b, err := c.Output(); err == nil || len(b) > 0 {
+			t.Fatalf("latest gives %q for %s", b, bad)
+		}
+	}
+	for _, g := range good {
+		w.has(first(w.keep(0, "check", "--refs-in", w.write("one.md", g))), "ok; references: 1,")
+		w.keep(0, "latest", strings.TrimSpace(g))
+	}
+	_, e := w.keep(1, "latest", "keep:mail/box#7 sha256:"+h) // to whoever asks for it, the right line
+	w.has(e, row)
+	_, e = w.keep(0, "check", "--refs-in", w.write("moved.md", good[3]+"\n"+good[5]))
+	w.has(e, `moved.md:1: note: the source it names cannot be read here; found in "mail"`)
+	w.has(e, "moved.md:2: note: its object has another name by now")
+	_, e = w.keep(0, "latest", good[3])
+	w.has(e, `found in "mail"`)
+
+	w.keep(0, "put", "mail", w.write("in/box.jsonl", `{"id":"a#1","n":9`+at)) // a row was edited
+	out, e := w.keep(0, "check", "--refs-in", w.write("one.md", row))
+	w.has(out, "older version: 1")
+	w.has(e, "a newer version")
+}
+
+// What looks like a reference and cannot be read is no silence.
+func TestRefsThatCannotBeRead(t *testing.T) { // INV-20
+	w := newWorld(t)
+	line, sum := w.kept()
+	name, _, _ := strings.Cut(line, " ")
+	wrong := strings.Repeat("0", 16)
+	for _, wrap := range []string{"\n", "\r\n", "\n  ", "\n> ", "\t", "  "} { // as an editor breaks a line: read all the same
+		w.has(first(w.keep(0, "check", "--refs-in", w.write("r.md", line+"\nas in "+name+wrap+"sha256:"+sum+" says\n"))), "ok; references: 2,")
+		w.has(first(w.keep(1, "check", "--refs-in", w.write("r.md", line+"\nas in "+name+wrap+"sha256:"+wrong+"\n"))), "r.md:2: ")
+	}
+	for _, odd := range []string{" sha-256:", " SHA256:", " sha256: ", "` `sha256:", " (sha256:", " sha256=", "\nsha-256:"} {
+		out, _ := w.keep(1, "check", "--refs-in", w.write("r.md", line+"\n"+name+odd+sum+"\n"))
+		w.has(out, "r.md:2: ")
+		w.has(out, "cannot be read")
+		w.keep(1, "check", "--refs-in", w.write("r.md", name+odd+sum+", and "+line)) // before a good one on the same line
+	}
+	w.keep(1, "check", "--refs-in", w.write("r.md", line+"\n"+name+" sha256:o"+sum[1:]+"\n")) // the letter o for a zero
+	// A name alone is no reference; it is pointed out, unless this text cites it in full or it is an example.
+	out, e := w.keep(0, "check", "--refs-in", w.write("r.md", line+"\nsee keep:evidence/x.md.\n"+name+" again, keep:work/... and keep:work/<name> and keep:work/\n| keep:bank/y | "+line+"\n"))
+	w.has(out, "ok; references: 2,")
+	w.has(e, "r.md: note: names without a hash, so not looked at, on line 2, 4")
+	w.has(first(w.keep(0, "check", "--json", "--refs-in", w.p("r.md"))), `"without_hash":[2,4]`)
+	w.write("dir/a.md", line)
+	w.write("dir/b.md", "keep:evidence/x.md")
+	w.write("away/c.md", name+" sha256:"+wrong)
+	if err := os.Symlink(w.p("away"), w.p("dir/leaf")); err != nil {
+		t.Fatal(err)
+	}
+	_, e = w.keep(0, "check", "--refs-in", w.p("dir"))
+	w.has(e, "b.md: note: names without a hash")
+	w.has(e, "leaf: note: a link to a folder, not looked into")
+}
+
+func TestRefsNamesWithBlanksAndProse(t *testing.T) { // INV-20
+	w := newWorld(t)
+	line, sum := w.kept()
+	name, _, _ := strings.Cut(line, " ")
+	for _, odd := range []string{"x ", "y\u00a0", "z\nz", "a  b.txt"} {
+		out, _ := w.keep(0, "put", "work", "--refs", w.write("in/"+odd, "text of "+odd))
+		w.has(first(w.keep(0, "check", "--refs-in", w.write("r.md", out))), "ok; references: 1,")
+		w.has(first(w.keep(0, "latest", strings.TrimSpace(out))), "text of ")
+	}
+	other := strings.Repeat("12ab", 4)
+	for _, prose := range []string{
+		"In " + name + " the checksum (sha256 " + other + ") is of something else.", "see " + name + " for the details\nsha256:" + other,
+	} {
+		w.has(first(w.keep(0, "check", "--refs-in", w.write("r.md", line+"\n"+prose+"\n"))), "ok; references: 1,")
+	}
+	w.keep(1, "check", "--refs-in", w.write("r.md", line+"\n"+name+" (sha256 "+sum+")"))
+	w.keep(0, "put", "work", w.write("in/ch 1.txt", "chapter"))
+	out, _ := w.keep(0, "latest", "work", "ch 1.txt", "--refs")
+	w.has(first(w.keep(0, "check", "--refs-in", w.write("r.md", "as in "+strings.Replace(out, " sha256", "\nsha256", 1)))), "ok; references: 1,")
 }

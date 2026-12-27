@@ -18,7 +18,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.5.0"
+var version = "0.5.1"
 
 const (
 	exitOK = iota
@@ -175,8 +175,12 @@ func (c *putCmd) Run(g *cli) error {
 	if c.JSON {
 		return errors.Join(err, g.json(map[string]any{"source": r.Source, "arrival": arrival, "dry_run": c.DryRun, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "only_pointers": r.Pointers != nil, "not_a_login": through}))
 	}
+	status := g.out
+	if c.Refs { // L=$(keep put ... --refs) is to hold the lines and nothing else
+		status = g.err
+	}
 	if r.Pointers != nil {
-		fmt.Fprintf(g.out, "%s: %s: only pointers, the bytes are not kept: %d files\n", r.Source, it, len(r.Pointers.Files))
+		fmt.Fprintf(status, "%s: %s: only pointers, the bytes are not kept: %d files\n", r.Source, it, len(r.Pointers.Files))
 		for _, l := range r.Refs {
 			fmt.Fprintln(g.out, l)
 		}
@@ -186,21 +190,21 @@ func (c *putCmd) Run(g *cli) error {
 	if r.Declared.Kind == store.Rows {
 		unit = "rows"
 	}
-	fmt.Fprintf(g.out, "%s: %s: %d new %s", r.Source, it, r.Kept, unit)
+	fmt.Fprintf(status, "%s: %s: %d new %s", r.Source, it, r.Kept, unit)
 	if r.Versions > 0 {
-		fmt.Fprintf(g.out, " (%d are new versions)", r.Versions)
+		fmt.Fprintf(status, " (%d are new versions)", r.Versions)
 	}
-	fmt.Fprintf(g.out, ", %d already kept", r.Handed-r.Kept)
+	fmt.Fprintf(status, ", %d already kept", r.Handed-r.Kept)
 	if len(r.Failed) > 0 {
-		fmt.Fprintf(g.out, ", %d parts not read", len(r.Failed))
+		fmt.Fprintf(status, ", %d parts not read", len(r.Failed))
 	}
 	if r.Covers != "" && r.Kept == 0 {
-		fmt.Fprintf(g.out, "; nothing in it is new, so it does not show that %s is there", r.Covers)
+		fmt.Fprintf(status, "; nothing in it is new, so it does not show that %s is there", r.Covers)
 	}
 	if r.Partial {
-		fmt.Fprint(g.out, "; partial, so it does not count as a look and fills no period")
+		fmt.Fprint(status, "; partial, so it does not count as a look and fills no period")
 	}
-	fmt.Fprintln(g.out)
+	fmt.Fprintln(status)
 	for _, l := range r.Refs {
 		fmt.Fprintln(g.out, l)
 	}
@@ -234,8 +238,18 @@ func (c *latestCmd) Run(g *cli) error {
 			return store.ErrUsage{Text: "a reference looks like 'keep:bank/a.pdf sha256:0123456789abcdef', in quotes, with nothing else; its bytes go to standard output"}
 		}
 		f := g.home.Finder()
+		say := func(err error) error {
+			var other store.ErrMisnamed
+			if errors.As(err, &other) && other.Ref != "" {
+				return fmt.Errorf("%w. They are kept as: %s", err, other.Ref)
+			}
+			if m := f.Moved(ref); err == nil && m.Source != "" {
+				fmt.Fprintln(g.err, "note: "+m.How(ref))
+			}
+			return err
+		}
 		if !c.JSON {
-			err := f.Open(ref, g.out)
+			err := say(f.Open(ref, g.out))
 			if err == nil && f.Pointed(ref) {
 				fmt.Fprintln(g.err, "only a pointer: these bytes are not kept, they were read from where they are")
 			}
@@ -244,7 +258,7 @@ func (c *latestCmd) Run(g *cli) error {
 			}
 			return err
 		}
-		if err := f.Open(ref, io.Discard); err != nil {
+		if err := say(f.Open(ref, io.Discard)); err != nil {
 			return err
 		}
 		e, _, _ := f.Look(ref)
@@ -283,8 +297,8 @@ func (c *latestCmd) Run(g *cli) error {
 		}
 		fmt.Fprintf(g.err, "%s: files that are not kept, only pointed at%s: %d\n", c.Source, left, l.Pointed)
 	}
-	if l.Failed > 0 {
-		fmt.Fprintf(g.err, "%s: files printed by a command that failed, with nothing better kept: %d\n", c.Source, l.Failed)
+	for _, f := range l.Failed {
+		fmt.Fprintf(g.err, "%s: printed by a command that failed %s\n", c.Source, f)
 	}
 	if l.Passed > 0 {
 		fmt.Fprintf(g.err, "%s: files whose newest version is doubtful (marked, or from a command that failed), so you get the one before it: %d\n", c.Source, l.Passed)
@@ -504,8 +518,13 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 		err = ctx.Run(g)
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "keep: %s\n", err)
-		g.cannot(args, err.Error())
+		text := err.Error()
+		var none store.ErrUndeclared
+		if c := ctx.Command(); errors.As(err, &none) && !strings.HasPrefix(c, "put") && !strings.HasPrefix(c, "run") {
+			text = strings.Replace(text, none.Error(), none.Short(), 1) // how to declare one is no help to a reader
+		}
+		fmt.Fprintf(stderr, "keep: %s\n", text)
+		g.cannot(args, text)
 		var usage store.ErrUsage
 		if errors.As(err, &usage) {
 			return exitUsage

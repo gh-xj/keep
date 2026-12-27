@@ -22,6 +22,7 @@ type textJSON struct {
 	Older      int       `json:"older"`
 	Pointed    int       `json:"pointed"`
 	Examples   int       `json:"examples"`
+	Bare       []int     `json:"without_hash,omitempty"` // lines that name something without a hash
 	Refs       []refJSON `json:"refs"`
 	Error      string    `json:"error,omitempty"`
 }
@@ -33,7 +34,8 @@ type refJSON struct {
 	OK      bool   `json:"ok"`
 	Older   bool   `json:"older"`
 	Pointed bool   `json:"pointed"`
-	Failed  bool   `json:"failed_command"` // what a command printed that failed
+	Failed  bool   `json:"failed_command"`     // what a command printed that failed
+	Moved   string `json:"found_in,omitempty"` // the source that has it, when it is not where the line says
 	Problem string `json:"problem,omitempty"`
 }
 
@@ -41,6 +43,7 @@ type refJSON struct {
 type text struct {
 	name  string
 	found bool // in a folder: nothing is said of one that cites nothing
+	link  bool // in a folder: a link to another folder, which could lead anywhere
 	err   error
 }
 
@@ -66,6 +69,8 @@ func texts(named []string) (out []text) {
 			case !d.IsDir():
 				if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
 					out = append(out, text{name: p, found: true})
+				} else if err == nil && info.IsDir() {
+					out = append(out, text{name: p, link: true})
 				}
 			}
 			return nil
@@ -118,6 +123,10 @@ func (c *checkCmd) refs(g *cli) error {
 		name := t.name
 		if name == "-" {
 			name = "standard input"
+		}
+		if t.link {
+			fmt.Fprintf(g.err, "%s: note: a link to a folder, not looked into; name it to have it checked\n", name)
+			continue
 		}
 		found, err := t.read()
 		if err != nil {
@@ -180,16 +189,29 @@ func (c *checkCmd) refs(g *cli) error {
 // open follows the references of one text, saying on the way what is wrong unless the answer is JSON.
 func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) textJSON {
 	j := textJSON{File: name, Refs: []refJSON{}}
+	var bare []store.Ref
+	cites := map[string]bool{} // SOURCE/NAME up to the first blank
 	for _, r := range found {
+		if r.Bare {
+			bare = append(bare, r)
+			continue
+		}
+		was := r
 		r, meant := f.Meant(r)
+		if r.Name == was.Name {
+			bare = append(bare, was.Longer...)
+		}
 		if !meant {
 			j.Examples++
 			continue
 		}
 		j.References++
+		cites[r.Source+"/"+r.Word] = true
 		x := refJSON{Line: r.Line, Source: r.Source, SHA256: r.Sum}
 		var err error
-		if r.Cut {
+		if r.Odd {
+			err = errors.New("this looks like a reference and cannot be read; it is written keep:SOURCE/NAME sha256:HASH, with one blank between and 16 to 64 of 0-9 a-f")
+		} else if r.Cut {
 			err = errors.New("the hash is cut short or mistyped, so nothing can be verified; it takes 16 to 64 of 0-9 a-f")
 		} else {
 			err = f.Open(r, io.Discard)
@@ -207,6 +229,11 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 				fmt.Fprintf(g.err, "%s:%d: note: only a pointer, its bytes are not kept\n", name, r.Line)
 			}
 		default:
+			if m := f.Moved(r); m.Source != "" {
+				if x.Moved = m.Source; !quiet {
+					fmt.Fprintf(g.err, "%s:%d: note: %s\n", name, r.Line, m.How(r))
+				}
+			}
 			e, named, newer := f.Look(r)
 			x.OK = named
 			if e != nil && e.Run.Failed() {
@@ -216,7 +243,7 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 				}
 			}
 			if !named {
-				x.Problem = "these bytes were never kept under that name; name or hash is wrong"
+				x.Problem = "it is kept under that name only in an arrival that source.yaml calls void"
 			}
 			if newer {
 				x.Older = true
@@ -234,6 +261,15 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 			}
 		}
 		j.Refs = append(j.Refs, x)
+	}
+	for _, r := range bare {
+		shown := r.Word == "" || strings.HasSuffix(r.Word, "/") || strings.Contains(r.Word, "...") || r.Word == strings.ToUpper(r.Word) && !strings.ContainsAny(r.Word, "./#0123456789")
+		if !shown && !cites[r.Source+"/"+r.Word] && !slices.Contains(j.Bare, r.Line) {
+			j.Bare = append(j.Bare, r.Line)
+		}
+	}
+	if slices.Sort(j.Bare); len(j.Bare) > 0 && !quiet {
+		fmt.Fprintf(g.err, "%s: note: names without a hash, so not looked at, on line %s\n", name, strings.Trim(strings.Join(strings.Fields(fmt.Sprint(j.Bare)), ", "), "[]"))
 	}
 	return j
 }

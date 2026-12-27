@@ -113,16 +113,17 @@ can ring on new lines only, so an old hole does not cover a new one.
 
 **INV-17  Listed credential fields are refused.** An arrival with a field on the
 list (token, cookie, password and the like) is refused whole; the field is
-named, the value is not. In the headers `Authorization` (after `Bearer`, `Basic` or `token`),
+named, the value is not. In the headers `Authorization` (after `Bearer`, `Basic`, `token`, `ApiKey`, `Bot`, `SSWS` or `OAuth`),
 `Cookie` and `x-api-key` it is looked for behind the first word too, also as `curl -v` prints
-them. A value under eight characters, a field with another name, a header in the
+them; so is a line of JSON inside another text, a YAML list, a line of `.git-credentials` and a
+private key in PEM. A value under eight characters, a `.netrc`, a field with another name, a header in the
 middle of a line, or a token pasted into the text of a chat, gets through: the list lowers the risk and proves nothing. What a
 program or a manual writes in place of one (`api_key=os.getenv("X")`,
 `token: ${TOKEN}`, `password=your_password`, `xxxx-xxx-xxx`, `********`, `changeme`,
 `[REDACTED]`) is not a login, and neither is a name made of words under `token`
 (`next_page_cursor`); under any other listed field, words may be a password.
 `put --not-a-login FIELD=WHY` lets that one name through, in the files of that hand-over only;
-the reason may not be empty, what else is listed in the same files is still refused, a
+the reason may not be empty or repeat the value or a cell of the table, what else is listed in the same files is still refused, a
 browser cookie file or a jar of cookies is never let through, the record says which field
 and why, and `check` shows it at every run without failing.
 *Test:* one per listed field, one from standard input, and a chat message that merely talks about a
@@ -144,8 +145,12 @@ is named in the code.
 
 **INV-20  A reference stays good, or says that it is not.** It stands for the bytes
 it was made for, whatever came in under that name since. Bytes that are gone or
-changed are never given; a text without any reference is not called fine. The same
-bytes in one source are cited by one name, the first that is not void.
+changed are never given; a text without any reference is not called fine. Name and hash
+belong together, for a row its id too, and the answer for a line does not depend on what
+else is checked with it. What looks like a reference and cannot be read is a bad one; a
+name without a hash is pointed out. The same
+bytes in one source are cited by one name, the first that is not void; only what a command
+printed is cited by the name that was asked for.
 *Test:* a newer version, a damaged file, another source name, an empty report.
 
 **INV-21  Where it came from is written down at once.** Each arrival says who
@@ -196,19 +201,20 @@ their day, explained, void, and handed over later under another name.
 **INV-30  A command is kept as it spoke, and a failed one is never taken for an
 answer.** `run` stores standard output byte for byte, and standard error beside it,
 with the command line and how it ended. One that exits non-zero, is ended by a signal
-or runs past its time is stored and said, exit 3: it is no look, fills no period, does
+runs past its time, or prints nothing but something on standard error, is stored and said, exit 3: it is no look, fills no period, does
 not replace a good version in `latest`, and does not turn `check` red by itself. A
-command line with a login is refused before it runs, and so is what `put` would refuse
+command line with a login is refused before it runs, in the shapes that common tools take
+(`-u NAME:PASSWORD`, `PGPASSWORD=`, `mysql -p...`), which are not all there are, and so is what `put` would refuse
 whatever the output is; output with one is not stored,
 and it is said that the command ran.
 *Test:* a failure after a success, only failures, a smaller and an empty output, a
-timeout with a child, a program that is not there, each form of a login.
+timeout with a child, only standard error with exit 0, a program that is not there, each form of a login.
 
 ## Comparing
 
 **INV-31  Different means compared.** `diff` exits 1 only when it has both sides and they
 differ, 0 when they are the same, and 4 when one could not be looked up, also when a kept
-file is damaged or a name has only one version. It takes versions by the rules of `latest`,
+file is damaged or a name has only one version that was read once; read again and unchanged is "the same", exit 0. It takes versions by the rules of `latest`,
 so void arrivals do not count, writes nothing to a source, and above its limits says that
 the two differ without showing how.
 *Test:* two references and a name, for files and rows; a void version, one edited back, a

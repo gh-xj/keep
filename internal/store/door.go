@@ -34,6 +34,15 @@ const shortest = 8 // a value shorter than this is a word, a flag or a count
 
 var assigned = regexp.MustCompile(`^\s*(?:export\s+)?["']?([A-Za-z][A-Za-z_-]{2,30})["']?\s*[:=]\s*["']?([^\s"']{8,})`)
 
+var (
+	listed = regexp.MustCompile(`^\s*-\s+["']?([A-Za-z][A-Za-z_-]{2,30})["']?\s*:\s*["']?([^\s"']{8,})["']?\s*$`) // - password: ..., in YAML
+	quoted = regexp.MustCompile(`["']([A-Za-z][A-Za-z_-]{2,30})["']\s*:\s*["']([^\s"'\\]{8,})["']`)               // in a line that is a value by itself and no JSON, such as a printed dict
+	inURL  = regexp.MustCompile(`^\s*[a-z][a-z0-9+.-]*://[^/\s:@"']*:([^@/\s"']{8,})@\S+\s*$`)                    // a line of .git-credentials
+	speaks = regexp.MustCompile(`(?i)token|passw|cookie|secret|key|authorization`)                                // only such a line is worth taking apart
+	pem    = regexp.MustCompile(`^\s*-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s*$`)
+	keyed  = regexp.MustCompile(`^\s*(?:[A-Za-z0-9+/=]{40,}\s*$|Proc-Type:|DEK-Info:)`) // what follows it when it is a real one
+)
+
 // code is a value that stands for a login and is none: what a program or a manual writes there.
 // client_secret=os.getenv("X"), api_key=self.api_key, token: ${TOKEN}, password=your_password
 var code = regexp.MustCompile(`^(?:[A-Za-z_.]+[(\[]|\$[({]|\$[A-Za-z_]+[,;)]*$|<[^>]*>|\{\{|(?i:your[_-]|process\.env\.))`)
@@ -81,11 +90,33 @@ func isCode(value, rest string) bool {
 var header = regexp.MustCompile(`^\s*(?:[<>]\s+)?["']?((?i:(?:proxy-)?authorization|(?:set-)?cookie|x-api-key))["']?\s*[:=]\s*["']?([^\r\n]*)`)
 
 // scheme is what an Authorization header says before the login itself.
-var scheme = regexp.MustCompile(`^(?i:bearer|basic|token|api-?key)\s+["']?`)
+var scheme = regexp.MustCompile(`^(?i:bearer|basic|token|api-?key|bot|ssws|oauth)\s+["']?`)
 
 // prose is what a sentence has where a login would be: Bearer authentication is ..., Basic ESTA/visa-waiver,
 // a day, or a login that is cut short: eyJhbGci...
 var prose = regexp.MustCompile(`^(?:(?:[A-Z]?[a-z]+|[A-Z]+)(?:[-/](?:[A-Z]?[a-z]+|[A-Z]+))*|\d{4}-\d\d-\d\d\S*|\S*(?:\.\.\.|…))[.,;:!?)]*$`)
+
+// day is a date, with or without a time.
+var day = regexp.MustCompile(`^\d{4}-\d\d(?:-\d\d\S*)?$`)
+
+// place is an address or a file.
+var place = regexp.MustCompile(`://|^(?:~|\.{1,2})?/[a-z]|^[\w./-]+\.(?:txt|json|ya?ml|toml|md|env|pem|key|html?|pdf)$`)
+
+// looksMade says that a value looks as if a machine or a careful person had made it up. The lists, and
+// the lines inside another text, are often prose or settings; there a word, a date or an address is no login.
+func looksMade(v string) bool {
+	if at := scheme.FindString(v); at != "" {
+		v = v[len(at):]
+	}
+	digit, letter := false, false
+	for _, c := range v {
+		if c <= ' ' || c > '~' {
+			return false
+		}
+		digit, letter = digit || c >= '0' && c <= '9', letter || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	return len(v) >= shortest && digit && letter && !day.MatchString(v) && !words.MatchString(v) && !place.MatchString(v)
+}
 
 // loginInHeader says whether the value of a header holds a login that its first word does not show.
 func loginInHeader(name, value string) bool {
@@ -129,8 +160,11 @@ func credentialIn(path string, pass func(name, value string) bool) (name string,
 	if t := string(head); strings.HasPrefix(t, "# Netscape HTTP Cookie File") || strings.HasPrefix(t, "# HTTP Cookie File") {
 		return "cookie file", true, nil
 	}
+	if bytes.HasPrefix(head, []byte("\ufeff")) {
+		_, _ = r.Discard(3)
+	}
 	if t := bytes.TrimLeft(head, " \t\r\n\ufeff"); len(t) > 0 && (t[0] == '{' || t[0] == '[') {
-		if name, never, ok := credentialInJSON(r, pass); ok || name != "" {
+		if name, never, ok := credentialInJSON(r, pass, false); ok || name != "" {
 			return name, never, nil
 		}
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -138,8 +172,7 @@ func credentialIn(path string, pass func(name, value string) bool) (name string,
 		}
 		r.Reset(f)
 	}
-	name, err = credentialInText(r, pass)
-	return name, false, err
+	return credentialInText(r, pass)
 }
 
 // holdsLogin judges a value in JSON, where it is all there is and no code follows it.
@@ -154,7 +187,8 @@ func holdsLogin(name, value string) bool {
 }
 
 // credentialInJSON walks the fields of one or many JSON values. ok is false when the text is not JSON after all.
-func credentialInJSON(r io.Reader, pass func(name, value string) bool) (name string, never, ok bool) {
+// inside says that it is one line of another text, such as a page or a log.
+func credentialInJSON(r io.Reader, pass func(name, value string) bool, inside bool) (name string, never, ok bool) {
 	type level struct {
 		object, value bool // inside an object; the next token is a value
 		key, named    string
@@ -179,7 +213,7 @@ func credentialInJSON(r io.Reader, pass func(name, value string) bool) (name str
 			if delim == '{' || delim == '[' {
 				if top != nil && top.object {
 					top.value = false
-					if strings.Contains(strings.ToLower(top.key), "cookie") && isCredentialName(top.key) && d.More() {
+					if !inside && strings.Contains(strings.ToLower(top.key), "cookie") && isCredentialName(top.key) && d.More() {
 						return top.key, true, true
 					}
 				}
@@ -201,12 +235,12 @@ func credentialInJSON(r io.Reader, pass func(name, value string) bool) (name str
 		if !isString {
 			continue
 		}
-		long := len(s) >= shortest && !filledIn.MatchString(s)
+		long := len(s) >= shortest && !filledIn.MatchString(s) && (!inside || top.key == "name" || top.key == "key" || looksMade(s))
 		if long && holdsLogin(top.key, s) && !pass(top.key, s) {
 			return top.key, false, true
 		}
 		// {"name": "Cookie", "value": "..."} as browsers export it
-		if top.key == "name" {
+		if top.key == "name" || top.key == "key" && !isCredentialName(top.named) { // the second as Postman does
 			top.named = s
 		}
 		if top.key == "value" && long {
@@ -218,21 +252,45 @@ func credentialInJSON(r io.Reader, pass func(name, value string) bool) (name str
 	}
 }
 
-func credentialInText(r *bufio.Reader, pass func(name, value string) bool) (string, error) {
+func credentialInText(r *bufio.Reader, pass func(name, value string) bool) (name string, never bool, err error) {
+	began := false // the line before began a private key
 	for n := 0; ; n++ {
 		line, err := r.ReadString('\n')
 		if m := assigned.FindStringSubmatchIndex(line); m != nil {
 			if name := line[m[2]:m[3]]; isCredentialName(name) && !noLogin(name, line[m[4]:m[5]]) && !isCode(line[m[4]:m[5]], line[m[5]:]) && !pass(name, line[m[4]:m[5]]) {
-				return name, nil
+				return name, false, nil
 			}
 		}
 		if m := header.FindStringSubmatch(line); m != nil && loginInHeader(m[1], m[2]) && !pass(m[1], m[2]) {
-			return m[1], nil
+			return m[1], false, nil
+		}
+		if m := listed.FindStringSubmatch(line); m != nil && isCredentialName(m[1]) && looksMade(m[2]) && !noLogin(m[1], m[2]) && !isCode(m[2], "") && !pass(m[1], m[2]) {
+			return m[1], false, nil
+		}
+		if m := inURL.FindStringSubmatch(line); m != nil && plainName(m[1]) != "password" && holdsLogin("password", m[1]) && !pass("password", m[1]) {
+			return "password", false, nil
+		}
+		if began && keyed.MatchString(line) && !pass("private key", "") {
+			return "private key", false, nil
+		}
+		began = pem.MatchString(line)
+		if t := strings.TrimSpace(line); len(t) > 1 && (t[0] == '{' && t[len(t)-1] == '}' || t[0] == '[' && t[len(t)-1] == ']') && speaks.MatchString(t) { // the body of an answer, or one row of many
+			if json.Valid([]byte(t)) {
+				if name, never, _ := credentialInJSON(strings.NewReader(t), pass, true); name != "" {
+					return name, never, nil
+				}
+			} else {
+				for _, m := range quoted.FindAllStringSubmatch(t, -1) {
+					if holdsLogin(m[1], m[2]) && looksMade(m[2]) && !isCode(m[2], "") && !pass(m[1], m[2]) {
+						return m[1], false, nil
+					}
+				}
+			}
 		}
 		if n == 0 { // the header of a table
 			for _, c := range strings.FieldsFunc(line, func(c rune) bool { return c == ',' || c == ';' || c == '\t' }) {
 				if c = strings.Trim(c, " \"'\r\n\ufeff"); isCredentialName(c) && strings.ContainsAny(line, ",;\t") && !pass(c, "") {
-					return c, nil
+					return c, false, nil
 				}
 			}
 		}
@@ -240,7 +298,7 @@ func credentialInText(r *bufio.Reader, pass func(name, value string) bool) (stri
 			if errors.Is(err, io.EOF) {
 				err = nil
 			}
-			return "", err
+			return "", false, err
 		}
 	}
 }

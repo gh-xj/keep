@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -117,8 +120,7 @@ func TestRunSmallerOrSilentIsNormal(t *testing.T) { // INV-30
 	w.set("31d")
 	w.keep(0, "run", "bank", "--name", "a", "--covers", "none", "--", "echo", "a long list of many things that are there today")
 	w.keep(0, "run", "bank", "--name", "a", "--covers", "none", "--", "echo")
-	out, _ := w.keep(0, "run", "bank", "--name", "a", "--covers", "none", "--refs", "--", "true")
-	w.has(out, "keep:bank/a sha256:e3b0c44298fc1c14")
+	w.keep(0, "run", "bank", "--name", "a", "--covers", "none", "--refs", "--", "true")
 	w.keep(0, "latest", "keep:bank/a sha256:e3b0c44298fc1c14")
 	if got, _ := w.keep(0, "latest", "bank", "a"); got != "" {
 		t.Fatalf("%q", got)
@@ -334,5 +336,170 @@ func TestRunToldToStop(t *testing.T) { // INV-30: half an answer from a command 
 	}
 	if r := w.record("bank", "000001"); r.Run.Exit != 0 || r.Run.Stopped != "terminated" || !r.Partial {
 		t.Fatalf("%+v", r.Run)
+	}
+}
+
+func TestRunWithoutAnAnswer(t *testing.T) { // INV-30: exit 0, no output, and something on standard error
+	w := newWorld(t)
+	w.set("none")
+	w.sh(0, "bank", "q.csv", "echo the good answer")
+	for _, script := range []string{"echo no such ledger >&2", "echo; echo no such ledger >&2"} {
+		_, e := w.sh(exitMarked, "bank", "q.csv", script)
+		w.has(e, "exit 0, but it printed nothing, only something on standard error")
+		w.has(e, "no such ledger")
+		w.want(first(w.keep(0, "latest", "bank", "q.csv")), "the good answer\n")
+	}
+	if r := w.record("bank", "000002"); !r.Partial || !r.Run.NoAnswer || r.Run.Exit != 0 {
+		t.Fatalf("%+v", r.Run)
+	}
+	// 0.5.0 took it for an answer; its record is read as what it was
+	p := w.p("root/bank/arrivals/000002/record.json")
+	b, _ := os.ReadFile(p)
+	old := strings.NewReplacer(`"no_answer": true,`, "", `"no_answer":true,`, "", `"partial": true,`, "", `"partial":true,`, "").Replace(string(b))
+	if old == string(b) {
+		t.Fatal("nothing to take out")
+	}
+	w.keep(0, "declare", "old", "--what", "w", "--who", "w", "--kind", "files", "--every", "none")
+	w.keep(0, "run", "old", "--name", "q.csv", "--", "echo", "good")
+	w.keep(exitMarked, "run", "old", "--name", "q.csv", "--", "sh", "-c", "echo no >&2")
+	p = w.p("root/old/arrivals/000002/record.json")
+	b, _ = os.ReadFile(p)
+	_ = os.Chmod(p, 0o600)
+	old = strings.Replace(regexp.MustCompile(`\s*"(no_answer|partial)": ?true,`).ReplaceAllString(string(b), ""), "keep "+version, "keep 0.5.0", 1)
+	if err := os.WriteFile(p, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	last := w.p("root/old/.last")
+	_ = os.Chmod(last, 0o600)
+	h := sha256.Sum256([]byte(old))
+	_ = os.WriteFile(last, []byte("2 "+hex.EncodeToString(h[:])+"\n"), 0o600)
+	w.want(first(w.keep(0, "latest", "old", "q.csv")), "good\n")
+
+	w.keep(0, "run", "bank", "--name", "blank", "--", "sh", "-c", "echo >&2")
+	if out, _ := w.keep(0, "ls", "bank", "--arrivals"); strings.Count(out, "failed") != 2 {
+		t.Fatalf("called failed later, and not at once: %s", out)
+	}
+	_, e := w.keep(0, "run", "bank", "--name", "quiet", "--", "true") // nothing at all: a success, and said
+	w.has(e, "it printed nothing at all")
+}
+
+func TestRunSaysHowMuchItPrinted(t *testing.T) { // INV-30
+	w := newWorld(t)
+	w.set("none")
+	secret := "s3cr3t" + "value99"
+	out, e := w.keep(0, "run", "bank", "--name", "q", "--", "sh", "-c", "echo header; printf 'cannot find it\\nsecond\\nthird\\nfourth\\n' >&2")
+	w.has(out, "1 line, 7 bytes")
+	w.has(e, "standard error: cannot find it")
+	w.has(e, "third")
+	if strings.Contains(e, "fourth") {
+		t.Fatal(e)
+	}
+	f := w.write("s.sh", "echo ok; echo 'cu"+"rl -u a:"+secret+" failed' >&2")
+	_, e = w.keep(0, "run", "bank", "--name", "r", "--", "sh", f)
+	if strings.Contains(e, secret) {
+		t.Fatal("a login was printed")
+	}
+	w.has(first(w.keep(0, "run", "bank", "--name", "j", "--json", "--", "printf", "a\\nb")), `"output":{"bytes":3,"lines":2}`)
+}
+
+func TestRunGivesNoLineForNothing(t *testing.T) { // INV-30: an empty file is no evidence to copy
+	w := newWorld(t)
+	w.set("none")
+	out, _ := w.sh(exitMarked, "bank", "a", "echo why >&2; exit 2")
+	if strings.Count(out, "keep:") != 1 || !strings.Contains(out, "keep:bank/a.stderr ") {
+		t.Fatal(out)
+	}
+	out, _ = w.sh(0, "bank", "b", "true")
+	if strings.Contains(out, "keep:") {
+		t.Fatal(out)
+	}
+	out, _ = w.keep(exitMarked, "run", "bank", "--name", "c", "--json", "--refs", "--", "sh", "-c", "echo why >&2; exit 2")
+	if strings.Contains(out, "keep:bank/c ") {
+		t.Fatal(out)
+	}
+	_, e := w.keep(0, "latest", "bank", "--refs")
+	w.has(e, "printed by a command that failed (exit 2): a.stderr")
+}
+
+func TestRunWritesDownWhere(t *testing.T) { // INV-30: a relative path means something only from there
+	w := newWorld(t)
+	w.set("none")
+	w.keep(0, "run", "bank", "--name", "a", "--", "echo", "x")
+	here, _ := os.Getwd()
+	if r := w.record("bank", "000001"); r.Run.Cwd != here {
+		t.Fatalf("%q", r.Run.Cwd)
+	}
+	w.has(first(w.keep(0, "latest", "bank", "a", "--json")), `"cwd":"`+here)
+	if out, _ := w.keep(0, "ls", "bank", "--arrivals", "--json"); strings.Contains(out, here) {
+		t.Fatal(out)
+	}
+}
+
+func TestRunFailedInPlainWords(t *testing.T) { // INV-30
+	w := newWorld(t)
+	w.set("none")
+	out, e := w.sh(exitMarked, "bank", "a", "echo half; exit 7")
+	w.has(e, "THE COMMAND FAILED: exit 7")
+	w.has(e, "there is no good version of it yet")
+	if strings.Contains(out+e, "new files") || strings.Contains(e, "no look") || strings.Contains(e, "period") {
+		t.Fatal(out + e)
+	}
+	w.sh(0, "bank", "a", "echo good")
+	_, e = w.sh(exitMarked, "bank", "a", "echo worse; exit 7")
+	w.has(e, "the good version from before is still there, and is what you get from: keep latest bank 'a'")
+}
+
+func TestRunIsCitedByItsOwnName(t *testing.T) { // INV-30, INV-20
+	w := newWorld(t)
+	w.set("none")
+	w.keep(0, "put", "bank", "--under", "old", w.write("in/x.txt", "same\n"))
+	out, _ := w.keep(0, "run", "bank", "--under", "new", "--name", "y.txt", "--refs", "--", "echo", "same")
+	w.has(out, "keep:bank/new/y.txt sha256:")
+	w.keep(0, "latest", strings.TrimSpace(out[strings.Index(out, "keep:"):]))
+	w.has(first(w.keep(0, "put", "bank", "--under", "third", "--refs", w.p("in/x.txt"))), "keep:bank/old/x.txt ") // put as before
+}
+
+func TestRunHasNoDryRun(t *testing.T) { // INV-30
+	w := newWorld(t)
+	w.set("none")
+	_, e := w.keep(exitUsage, "run", "bank", "--name", "a", "--dry-run", "--", "touch", w.p("ran"))
+	w.has(e, "run has no --dry-run")
+	if _, err := os.Stat(w.p("ran")); err == nil {
+		t.Fatal("it ran")
+	}
+}
+
+func TestRunMoreShapesOfALogin(t *testing.T) { // INV-30, INV-17: as common tools take them
+	w := newWorld(t)
+	w.set("none")
+	mark := w.p("ran")
+	v := "Zq7mK2p" + "Rt9wXv4b"
+	for _, args := range [][]string{
+		{"curl", "-su", "alice:" + v, "https://example.org"}, {"curl", "-sSu", "alice:" + v}, {"curl", "-sb", "session=" + v}, {"curl -su alice:" + v + " https://example.org"},
+		{"curl", "-u", v + ":", "https://example.org"}, {"curl", "-u", v + ":x"}, {"https://" + v + ":@example.org/"},
+		{"mysql", "-u", "root", "-p" + v}, {"sshpass", "-p", v, "ssh", "h"}, {"docker", "login", "-u", "me", "-p", v}, {"redis-cli", "-a", v, "ping"},
+		{"PGPASSWORD=" + v, "psql"}, {"GITHUB_TOKEN=" + v}, {"AWS_SECRET_ACCESS_KEY=" + v}, {"-H", "PRIVATE-TOKEN: " + v}, {"--oauth2-bearer", v}, {"--gitlab-token", v},
+		{"-H", "Authorization: Bot " + v}, {"-H", "Authorization: OAuth " + v},
+		{"--password", "hunter(" + v}, {"password=Ab.cd(" + v},
+	} {
+		_, e := w.keep(exitProblem, append([]string{"run", "bank", "--name", "a", "--", "touch", mark}, args...)...)
+		w.has(e, "nothing was run")
+		if strings.Contains(e, v) {
+			t.Fatalf("the value was printed for %q", args)
+		}
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Fatal("it ran")
+	}
+	for _, args := range [][]string{
+		{"--page-token", v}, {"next_token=" + v}, {"--max-tokens", "123456789"}, {"PGPASSWORD=$PGPASSWORD", "psql"}, {"mysql", "-p"}, {"mkdir", "-p", "folder2026/of/mine"},
+		{"docker", "run", "-p", "8080:80800000"}, {"cp", "-a", "archive2026old"}, {"sort", "-ru", "a2:bbbbbbbbb1"}, {"python3", "-c", "my_token = get_token(x); password = os.environ['P']"},
+		{"bash", "-c", "export PGPASSWORD=$DB_PASS; psql"}, {"GH_TOKEN=$GH_TOKEN_2", "gh"}, {"https://example.org/?pagination_token=" + v + "&cursor_token=" + v},
+		{"python3", "-c", "tokenizer.pad_token = tokenizer.eos_token"}, {"jq", "{api_token: .api_token}"}, {"sqlite3", "x", "select 1 from s join u on s.user_token=u.user_token"},
+		{"rsync", "-u", "backup-host-01:data/", "."}, {"bash", "-c", "curl https://example.org | grep -ob key=something1"}, {"bash", "-c", "curl -s x && grep -ob key=something1 f"},
+		{"jq", "{user_password: .settings.pw}"}, {"bash", "-c", "PGPASSWORD=$db_pass2; psql"}, {"docker", "compose", "-p", "myproject-1", "up", "login"},
+		{"curl", "-u", "me@example.org2026:"}, {"--token-file", "tokens2026.txt"}, {"-H", "Authorization: Bearer $GITHUB_TOKEN"}, {"grep", "-c", "token expires_at 2026"},
+	} {
+		w.keep(0, append([]string{"run", "bank", "--name", "a", "--", "true"}, args...)...)
 	}
 }

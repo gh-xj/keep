@@ -752,3 +752,47 @@ func TestLoginInAHeader(t *testing.T) { // INV-17
 	}
 	put(0, 90, `{"headers":{"Authorization":"Bearer <access token>","X":1},"more":[{"authorization":"Bearer {access_token}"}]}`)
 }
+
+func TestLoginsInMoreFiles(t *testing.T) { // INV-17
+	w := newWorld(t)
+	w.papers()
+	v := "Zq7mK2p" + "Rt9wXv4b"
+	n := 0
+	put := func(want int, text string) {
+		t.Helper()
+		n++
+		out, e := w.keep(want, "put", "work", w.write(fmt.Sprintf("in/%d.txt", n), text))
+		if strings.Contains(out+e, v) {
+			t.Fatal("the value was printed")
+		}
+	}
+	long := strings.Repeat("Ab1+", 16)
+	for _, text := range []string{
+		"HTTP/2 200\r\ncontent-type: application/json\r\n\r\n{\"access_token\":\"" + v + "\"}\n", // curl -i
+		"\ufeff{\"password\":\"" + v + "\"}",
+		"{\"n\":1}\n{broken\n{\"a\":{\"password\":\"" + v + "\"}}\n",
+		"{'user': 'me', 'password': '" + v + "'}\n",
+		"users:\n  - password: " + v + "\n",
+		`{"header":[{"key":"Authorization","value":"Bearer ` + v + `"}]}`,
+		"Authorization: Bot " + v + "\n", `{"name":"password","key":"f1","value":"` + v + `"}`,
+		"notes\n-----BEGIN RSA PRIVATE" + " KEY-----\n" + long + "\n",
+		"https://me:" + v + "@example.org\n",
+	} {
+		put(1, text)
+	}
+	for _, text := range []string{
+		"- Token: 每百万0.5美元\n- cookie: 有效期30天\n- password: 6-20位，区分大小写\n- password: 2026-12-27 changed\n- password: 2026-12-27T10:00\n- token: 1,234,567\n- cookie: https://example.org/2024/policy\n- secret: db-creds-v2\n- secret: /etc/app1/secret.txt\n- cookie: cookies-2026.txt\n",
+		"<p>\n{\"cookie\":{\"consent\":true},\"a\":1}\n{\"cookies\":[\"necessary\",\"stats\"]}\n{\"password\":\"Enter your password\"}\n{\"level\":\"info\",\"token\":\"next page 12\"}\n</p>\n",
+		"<script>var t={\"password\":\"Enter your password\",\"csrfToken\":\"" + v + "\"}</script>\n", // a saved page
+		"- Password: something you know\n- Cookies: necessary\n",
+		"-----BEGIN RSA PRIVATE" + " KEY-----\n...\n", "-----BEGIN CERTIFICATE-----\n" + long + "\n",
+		`{"list":[{"key":"token","value":"next_page_cursor"}]}`,
+		"see https://user:password@example.org for the form\n", "https://user:password@example.org\n",
+		"{'password': get_password(x)}\n", "{\"n\":1}\n{broken\n{\"password\":\"${PASSWORD_OF_ALL}\"}\n",
+	} {
+		put(0, text)
+	}
+	cells := w.write("in/cells.csv", "id,password\n1,correct horse battery staple\n")
+	w.keep(2, "put", "work", "--not-a-login", "password=correct horse battery staple is a famous example", cells)
+	w.keep(0, "put", "work", "--not-a-login", "password=the password column has the example of a comic", cells)
+}

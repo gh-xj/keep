@@ -121,10 +121,13 @@ how many names were `seen`.
 `keep run` stores what a command printed: its standard output as the name given, its
 standard error as that name with `.stderr`, only when it is not empty (so `latest` of
 `NAME.stderr` gives the last one there was, which may be older than `NAME`). `record.json`
-then has `run`: `command` (the program and its arguments, as they were; no shell, folder or
-environment), `exit` (-1 when a signal ended it), `signal`, `timed_out`, `stopped` (keep was told to stop
-by that signal, and passed it on), `start` and `end`. A run failed when `exit` is not 0, or there is one of
-`signal`, `timed_out` and `stopped`. Its arrival is
+then has `run`: `command` (the program and its arguments, as they were; no shell or
+environment), `cwd` (the folder it ran in, from which a
+relative path in `command` counts; missing in what 0.5.0 wrote, where nobody knows it), `exit` (-1 when a signal ended it), `signal`, `timed_out`, `stopped` (keep was told to stop
+by that signal, and passed it on), `no_answer` (`exit` is 0, standard output has nothing but
+blanks, and standard error has something), `start` and `end`. A run failed when `exit` is not 0, or there is one of
+`signal`, `timed_out`, `stopped` and `no_answer`. 0.5.0 did not write `no_answer`: a run whose first file is
+empty and that has a second one, `.stderr`, is read as if it did. Its arrival is
 `partial`, so it is no look and fills no period, and readers pass over its files where an
 earlier version is from no failed run, until `explained` names the arrival. Its references
 open like any other. A program older than 0.5.0 knows it only as `partial`, and gives the
@@ -188,8 +191,11 @@ keep:talks/ann#v1 sha256:4a67fd1506934744
 The first is a file: the source, and the path as `keep latest books` lists it. The
 second is a row: the source, the object (the row is in `files/ann.jsonl`), and the
 `id` (several fields: joined with commas). The name goes up to ` sha256:`. It is
-for people and says where to look; the hash decides, also when the source has
-another name or folder by then, or a later version of the item. The hash of a file
+for people and says where to look, but it has to belong to the hash: a file or a row that
+the source never had under that name is no good reference. When no source has that name
+any more, others are looked through: for a file the hash alone decides, a row must have
+that id in that object, and `keep` says where it was found. A later version of the item
+changes nothing. The hash of a file
 is that of its bytes. The hash of a row is that of its line as it is stored,
 without the line break; every other character counts.
 
@@ -356,7 +362,8 @@ A code keeps its meaning too. A new kind of problem gets a new one, so treat one
 not know as a problem.
 
 `check --refs-in --json` prints one object per text instead: `file`, `references`, `bad`,
-`older`, `pointed`, `examples` (lines that only show how to write one), `error` (only when
+`older`, `pointed`, `examples` (lines that only show how to write one), `without_hash` (lines that
+name something without a hash, which is not looked at), `error` (only when
 the text could not be read) and `refs`, each with `line`, `source`, `sha256`, `ok`, `older`,
 `pointed`, `failed_command` (what a command printed that failed) and, when it does not hold,
 `problem`. No name of a kept file is in it.
@@ -368,7 +375,7 @@ is also on standard error; the exit code says which kind it is.
 `arrival`, `put`, `taken`, `handed`, `kept`, `new_versions`, and only where there is
 something to say `by`, `covers`, `failed` (how many parts), `partial`, `marked`,
 `explained`, `void`, `nothing`, `only_pointers`, `pointers` (how many),
-`run` (how the command ended, without its command line), `not_a_login`. No name of a file.
+`run` (how the command ended, without its command line and folder), `not_a_login`. No name of a file.
 
 Exit codes, of every command:
 
@@ -380,7 +387,7 @@ Exit codes, of every command:
 - 3: `put`: stored whole, but marked. `run`: stored, but look at it: the command failed,
   or the arrival is marked.
 - 4: it could not be done or looked up at all: no such source, object, row, folder or
-  hash, no source declared yet, no `--saw` yet for `--gone`, only one version or a
+  hash, no source declared yet, no `--saw` yet for `--gone`, only one version, seen once, or a
   damaged file for `diff`, or the list, a
   declaration, a folder, a disk or a text to check that cannot be read.
   `put` stored nothing, and what was handed over is not the reason; `run` also when the

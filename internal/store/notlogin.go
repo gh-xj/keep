@@ -2,6 +2,7 @@ package store
 
 import (
 	"bufio"
+	"maps"
 	"os"
 	"slices"
 	"sort"
@@ -60,11 +61,11 @@ func between(r rune) bool { return strings.ContainsRune(" \t\r\n\"'`;,=:&()", r)
 // repeats says that a reason has a word that is no word and is also in this file: in a table nobody
 // can tell which value belongs to the field.
 func (w *waivers) repeats(path string) bool {
-	var odd, all []string
+	var odd []string
 	for n := range w.used {
 		for _, part := range strings.FieldsFunc(w.given[n].Why, between) {
 			if part = strings.TrimRight(part, ".!?"); len(part) >= shortest {
-				if all = append(all, part); strings.ContainsAny(part, "0123456789") {
+				if strings.ContainsAny(part, "0123456789") {
 					odd = append(odd, part)
 				}
 			}
@@ -82,9 +83,10 @@ func (w *waivers) repeats(path string) bool {
 	for {
 		line, err := r.ReadString('\n')
 		hit := slices.ContainsFunc(odd, func(o string) bool { return strings.Contains(line, o) })
-		if w.table && !hit { // here a whole cell counts, also when it is a word
+		if w.table && !hit { // here a whole cell counts, also when it is words; not the name of the field
 			hit = slices.ContainsFunc(strings.FieldsFunc(line, func(r rune) bool { return strings.ContainsRune(",;\t\r\n", r) }), func(c string) bool {
-				return slices.Contains(all, strings.Trim(c, " \"'"))
+				c = strings.Trim(c, " \"'")
+				return len(c) >= shortest && !isCredentialName(c) && slices.ContainsFunc(slices.Collect(maps.Values(w.given)), func(x Waiver) bool { return strings.Contains(x.Why, c) })
 			})
 		}
 		if hit {

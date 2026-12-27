@@ -78,6 +78,8 @@ type Record struct {
 	Notes       map[string]string `json:"notes,omitempty"`
 	Declaration string            `json:"declaration,omitempty"` // source.yaml as it was, when it was not the one before
 
+	Said    *Said    `json:"-"` // keep run
+	good    bool     // keep run: there was a good version already
 	dry     bool     // put --dry-run
 	Refs    []string `json:"-"` // how to cite what was handed over
 	Renamed int      `json:"-"` // files among them that were kept first under another name, and are cited by it
@@ -144,6 +146,9 @@ func (s *Source) loadOnce() (all []*arrival, bad []problem, err error) {
 		}
 		if err == nil && a.Arrival != n {
 			err = errors.New("wrong number")
+		}
+		if r := a.Run; err == nil && r != nil && !r.Failed() && strings.HasPrefix(a.Program, "keep 0.5.0") && len(a.Set) == 2 && a.Set[0].Bytes == 0 && a.Set[1].Path == a.Set[0].Path+stderrExt {
+			r.NoAnswer, a.Partial = true, true // 0.5.0 took it for an answer
 		}
 		a.Arrival = n
 		if err != nil {

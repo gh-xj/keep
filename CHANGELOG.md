@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.5.1 — 2026-12-27
+
+**`check --refs-in` called bad citations good.** Some lines that passed will now fail:
+
+- Name and hash have to belong together. Before, a row could be cited with the id of another, and a
+  file with the name of a source that never had it. `latest` refuses such a line too, and gives the
+  right one. A source that is not known here may have been renamed: that still passes, and is said.
+- The answer for a line no longer depends on what else is checked with it.
+- What looks like a reference and cannot be read (`sha-256:`, `(sha256:...)`) is a bad one. A hash that
+  an editor moved to the next line is read. A name without a hash is pointed out, exit 0.
+- A link to a folder, inside a folder that is checked, is named; it is not looked into.
+- It also says when a cited row has a newer version.
+
+`run`:
+
+- Exit 0 with nothing on standard output, but something on standard error, now counts as failed: exit
+  3, and it does not replace a good version. What 0.5.0 stored that way is read the same.
+- It says how many lines and bytes came, and shows the first lines of standard error.
+- An empty output gets no line to cite. The output is cited by the name you gave it, also when the same
+  bytes are kept under another.
+- The folder it ran in is written down (`cwd`).
+- A failure is said in plain words, with whether a good version is still there.
+- A switch that `run` does not have, such as `--dry-run`, is refused; it was run as the command.
+
+Other:
+
+- **With `--refs`, `put` and `run` print only the lines to cite on standard output**; the line
+  `arrival N: ...` goes to standard error. A script that reads it there with `--refs` has to change.
+- `diff SOURCE NAME` tells a version that was read again and is unchanged ("the same: seen 3 times", exit 0) from
+  one that was read only once (exit 4). Two references to the same bytes say "the same". An empty
+  side is called empty. When the newest version is marked, it says that and does not call the rest the same.
+- `latest` that finds nothing says where the same last name is in another folder.
+- More logins are seen: `curl -su`, `mysql -p...`, `GITHUB_TOKEN=...` on the command line of `run`; a line
+  of JSON inside another text, a YAML list, a private key in a file.
+
 ## 0.5.0 — 2026-12-27
 
 - `run SOURCE --name NAME -- COMMAND ARGS...`: runs a command and stores what it printed,

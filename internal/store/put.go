@@ -576,7 +576,7 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 		}
 		r.Set = append(r.Set, m)
 		name := m.Path
-		if was := names[sum]; m.Bytes > 0 && len(was) > 0 && !slices.Contains(was, name) { // one thing, one name to cite it by
+		if was := names[sum]; r.Run == nil && m.Bytes > 0 && len(was) > 0 && !slices.Contains(was, name) { // one thing, one name to cite it by
 			name = was[0]
 			r.Renamed++
 		}
@@ -591,6 +591,9 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 	small, clash := 0, 0
 	for i, m := range r.Set {
 		was, ok := now[m.Path]
+		if i == 0 && r.Run != nil {
+			r.good = ok && s.sound(was.by) || slices.ContainsFunc(pointers(all), func(p Pointer) bool { return p.Path == m.Path })
+		}
 		if ok && was.SHA256 != m.SHA256 {
 			r.Versions++
 		}
