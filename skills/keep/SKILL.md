@@ -24,6 +24,9 @@ Save the page, the PDF, the JSON answer to a file, then, in the same step:
 
     keep put notes --under visa/fees --refs --note from=https://example.org/page page.html
 
+Several pages at once, each with its own address: `--list LIST` in place of `--note` and
+the files; on each line a path, a tab, and the address (`printf '%s\t%s\n' a.html https://...`).
+
 Text that is in no file yet: `... | keep put notes --under visa/fees --refs --name page.txt -`.
 It cannot see that the command before it failed halfway; look at what was stored.
 

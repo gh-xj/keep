@@ -15,6 +15,7 @@ cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test)
 - `internal/cli/json.go`: `--json` of `ls` and `check`; its names are a contract.
 - `internal/store/source.go`: `source.yaml`, the list of sources, `declare`.
 - `internal/store/put.go`: one arrival, from files handed over to one rename.
+- `internal/store/list.go`: `put --list`, files that each have their own address.
 - `internal/store/rows.go`: when two rows are the same item, and what is new.
 - `internal/store/door.go`: credential fields, plain text in git.
 - `internal/store/latest.go`: the only place that merges versions.

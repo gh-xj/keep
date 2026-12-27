@@ -4,8 +4,8 @@
 
 - When several `ls` run at once, one of them reads a changed source again and the others
   wait for it.
-- When several `ls` run at once, one of them reads a changed source again and the
-  others wait for it.
+- `put --list LIST`: several files at once, each with its own address: on each line a
+  path, a tab, and the address or `key=value`.
 - `put --refs` cites what was kept before by the name it was first kept under, and says
   so, so that one letter has one line to cite it by.
 - A value of nothing but x and hyphens, such as `xxxx-xxx-xxx`, is no login.

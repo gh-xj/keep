@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -297,6 +298,11 @@ func (s *Source) entry(a *arrival, path, sum string) Entry {
 	for _, m := range a.Set {
 		if m.Path == path {
 			e.Ref, e.Bytes, e.Modified, e.Origin, e.Downloaded = reference(s.Name, path, m.SHA256), m.Bytes, &m.Modified, m.Origin, m.Loaded
+			if len(m.Notes) > 0 {
+				e.Notes = map[string]string{}
+				maps.Copy(e.Notes, a.Notes)
+				maps.Copy(e.Notes, m.Notes)
+			}
 		}
 	}
 	return e

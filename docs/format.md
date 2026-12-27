@@ -101,7 +101,8 @@ later: `format` (1), `program` (name and version), `machine`, `by` (`--by`,
 address, `for` for what it is needed for), `declaration` (the text of `source.yaml`, when it
 is not the one an earlier arrival wrote down), and in `set`, for new bytes,
 `origin` (the path they were read from) and `downloaded_from` (the addresses macOS
-noted on the file). Addresses lose what may be a login: a name before the host,
+noted on the file). Since 0.3.2 a file in `set` can have `notes` of its own, from
+`--list`; where both have one, its own counts and not that of the arrival. Addresses lose what may be a login: a name before the host,
 what follows `#`, and parameters that are long or sound like one. An arrival
 without these fields is from an older program and means the same. A reader passes
 over fields it does not know. One source is written by one machine: numbers and

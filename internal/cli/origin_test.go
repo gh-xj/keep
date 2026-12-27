@@ -2,7 +2,9 @@ package cli
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -201,4 +203,56 @@ func TestCiteWhatWasThereFirst(t *testing.T) { // INV-20
 	if two, _ := put("b", "copy.eml"); !strings.HasPrefix(two[0], "keep:work/b/copy.eml ") {
 		t.Fatalf("cited by what is void: %q", two)
 	}
+}
+
+// Nine pages, nine addresses, nine calls: with a list it is one.
+func TestEachWithItsOwnAddress(t *testing.T) { // INV-21
+	w := newWorld(t)
+	w.papers()
+	value := strings.Repeat("z9", 24)
+	a, b, c := w.write("in/a.html", "1"), w.write("in/b c.html", "2"), w.write("in/plain.pdf", "3")
+	list := w.write("list", a+"\thttps://example.org/a?id=7&access_token="+value+"\r\n\n"+b+"\tfrom=https://example.org/b\tseen=in the browser\n")
+	out, _ := w.keep(0, "put", "work", "--under", "x", "--refs", "--note", "for=W-1", "--note", "from=https://example.org/", "--list", list, c)
+	if strings.Count(out, "keep:work/x/") != 3 {
+		t.Fatal(out)
+	}
+	want := map[string]map[string]string{
+		"x/a.html":    {"for": "W-1", "from": "https://example.org/a?id=7"},
+		"x/b c.html":  {"for": "W-1", "from": "https://example.org/b", "seen": "in the browser"},
+		"x/plain.pdf": {"for": "W-1", "from": "https://example.org/"},
+	}
+	out, _ = w.keep(0, "latest", "work", "--json")
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		var e struct {
+			Name  string
+			Notes map[string]string
+		}
+		if err := json.Unmarshal([]byte(l), &e); err != nil || !maps.Equal(e.Notes, want[e.Name]) {
+			t.Errorf("%v: %s", err, l)
+		}
+		delete(want, e.Name)
+	}
+	if len(want) > 0 {
+		t.Errorf("not there: %v", want)
+	}
+	if record, _ := os.ReadFile(w.p("root/work/arrivals/000001/record.json")); strings.Contains(string(record), value) {
+		t.Fatalf("a login was written down: %s", record)
+	}
+	new := w.write("in/new.html", "4")
+	for name, bad := range map[string]string{
+		"no address": new + "\n", "no tab": new + " https://example.org/\n", "neither address nor note": new + "\tpage\n", "a login": new + "\ttoken=" + value + "\n",
+		"twice": new + "\thttps://example.org/\tfrom=https://example.org/b\n", "a folder": w.p("in") + "\thttps://example.org/\n", "empty": "\n",
+	} {
+		if _, e := w.keep(2, "put", "work", "--list", w.write("bad", bad)); strings.Contains(e, value) {
+			t.Errorf("%s: the value was printed", name)
+		}
+	}
+	w.keep(2, "put", "work", "--list", w.p("no such list"))
+	w.keep(1, "put", "work", "--list", w.write("bad", new+"\thttps://example.org/\n"+w.p("in/gone")+"\thttps://example.org/\n"))
+	w.keep(1, "put", "work", "--list", w.write("bad", new+"\thttps://example.org/\n"+new+"\thttps://example.org/b\n"))
+	if got, _ := filepath.Glob(w.p("root/work/arrivals/*")); len(got) != 1 {
+		t.Fatalf("a bad list was stored: %v", got)
+	}
+	w.chat()
+	w.keep(2, "put", "chat", "--list", list)
 }

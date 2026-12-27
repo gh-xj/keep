@@ -21,14 +21,15 @@ import (
 
 // Member is one file of a set. At says where its bytes are, relative to arrivals/.
 type Member struct {
-	Path     string    `json:"path"`
-	Modified time.Time `json:"modified"`
-	At       string    `json:"at"`
-	SHA256   string    `json:"sha256"`
-	Bytes    int64     `json:"bytes"`
-	Shrunk   bool      `json:"shrunk,omitempty"`
-	Origin   string    `json:"origin,omitempty"`          // new bytes or a new name: the path it was read from
-	Loaded   []string  `json:"downloaded_from,omitempty"` // and the addresses macOS noted on the file
+	Path     string            `json:"path"`
+	Modified time.Time         `json:"modified"`
+	At       string            `json:"at"`
+	SHA256   string            `json:"sha256"`
+	Bytes    int64             `json:"bytes"`
+	Shrunk   bool              `json:"shrunk,omitempty"`
+	Notes    map[string]string `json:"notes,omitempty"`           // put --list; they go before those of the arrival
+	Origin   string            `json:"origin,omitempty"`          // new bytes or a new name: the path it was read from
+	Loaded   []string          `json:"downloaded_from,omitempty"` // and the addresses macOS noted on the file
 }
 
 type Doubt struct {

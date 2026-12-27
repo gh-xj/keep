@@ -78,23 +78,31 @@ type putCmd struct {
 	Name    string   `help:"files: what the content of standard input is to be called, when PATH is -: ... | keep put notes --name page.txt -"`
 	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as one for each piece of research."`
 	Note    []string `sep:"none" placeholder:"KEY=VALUE" help:"Something worth knowing about this arrival that nobody can find out later, such as from=https://example.org/page; repeat for more. What may be a login is taken out of an address."`
+	List    string   `type:"path" placeholder:"LIST" help:"files: more files, each with its own address. A file, or - for standard input; on each line a PATH, a tab and the address, or KEY=VALUE, with a tab before each."`
 	By      string   `env:"KEEP_BY" help:"Who hands this over (default: $KEEP_BY)."`
 	Refs    bool     `help:"Print one line per file or row by which to cite it. What was kept before is cited by its first name. Paste the line into the report; keep latest opens it, keep check --refs-in verifies it."`
 	JSON    bool     `help:"Answer with one JSON object."`
 }
 
 func (c *putCmd) Run(g *cli) error {
-	var saw []byte
-	if c.Saw == "-" && slices.Contains(c.Paths, "-") {
-		return store.ErrUsage{Text: "--saw and PATH cannot both be standard input; write one of them to a file"}
-	} else if c.Saw != "" {
-		var err error
-		if saw, err = readList(c.Saw); err != nil {
-			return store.ErrUsage{Text: "--saw: " + err.Error()}
+	var saw, list []byte
+	if c.Saw == "-" && c.List == "-" || (c.Saw == "-" || c.List == "-") && slices.Contains(c.Paths, "-") {
+		return store.ErrUsage{Text: "only one of --saw, --list and PATH can be standard input, not both; write the others to a file"}
+	}
+	for _, l := range []struct {
+		flag, from string
+		to         *[]byte
+	}{{"--saw", c.Saw, &saw}, {"--list", c.List, &list}} {
+		if l.from != "" {
+			b, err := readList(l.from)
+			if err != nil {
+				return store.ErrUsage{Text: l.flag + ": " + err.Error()}
+			}
+			*l.to = append([]byte{}, b...) // empty is not the same as not given
 		}
 	}
 	r, err := g.home.Put(c.Source, store.PutOptions{Paths: c.Paths, Covers: c.Covers, Taken: c.Taken, Failed: c.Failed, Partial: c.Partial, Nothing: c.Nothing,
-		Under: c.Under, Notes: c.Note, By: c.By, Saw: saw, Of: c.Of, Name: c.Name, In: os.Stdin})
+		Under: c.Under, Notes: c.Note, List: list, By: c.By, Saw: saw, Of: c.Of, Name: c.Name, In: os.Stdin})
 	if r == nil {
 		return err
 	}

@@ -27,6 +27,7 @@ type PutOptions struct {
 	In      io.Reader
 	Under   string   // files: the folder they go into
 	Notes   []string // key=value
+	List    []byte   // more paths, each with its own address or notes; nil when there is none
 	By      string
 	Saw     []byte   // the names of all that is there, one a line; nil when nobody says
 	Of      []string // the parts Saw lists, when that is not the whole source
@@ -41,7 +42,8 @@ type input struct {
 	from string // where it is now
 	path string // what it is called inside the arrival
 
-	piped bool // it came from standard input, and from is a file of our own
+	piped bool              // it came from standard input, and from is a file of our own
+	notes map[string]string // what --list says of it
 }
 
 func (i input) String() string {
@@ -173,6 +175,11 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	listed, own, err := s.readFileList(o.List)
+	if err != nil {
+		return nil, err
+	}
+	o.Paths = append(slices.Clone(o.Paths), listed...)
 	if o.Nothing && len(o.Paths) > 0 {
 		return nil, ErrUsage{"--nothing says there was nothing to hand over, but files were given"}
 	}
@@ -245,6 +252,9 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 			return nil, fmt.Errorf("%s: two files would be called %s. %s", p, p.path, nothingStored)
 		}
 		in = append(in, p)
+	}
+	for i := range in {
+		in[i].notes = own[in[i].path]
 	}
 	if o.Under != "" {
 		for i := range in {
@@ -521,7 +531,7 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 			}
 			checked[at] = true
 		}
-		m := Member{Path: i.path, Modified: info.ModTime().UTC(), At: where[sum], SHA256: sum, Bytes: info.Size()}
+		m := Member{Path: i.path, Modified: info.ModTime().UTC(), At: where[sum], SHA256: sum, Bytes: info.Size(), Notes: i.notes}
 		if m.At == "" {
 			m.At = number(r.Arrival) + "/" + p
 			where[sum] = m.At
