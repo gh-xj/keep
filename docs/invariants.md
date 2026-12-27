@@ -47,16 +47,20 @@ for the latest gets all seven.
 
 ## What it reports
 
-**INV-10  Three silences, three messages.** `check` fails, and says which, when
-nobody looked for longer than declared, when the last look failed for some
-part, and when looks succeed but the newest thing in the source is older than
-the declared quiet time.
+**INV-10  Three silences, three messages.** `check` fails, and says which source,
+which days and which of these it is: nobody looked for longer than declared; the
+last look failed for some part; or the items themselves are silent for longer
+than declared. The last is measured between neighbouring items over everything
+kept, the final stretch ending at the last look, so a hole is found even when
+every run succeeded and `check` itself missed a week.
 *Test:* stop the collector; make one chat fail and the others pass; hand over
-the same old data every day.
+the same old data every day. Then the real case: over the WeChat rows since
+2025-01-01, eight silences ring and no ordinary day does.
 
-**INV-11  Late history is not fresh.** Rows with old timestamps are stored
-where they belong and do not make a source look alive.
-*Test:* backfill a month that ended long ago.
+**INV-11  Late history fills its own hole and nothing else.** Rows with old
+timestamps are stored where they belong. They close the silence they fall in and
+do not make a source look alive today.
+*Test:* backfill one of the holes; backfill a month that ended long ago.
 
 **INV-12  One bad source never hides another.** `check` goes through all of
 them, names each problem, then exits 1. A declared source whose folder is gone
