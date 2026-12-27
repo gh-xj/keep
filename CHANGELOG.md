@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- README: why not git, restic, DVC or git-annex, and what to know before use. Pages for
+  whoever wants to contribute or report a vulnerability. The tests no longer depend on
+  the time zone of the machine.
+
 ## 0.3.3 — 2026-12-27
 
 - MIT license, a README, and it runs on Linux.

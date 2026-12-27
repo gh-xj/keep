@@ -79,8 +79,8 @@ last period: not within `due`). The last is measured between neighbouring items 
 stretch ending at the last look, so a hole is found even when every run
 succeeded and `check` itself missed a week.
 *Test:* stop the collector; make one chat fail and the others pass; hand over
-the same old data every day. Then the real case: over the WeChat rows since
-2025-01-01, eight silences ring and no ordinary day does.
+the same old data every day. On two years of real
+chats: eight silences rang and no ordinary day did.
 
 **INV-12  Late history fills its own hole and nothing else.** Rows with old
 timestamps close the silence they fall in and do not make a source look alive

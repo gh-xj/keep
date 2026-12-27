@@ -57,6 +57,34 @@ Fetching is not its work: whatever fetches hands the files over.
 `ls`, `check`, `latest` and `put` take `--json`. Exit codes: 0 fine, 1 refused or a problem, 2 not understood,
 3 stored but marked, 4 could not be done or looked up.
 
+## Why not one of these
+
+They are good at what they are for, and you may want one of them beside `keep`. None of them tells you that what
+should have come did not.
+
+- **git** keeps the versions of what you commit, and does not know that a month is missing. It is made for text
+  you edit, and [changes line endings](https://git-scm.com/docs/gitattributes) where it is told to.
+- **restic** makes encrypted backups. Reading them takes restic and the key, and it has
+  [commands to remove old ones](https://restic.readthedocs.io/en/stable/060_forget.html). `keep` is not a
+  backup: use restic to back up the folder of `keep`.
+- **DVC** versions datasets and models next to code, by
+  [small `.dvc` files](https://dvc.org/doc/command-reference/add) that point to the data. Take it when the data
+  belongs to a project that computes with it.
+- **git-annex** tracks large files across many disks and machines; in git there is
+  [a link to a key](https://git-annex.branchable.com/how_it_works/), not the content. Take it when the question
+  is which disk has a file.
+
+## Know this before you use it
+
+- What it stores is **plain text on your disk**, with the path a file came from and the name of your machine
+  beside it. Encrypt the disk.
+- It refuses files with fields that look like a login (`password`, `access_token` and the like). That lowers the
+  risk and proves nothing.
+- Windows does not work. That a disk is not attached, rather than a folder gone, is only recognised under
+  `/Volumes` on macOS.
+- By default the data is in `~/.local/share/keep/<source>` and the list of sources in
+  `~/.config/keep/sources.yaml`.
+
 ## More
 
 - For agents: [`skills/keep/SKILL.md`](skills/keep/SKILL.md)
@@ -64,6 +92,7 @@ Fetching is not its work: whatever fetches hands the files over.
 - What it is and what it will not become: [`docs/core-belief.md`](docs/core-belief.md),
   [`docs/anti-patterns.md`](docs/anti-patterns.md)
 - It is young: the format on disk stays readable, the flags may still change. What you ran into belongs in an
-  issue: the command, what it answered, what you expected.
+  issue: the command, what it answered, what you expected. See also [`CONTRIBUTING.md`](CONTRIBUTING.md) and
+  [`SECURITY.md`](SECURITY.md).
 
-MIT
+[MIT](LICENSE)

@@ -3,7 +3,7 @@
 Requests that sound reasonable and are refused. Cite by number.
 
 ## NO-1  Fetching
-**Looks like:** `keep pull wechat`, a login, a browser step, a retry.
+**Looks like:** `keep pull chats`, a login, a browser step, a retry.
 **Why not:** each site breaks in its own way; a door that also fetches breaks
 with all of them. **Instead:** the collector fetches, then calls `keep`.
 
@@ -50,7 +50,7 @@ for months teaches that broken is normal. **Instead:** a person or an agent
 declares it, with a reason.
 
 ## NO-8  Knowing a source by name
-**Looks like:** `if source == "wechat"`, a plugin per site. **Why not:** the
+**Looks like:** `if source == "chats"`, a plugin per site. **Why not:** the
 code would then age with every vendor. **Instead:** what differs between sources
 is declared in their files. If it cannot be declared, it belongs in the collector.
 

@@ -41,5 +41,4 @@ cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test)
 ## Verify
 
 `task ci` (about 20 s, parts run side by side). Commit only when it exits 0.
-Private repository. The window `keep` pushes each release with its tag, never by
-force (xj, 2026-12-26); making it public needs xj.
+Only the owner pushes, with a tag for each release and never by force.

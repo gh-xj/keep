@@ -17,17 +17,17 @@ func (w *world) papers() {
 func TestCiteAndOpen(t *testing.T) { // INV-20
 	w := newWorld(t)
 	w.papers()
-	out, _ := w.keep(0, "put", "work", "--under", "repo/W-0012", "--refs", w.write("in/page 1.html", "first"), w.write("in/table.csv", "a,b\n"))
+	out, _ := w.keep(0, "put", "work", "--under", "trip/visa", "--refs", w.write("in/page 1.html", "first"), w.write("in/table.csv", "a,b\n"))
 	refs := strings.Split(strings.TrimSpace(out), "\n")[1:]
 	if len(refs) != 2 {
 		t.Fatalf("want two references: %q", out)
 	}
-	w.has(refs[0], "keep:work/repo/W-0012/page 1.html sha256:")
+	w.has(refs[0], "keep:work/trip/visa/page 1.html sha256:")
 	if got, _ := w.keep(0, "latest", refs[0]); got != "first" {
 		t.Fatalf("got %q", got)
 	}
 	// a later version does not change what the reference stands for
-	w.keep(0, "put", "work", "--under", "repo/W-0012", w.write("in/page 1.html", "second"))
+	w.keep(0, "put", "work", "--under", "trip/visa", w.write("in/page 1.html", "second"))
 	if got, _ := w.keep(0, "latest", refs[0]); got != "first" {
 		t.Fatalf("got %q", got)
 	}
@@ -52,7 +52,7 @@ func TestCiteAndOpen(t *testing.T) { // INV-20
 	out, _ = w.keep(0, "latest", refs[0], "--json")
 	w.has(out, `"arrival":1`)
 	// damage is not handed on
-	kept := w.p("root/work/arrivals/000001/files/repo/W-0012/page 1.html")
+	kept := w.p("root/work/arrivals/000001/files/trip/visa/page 1.html")
 	_ = os.Chmod(kept, 0o600)
 	_ = os.WriteFile(kept, []byte("fIrst"), 0o600)
 	if got, _ := w.keep(1, "latest", refs[0]); got != "" {
@@ -80,7 +80,7 @@ func TestWhereItCameFrom(t *testing.T) { // INV-21
 	w.papers()
 	t.Setenv("KEEP_BY", "tester")
 	value := strings.Repeat("z9", 24)
-	w.keep(0, "put", "work", "--note", "from=https://me:"+value+"@example.org/doc?id=7&access_token=abc&x="+value+"#"+value, "--note", "for=W-0012", w.write("in/a.pdf", "1"))
+	w.keep(0, "put", "work", "--note", "from=https://me:"+value+"@example.org/doc?id=7&access_token=abc&x="+value+"#"+value, "--note", "for=visa", w.write("in/a.pdf", "1"))
 	b, err := os.ReadFile(w.p("root/work/arrivals/000001/record.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +99,7 @@ func TestWhereItCameFrom(t *testing.T) { // INV-21
 		t.Fatal(err)
 	}
 	if r.Format != 1 || r.By != "tester" || !strings.HasPrefix(r.Program, "keep ") || r.Machine == "" || !strings.Contains(r.Declaration, "whoever works on it") ||
-		r.Notes["from"] != "https://example.org/doc?id=7" || r.Notes["for"] != "W-0012" || !strings.HasSuffix(r.Set[0].Origin, "/in/a.pdf") {
+		r.Notes["from"] != "https://example.org/doc?id=7" || r.Notes["for"] != "visa" || !strings.HasSuffix(r.Set[0].Origin, "/in/a.pdf") {
 		t.Fatalf("%+v", r)
 	}
 	// the declaration is written again only when it changed
@@ -124,29 +124,29 @@ func TestFolderAndSince(t *testing.T) { // INV-22
 	w := newWorld(t)
 	w.papers()
 	w.chat()
-	for i, id := range []string{"W-1", "W-2", "W-1", "W-10"} {
+	for i, id := range []string{"n-1", "n-2", "n-1", "n-10"} {
 		w.keep(0, "put", "work", "--under", id, w.write("in/"+string(rune('a'+i))+".txt", id+string(rune('a'+i))))
 	}
-	if out, _ := w.keep(0, "latest", "work", "W-1/"); out != "W-1/a.txt\nW-1/c.txt\n" {
+	if out, _ := w.keep(0, "latest", "work", "n-1/"); out != "n-1/a.txt\nn-1/c.txt\n" {
 		t.Fatalf("got %q", out)
 	}
-	w.keep(0, "latest", "work", "W-1/", "--to", w.p("out"))
+	w.keep(0, "latest", "work", "n-1/", "--to", w.p("out"))
 	if m := tree(t, w.p("out")); len(m) != 2 {
 		t.Fatalf("%v", m)
 	}
-	w.keep(4, "latest", "work", "W-3/")
+	w.keep(4, "latest", "work", "n-3/")
 	// known bytes under another name, brought by somebody else, are new there and theirs
-	w.keep(0, "put", "work", "--under", "W-2", "--by", "other", w.write("in/a.txt", "W-1a"))
-	out, _ := w.keep(0, "latest", "work", "W-2/", "--since", "4", "--json")
+	w.keep(0, "put", "work", "--under", "n-2", "--by", "other", w.write("in/a.txt", "n-1a"))
+	out, _ := w.keep(0, "latest", "work", "n-2/", "--since", "4", "--json")
 	w.has(out, `"arrival":5`)
 	w.has(out, `"by":"other"`)
-	w.keep(0, "put", "work", "--under", "W-1", w.write("in/a.txt", "W-1a")) // nothing new
+	w.keep(0, "put", "work", "--under", "n-1", w.write("in/a.txt", "n-1a")) // nothing new
 	if out, _ := w.keep(0, "latest", "work", "--since", "5"); out != "" {
 		t.Fatalf("got %q", out)
 	}
 	out, e := w.keep(0, "latest", "work", "--since", "2", "--json")
 	w.has(e, "up to arrival 6")
-	if strings.Count(out, "\n") != 3 || strings.Contains(out, "W-2/b") {
+	if strings.Count(out, "\n") != 3 || strings.Contains(out, "n-2/b") {
 		t.Fatalf("got %s", out)
 	}
 	w.keep(2, "latest", "work", "--since", "9")
@@ -212,14 +212,14 @@ func TestEachWithItsOwnAddress(t *testing.T) { // INV-21
 	value := strings.Repeat("z9", 24)
 	a, b, c := w.write("in/a.html", "1"), w.write("in/b c.html", "2"), w.write("in/plain.pdf", "3")
 	list := w.write("list", a+"\thttps://example.org/a?id=7&access_token="+value+"\r\n\n"+b+"\tfrom=https://example.org/b\tseen=in the browser\n")
-	out, _ := w.keep(0, "put", "work", "--under", "x", "--refs", "--note", "for=W-1", "--note", "from=https://example.org/", "--list", list, c)
+	out, _ := w.keep(0, "put", "work", "--under", "x", "--refs", "--note", "for=n-1", "--note", "from=https://example.org/", "--list", list, c)
 	if strings.Count(out, "keep:work/x/") != 3 {
 		t.Fatal(out)
 	}
 	want := map[string]map[string]string{
-		"x/a.html":    {"for": "W-1", "from": "https://example.org/a?id=7"},
-		"x/b c.html":  {"for": "W-1", "from": "https://example.org/b", "seen": "in the browser"},
-		"x/plain.pdf": {"for": "W-1", "from": "https://example.org/"},
+		"x/a.html":    {"for": "n-1", "from": "https://example.org/a?id=7"},
+		"x/b c.html":  {"for": "n-1", "from": "https://example.org/b", "seen": "in the browser"},
+		"x/plain.pdf": {"for": "n-1", "from": "https://example.org/"},
 	}
 	out, _ = w.keep(0, "latest", "work", "--json")
 	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {

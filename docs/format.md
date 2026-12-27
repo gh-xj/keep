@@ -54,9 +54,9 @@ period it covers (or `none`), and missing months are found by that. A source wit
 ## source.yaml
 
 ```yaml
-name: wechat
-what: WeChat messages as wx history returns them
-who: wechat triage                # who fetches it and gets asked when it breaks
+name: chats
+what: chat messages, as the exporter returns them
+who: chat-collector               # who fetches it and gets asked when it breaks
 kind: rows
 every: 1d                         # somebody looks at least this often
 due: 45d                          # files, optional: how long after a period ends the next one may take to arrive

@@ -1,6 +1,6 @@
 package cli
 
-// What the person who judged 0.1.0 by xj's own words ran into.
+// What the first person who tried 0.1.0 without having built it ran into.
 
 import (
 	"strings"

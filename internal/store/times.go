@@ -90,9 +90,12 @@ func itemTime(raw string, zone *time.Location) (time.Time, bool) {
 	return t, err == nil && !strings.HasPrefix(raw, "{") && len(s) >= 10
 }
 
+// Localtime is a link to the zone of this machine. The tests put their own in its place.
+var Localtime = "/etc/localtime"
+
 // localZone is the name behind /etc/localtime; $TZ is ignored because it goes stale.
 func localZone() string {
-	if p, err := os.Readlink("/etc/localtime"); err == nil {
+	if p, err := os.Readlink(Localtime); err == nil {
 		if _, name, ok := strings.Cut(p, "zoneinfo/"); ok {
 			return name
 		}

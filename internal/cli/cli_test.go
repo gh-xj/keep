@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gh-xj/keep/internal/store"
 )
 
 // world is a throwaway home with its own list of sources and its own clock.
@@ -24,6 +26,10 @@ func newWorld(t *testing.T) *world {
 	w := &world{t, t.TempDir()}
 	t.Setenv("KEEP_SOURCES", w.p("cfg/sources.yaml"))
 	t.Setenv("KEEP_ROOT", w.p("root"))
+	store.Localtime = filepath.Join(w.dir, "localtime") // the tests speak of the days of one zone, wherever they run
+	if err := os.Symlink("/usr/share/zoneinfo/America/Los_Angeles", store.Localtime); err != nil {
+		t.Fatal(err)
+	}
 	w.clock("2026-12-26T20:00:00Z")
 	for _, v := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
 		t.Setenv(v, "")
