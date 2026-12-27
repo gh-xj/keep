@@ -34,7 +34,10 @@ var assigned = regexp.MustCompile(`^\s*(?:export\s+)?["']?([A-Za-z][A-Za-z_-]{2,
 
 // code is a value that stands for a login and is none: what a program or a manual writes there.
 // client_secret=os.getenv("X"), api_key=self.api_key, token: ${TOKEN}, password=your_password
-var code = regexp.MustCompile(`^(?:[A-Za-z_.]+[(\[]|\$[({]|\$[A-Za-z_]+[,;)]*$|<[^>]*>|\{\{|(?i:your[_-]|process\.env\.|x+$))`)
+var code = regexp.MustCompile(`^(?:[A-Za-z_.]+[(\[]|\$[({]|\$[A-Za-z_]+[,;)]*$|<[^>]*>|\{\{|(?i:your[_-]|process\.env\.))`)
+
+// blank is what a manual puts in the place of a login: xxxx-xxx-xxx
+var blank = regexp.MustCompile(`^[xX-]+$`)
 
 // variable is a name without a digit in it; it counts as code when it ends like a listed field: self.openai_api_key
 var variable = regexp.MustCompile(`^([A-Za-z_.]+)[,;)\]}]*$`)
@@ -54,7 +57,7 @@ func isCode(value, rest string) bool {
 			}
 		}
 	}
-	return code.MatchString(value)
+	return blank.MatchString(value) || code.MatchString(value)
 }
 
 // credentialIn gives the name of the first listed field that holds a value, or "".
@@ -132,14 +135,15 @@ func credentialInJSON(r io.Reader) (name string, ok bool) {
 		if !isString {
 			continue
 		}
-		if len(s) >= shortest && isCredentialName(top.key) {
+		held := len(s) >= shortest && !blank.MatchString(s)
+		if held && isCredentialName(top.key) {
 			return top.key, true
 		}
 		// {"name": "Cookie", "value": "..."} as browsers export it
 		if top.key == "name" {
 			top.named = s
 		}
-		if top.key == "value" && len(s) >= shortest {
+		if top.key == "value" && held {
 			top.held = true
 		}
 		if top.held && isCredentialName(top.named) {

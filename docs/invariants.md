@@ -116,7 +116,7 @@ list (token, cookie, password and the like) is refused whole; the field is
 named, the value is not. A value under eight characters, a field with another name, or a token pasted into the
 text of a chat, gets through: the list lowers the risk and proves nothing. What a
 program or a manual writes in place of one (`api_key=os.getenv("X")`,
-`token: ${TOKEN}`, `password=your_password`) is not a login.
+`token: ${TOKEN}`, `password=your_password`, `xxxx-xxx-xxx`) is not a login.
 *Test:* one per listed field, one from standard input, and a chat message that merely talks about a
 password, which must be stored.
 

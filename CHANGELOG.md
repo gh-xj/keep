@@ -4,6 +4,9 @@
 
 - When several `ls` run at once, one of them reads a changed source again and the others
   wait for it.
+- When several `ls` run at once, one of them reads a changed source again and the
+  others wait for it.
+- A value of nothing but x and hyphens, such as `xxxx-xxx-xxx`, is no login.
 
 ## 0.3.1 — 2026-12-27
 

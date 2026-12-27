@@ -520,6 +520,12 @@ func TestCredentials(t *testing.T) { // INV-17
 		"    client_secret=os.getenv('CLIENT_SECRET'),\n    client_secret=client_secret)\n  api_key=self.openai_api_key)\n"+
 		"export API_KEY=${MY_API_KEY}\nTOKEN=$MY_TOKEN\nAPI_KEY='your_key_here'\ntoken: <your-token-here>\napi_key=os.environ[\"KEY\"])\nsecret: xxxxxxxxxxxx\n"+
 		"  cookie = settings.read()\n  cookie = theName + '=' + theValue + '; expires=' + when + '; path=/'\n  cookie = theName + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'\n"))
+	w.keep(0, "put", "bank", "--covers", "none", w.write("in/page.html", "api_key = 'xxxx-xxx-xxx'\nTOKEN: XXXXXXXX-XXXX-XXXX\n"))
+	w.keep(0, "put", "bank", "--covers", "none", w.write("in/page.json", `{"api_key":"xxxx-xxx-xxx","headers":[{"name":"Cookie","value":"xxxxxxxx"}]}`))
+	for i, v := range []string{"xxxx-xxx-xx7", "xxxx-" + value, "sk-xxxx-abcdefgh"} { // one other character, and it may be real
+		w.keep(1, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/x%d.md", i), "api_key = '"+v+"'\n"))
+		w.keep(1, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/x%d.json", i), `{"api_key":"`+v+`"}`))
+	}
 	w.keep(1, "put", "bank", "--covers", "none", w.write("in/book2.md", "client_secret=os.getenv('CLIENT_SECRET')\nclient_secret="+value+"\n"))
 }
 
