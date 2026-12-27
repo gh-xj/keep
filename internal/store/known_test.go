@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -68,5 +69,34 @@ func TestListAfterAReaderFoundDamage(t *testing.T) { // INV-27
 			t.Fatal("damaged bytes were handed on")
 		}
 		problems(1)
+	}
+}
+
+// Twelve windows asked at once, and each read everything again.
+func TestManyListsReadOnce(t *testing.T) { // INV-27
+	dir := t.TempDir()
+	h := &Home{List: filepath.Join(dir, "s.yaml"), Root: dir, State: filepath.Join(dir, "state"), Now: time.Now}
+	if err := h.Declare(&Source{Name: "bank", What: "w", Who: "w", Kind: Files, Every: "none", Zone: "UTC"}); err != nil {
+		t.Fatal(err)
+	}
+	in := filepath.Join(dir, "a.pdf")
+	_ = os.WriteFile(in, bytes.Repeat([]byte("x"), 30<<20), 0o600) // long enough to read for all to meet
+	if _, err := h.Put("bank", PutOptions{Paths: []string{in}}); err != nil {
+		t.Fatal(err)
+	}
+	var all sync.WaitGroup
+	checked := make([]time.Time, 12)
+	for i := range checked {
+		all.Go(func() {
+			if rs, err := h.Overview([]string{"bank"}); err == nil {
+				checked[i] = rs[0].Checked
+			}
+		})
+	}
+	all.Wait()
+	for _, c := range checked {
+		if c.IsZero() || !c.Equal(checked[0]) {
+			t.Fatalf("read more than once: %v", checked)
+		}
 	}
 }

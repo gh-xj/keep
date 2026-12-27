@@ -64,11 +64,20 @@ func (h *Home) mark(name string) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-// Overview gives the sources, all when none is named, as the last check found it, and checks those that are not as they were then.
+// Overview gives the given sources, or every one, as the last check found them, and checks those that are
+// not as they were then. Of several that run at once, one reads a source again and the others wait for it.
 func (h *Home) Overview(names []string) ([]*Report, error) {
 	return h.each(names, 4, func(name string) *Report {
 		if r := h.known(name); r != nil {
 			return r
+		}
+		if s, err := h.Open(name); err == nil && os.MkdirAll(h.State, 0o700) == nil {
+			if unlock, err := lock(h.knownOf(s.Name) + ".lock"); err == nil {
+				defer unlock()
+				if r := h.known(name); r != nil {
+					return r
+				}
+			}
 		}
 		return h.look(name, false)
 	})
