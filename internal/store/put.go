@@ -18,7 +18,7 @@ import (
 type PutOptions struct {
 	Paths   []string
 	Covers  string
-	Taken   string
+	Taken   *string // nil is now; an empty one is a mistake, usually an unset variable
 	Failed  []string
 	Partial bool
 	Nothing bool
@@ -71,6 +71,9 @@ func (s *Source) gather(paths []string) (out []input, err error) {
 		info, err := os.Stat(real)
 		if err != nil {
 			return nil, err
+		}
+		if filepath.Base(abs) == ".DS_Store" {
+			continue
 		}
 		if info.Mode().IsRegular() {
 			if err := add(real, filepath.Base(abs)); err != nil {
@@ -169,13 +172,21 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	}
 	now := h.Now()
 	taken := now
-	if o.Taken != "" {
-		if taken, err = ParseMoment(o.Taken, s.Loc); err != nil {
+	for _, f := range o.Failed {
+		if f == "" {
+			return nil, ErrUsage{"--failed needs the name of the part"}
+		}
+	}
+	if o.Taken != nil {
+		if taken, err = ParseMoment(*o.Taken, s.Loc); err != nil {
 			return nil, ErrUsage{"--taken: " + err.Error()}
 		}
 		if taken.After(now) {
 			return nil, ErrUsage{"--taken is in the future"}
 		}
+	}
+	if from, _, _ := ParsePeriod(o.Covers, s.Loc); o.Covers != "" && from.After(taken) {
+		return nil, ErrUsage{"--covers: that period had not started when this was read"}
 	}
 	in, err := s.gather(o.Paths)
 	if err != nil {
@@ -195,13 +206,20 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		return nil, err
 	}
 	r := &Record{Arrival: 1, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers, Failed: o.Failed, Partial: o.Partial,
-		Declared: Declared{s.Kind, s.Every, s.Quiet, s.From, s.ID, s.Time}}
+		Declared: s.declared()}
+	lastNumber, lastSum := s.last()
 	if len(all) > 0 {
 		last := all[len(all)-1]
 		r.Arrival = last.Arrival + 1
 		if last.raw != nil {
 			r.Previous = hash(last.raw)
 		}
+	}
+	if lastNumber >= r.Arrival-1 && lastNumber > 0 { // what .last remembers wins over what is on disk now
+		r.Arrival, r.Previous = lastNumber+1, lastSum
+	}
+	if n := s.ahead(r.Arrival - 1); n > 0 {
+		return nil, fmt.Errorf("source.yaml has a line for arrival %d, which does not exist yet; correct it first. %s", n, nothingStored)
 	}
 
 	incoming := filepath.Join(s.Folder, ".incoming") // only ever holds an arrival that was never finished
@@ -222,7 +240,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	}
 	sums := map[string]string{}
 	if s.Kind == Rows {
-		err = s.stageRows(r, inOrder(all), in, stage, sums)
+		err = s.stageRows(r, all, in, stage, sums)
 	} else {
 		err = s.stageFiles(r, all, in, stage, sums)
 	}
@@ -246,7 +264,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = errors.Join(writeNew(filepath.Join(stage, "SHA256SUMS"), list, 0o400), writeNew(filepath.Join(stage, "record.json"), append(b, '\n'), 0o400))
+	err = errors.Join(writeNew(filepath.Join(stage, "SHA256SUMS"), list, 0o400), writeNew(filepath.Join(stage, "record.json"), append(b[:len(b):len(b)], '\n'), 0o400))
 	if err != nil {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)
 	}
@@ -265,7 +283,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)
 	}
-	return r, errors.Join(syncDir(s.arrivalsDir()), syncDir(s.Folder))
+	return r, errors.Join(syncDir(s.arrivalsDir()), s.setLast(r.Arrival, hash(append(b, '\n'))), syncDir(s.Folder))
 }
 
 func syncDir(p string) error {
@@ -276,21 +294,48 @@ func syncDir(p string) error {
 	return errors.Join(f.Sync(), f.Close())
 }
 
-func (s *Source) stageRows(r *Record, order []*arrival, in []input, stage string, sums map[string]string) error {
-	backfill := len(order) > 0 && r.Taken.Before(order[len(order)-1].Taken)
+func (s *Source) declared() Declared {
+	return Declared{Kind: s.Kind, Every: s.Every, Quiet: s.Quiet, From: s.From, Zone: s.Zone, ID: s.ID, Time: s.Time}
+}
+
+// ahead gives an arrival number that source.yaml speaks of and that is higher than any there has been.
+func (s *Source) ahead(last int) int {
+	for _, v := range s.Void {
+		if v.Arrival > last {
+			return v.Arrival
+		}
+	}
+	for _, e := range s.Explained {
+		if e.Arrival > last {
+			return e.Arrival
+		}
+	}
+	return 0
+}
+
+func (s *Source) stageRows(r *Record, all []*arrival, in []input, stage string, sums map[string]string) error {
 	broken, future := 0, 0
+	store := func(p string, b []byte) error {
+		if len(b) == 0 {
+			return nil
+		}
+		to := filepath.Join(stage, filepath.FromSlash(p))
+		sums[p] = hash(b)
+		return errors.Join(os.MkdirAll(filepath.Dir(to), 0o700), writeNew(to, b, 0o400))
+	}
 	for _, i := range in {
 		b, err := os.ReadFile(i.from)
 		if err != nil {
 			return err
 		}
-		handed := s.lines(b)
+		object := strings.TrimSuffix(i.path, rowsExt)
+		handed := lines(b, s.Loc, r.Declared)
 		r.Handed += len(handed)
-		kept, err := s.kept(order, strings.TrimSuffix(i.path, rowsExt))
+		past, bytesOf, _, err := s.history(all, object, false) // a damaged file must not keep a good copy out
 		if err != nil {
 			return err
 		}
-		add, versions, twice := news(kept, handed, backfill)
+		add, again, versions, twice := sift(past, bytesOf, handed)
 		r.Versions += versions
 		r.doubt("items handed over twice in different words, so id may not name a row", twice)
 		var out []byte
@@ -303,15 +348,13 @@ func (s *Source) stageRows(r *Record, order []*arrival, in []input, stage string
 			out = append(append(out, a.line...), '\n')
 		}
 		r.Kept += len(add)
-		if len(add) == 0 {
-			continue
+		seen := strings.Join(again, "\n")
+		if seen != "" {
+			seen += "\n"
 		}
-		p := "files/" + i.path
-		to := filepath.Join(stage, filepath.FromSlash(p))
-		if err := errors.Join(os.MkdirAll(filepath.Dir(to), 0o700), writeNew(to, out, 0o400)); err != nil {
+		if err := errors.Join(store(rowsPath(object), out), store(seenPath(object), []byte(seen))); err != nil {
 			return fmt.Errorf("%s: %w", i.from, err)
 		}
-		sums[p] = hash(out)
 	}
 	r.doubt("rows without a readable id or time", broken)
 	r.doubt("rows dated after they were read", future)
@@ -339,9 +382,10 @@ const shrunk = "files that came back at less than half their size"
 
 func (s *Source) stageFiles(r *Record, all []*arrival, in []input, stage string, sums map[string]string) error {
 	where := map[string]string{} // hash -> bytes already kept, relative to arrivals/
+	checked := map[string]bool{}
 	for _, a := range all {
 		for p, sum := range a.sums {
-			if _, err := os.Lstat(filepath.Join(a.dir, filepath.FromSlash(p))); err == nil && where[sum] == "" {
+			if where[sum] == "" {
 				where[sum] = number(a.Arrival) + "/" + p
 			}
 		}
@@ -355,6 +399,12 @@ func (s *Source) stageFiles(r *Record, all []*arrival, in []input, stage string,
 		sum, info, err := copyWhole(i.from, to)
 		if err != nil {
 			return fmt.Errorf("%s: %w", i.from, err)
+		}
+		if at := where[sum]; at != "" && !checked[at] { // point only at bytes that are still good
+			if now, err := hashFile(filepath.Join(s.arrivalsDir(), filepath.FromSlash(at))); err != nil || now != sum {
+				where[sum] = ""
+			}
+			checked[at] = true
 		}
 		m := Member{Path: i.path, Modified: info.ModTime().UTC(), At: where[sum], SHA256: sum, Bytes: info.Size()}
 		if m.At == "" {
@@ -377,5 +427,33 @@ func (s *Source) stageFiles(r *Record, all []*arrival, in []input, stage string,
 		}
 	}
 	r.doubt(shrunk, n)
+	if !r.Partial && len(r.Failed) == 0 {
+		was, is := map[string]int{}, folders(r.Set)
+		for _, a := range inOrder(all) {
+			if !a.Partial && len(a.Failed) == 0 {
+				for f, n := range folders(a.Set) {
+					was[f] = n
+				}
+			}
+		}
+		n = 0
+		for f := range is {
+			if is[f]*2 < was[f] {
+				n++
+			}
+		}
+		r.doubt("folders that came back with less than half their files", n)
+	}
 	return nil
+}
+
+// folders counts the files per folder as it was handed over. Files handed over one by one have none.
+func folders(set []Member) map[string]int {
+	out := map[string]int{}
+	for _, m := range set {
+		if f, _, ok := strings.Cut(m.Path, "/"); ok {
+			out[f]++
+		}
+	}
+	return out
 }

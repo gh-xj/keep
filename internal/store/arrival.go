@@ -39,6 +39,7 @@ type Declared struct {
 	Every string   `json:"every"`
 	Quiet string   `json:"quiet,omitempty"`
 	From  string   `json:"from,omitempty"`
+	Zone  string   `json:"zone"`
 	ID    []string `json:"id,omitempty"`
 	Time  string   `json:"time,omitempty"`
 }
@@ -124,6 +125,80 @@ func (s *Source) load() (all []*arrival, bad []problem, err error) {
 		all = append(all, a)
 	}
 	return all, bad, nil
+}
+
+// zone is where the times of this arrival were counted when it came in.
+func (a *arrival) zone(s *Source) *time.Location {
+	if l, err := time.LoadLocation(a.Declared.Zone); err == nil && a.Declared.Zone != "" {
+		return l
+	}
+	return s.Loc
+}
+
+// The number and the record hash of the last arrival are also kept in .last, outside arrivals/,
+// because nothing after it vouches for the last one. It is the only thing keep rewrites.
+func (s *Source) last() (n int, sum string) {
+	b, err := os.ReadFile(filepath.Join(s.Folder, ".last"))
+	if err != nil {
+		return 0, ""
+	}
+	_, _ = fmt.Sscanf(string(b), "%d %s", &n, &sum)
+	return n, sum
+}
+
+func (s *Source) setLast(n int, sum string) error {
+	tmp := filepath.Join(s.Folder, ".incoming", "last")
+	if err := writeNew(tmp, []byte(fmt.Sprintf("%s %s\n", number(n), sum)), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(s.Folder, ".last"))
+}
+
+// edited lists the arrivals whose record is not the one the next arrival, or .last, vouches for.
+func (s *Source) edited(all []*arrival) (out []int) {
+	last, sum := s.last()
+	for i, a := range all {
+		if a.raw == nil || a.void {
+			continue
+		}
+		want := ""
+		if i+1 < len(all) && all[i+1].Arrival == a.Arrival+1 && all[i+1].raw != nil {
+			want = all[i+1].Previous
+		} else if a.Arrival == last {
+			want = sum
+		}
+		if want != "" && want != hash(a.raw) {
+			out = append(out, a.Arrival)
+		}
+	}
+	return out
+}
+
+// covering gives the periods that count. An arrival fills its period only when it was read whole and
+// at least one of its files was not already the proof of another period.
+func (s *Source) covering(all []*arrival) (out []span) {
+	used := map[string]bool{}
+	for _, a := range all {
+		if a.void || a.raw == nil || a.Covers == "" || a.Partial || len(a.Failed) > 0 {
+			continue
+		}
+		fresh := false
+		for _, m := range a.Set {
+			fresh = fresh || !used[m.SHA256]
+		}
+		from, to, err := ParsePeriod(a.Covers, a.zone(s))
+		if !fresh || err != nil {
+			continue
+		}
+		for _, m := range a.Set {
+			used[m.SHA256] = true
+		}
+		if to.After(a.Taken) {
+			to = a.Taken
+		}
+		out = append(out, span{from, to})
+	}
+	return out
 }
 
 // inOrder gives the arrivals that count for reading, oldest reading of the source first.

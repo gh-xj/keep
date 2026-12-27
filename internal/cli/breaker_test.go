@@ -1,0 +1,297 @@
+package cli
+
+// What somebody who only had the program and the documents found on 2026-12-26 by trying to make
+// keep lose or misreport data without a word. One test per finding, or per shared cause.
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func (w *world) remove(rel string) {
+	w.Helper()
+	_ = filepath.Walk(w.p(rel), func(p string, _ os.FileInfo, _ error) error { return os.Chmod(p, 0o700) })
+	if err := os.RemoveAll(w.p(rel)); err != nil {
+		w.Fatal(err)
+	}
+}
+
+func (w *world) rewrite(rel, from, to string) {
+	w.Helper()
+	p := w.p(rel)
+	b, err := os.ReadFile(p)
+	if err != nil || !bytes.Contains(b, []byte(from)) {
+		w.Fatalf("%s has no %q (%v)", rel, from, err)
+	}
+	_ = os.Chmod(p, 0o600)
+	if err := os.WriteFile(p, bytes.Replace(b, []byte(from), []byte(to), 1), 0o600); err != nil {
+		w.Fatal(err)
+	}
+}
+
+const at = "2026-12-26T01:00:00Z"
+
+func TestLastArrivalLost(t *testing.T) { // 1
+	w := newWorld(t)
+	w.chat()
+	for i, s := range []string{"a", "b", "c"} {
+		w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(i, at, s)))
+	}
+	w.remove("root/chat/arrivals/000003")
+	out, _ := w.keep(1, "check")
+	w.has(out, "arrival 3 is missing")
+	out, _ = w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(9, at, "d")))
+	w.has(out, "arrival 4") // the number is not used again
+	out, _ = w.keep(1, "check")
+	if strings.TrimSpace(out) != "chat: arrival 3 is missing" {
+		t.Fatalf("got:\n%s", out)
+	}
+	w.edit("chat", "void:\n  - {arrival: 3, why: lost}\n")
+	w.keep(0, "check")
+}
+
+func TestSeenAgainIsRemembered(t *testing.T) { // 2 and 3
+	w := newWorld(t)
+	w.chat()
+	a, b := w.write("a/c.jsonl", msg(1, at, "A")), w.write("b/c.jsonl", msg(1, at, "B"))
+	w.keep(0, "put", "chat", a, "--taken", "2026-12-26T10:00Z")
+	w.keep(0, "put", "chat", a) // now: still A
+	w.keep(0, "put", "chat", b, "--taken", "2026-12-26T11:00Z")
+	out, _ := w.keep(0, "latest", "chat", "c")
+	w.has(out, `"text":"A"`)
+	w.edit("chat", "void:\n  - {arrival: 1, why: test}\n") // arrival 2 was handed the same row and is not void
+	out, _ = w.keep(0, "latest", "chat", "c")
+	w.has(out, `"text":"A"`)
+}
+
+func TestNamesThatAreOneNameOnThisDisk(t *testing.T) { // 4
+	w := newWorld(t)
+	w.chat()
+	w.keep(0, "put", "chat", w.write("a/ann.jsonl", msg(1, at, "lower")))
+	w.keep(0, "put", "chat", w.write("b/Ann.jsonl", msg(2, at, "upper")))
+	if _, err := os.Stat(w.p("a/ANN.jsonl")); err != nil {
+		t.Skip("this disk tells upper and lower case apart")
+	}
+	_, e := w.keep(1, "latest", "chat", "--to", w.p("out"))
+	w.has(e, "is not complete")
+	out, _ := w.keep(0, "latest", "chat", "Ann")
+	w.has(out, "upper")
+}
+
+func TestNewestRecordEdited(t *testing.T) { // 5
+	w := newWorld(t)
+	w.set("31d")
+	w.write("in/st/a", "a")
+	w.write("in/st/b", "b")
+	w.keep(0, "put", "bank", "--covers", "none", w.p("in/st"))
+	w.rewrite("root/bank/arrivals/000001/record.json", "st/b", "st/x")
+	out, _ := w.keep(1, "check")
+	w.has(out, "arrival 1: its record was changed")
+	w.keep(1, "latest", "bank", "st/a")
+	w.keep(0, "put", "bank", "--nothing") // the next arrival does not make the edit true
+	out, _ = w.keep(1, "check")
+	w.has(out, "arrival 1: its record was changed")
+}
+
+func TestPartNotRead(t *testing.T) { // 6 and 7
+	w := newWorld(t)
+	w.set("31d")
+	w.clock("2026-02-01T20:00:00Z")
+	w.write("in/e/chk", "1")
+	sav := w.write("in/e/sav", "2")
+	w.keep(0, "put", "bank", w.p("in/e"), "--covers", "2026-01")
+	_ = os.Remove(sav)
+	w.write("in/e/chk", "3")
+	w.clock("2026-03-01T20:00:00Z")
+	w.keep(0, "put", "bank", w.p("in/e"), "--covers", "2026-02", "--failed", "sav")
+	out, _ := w.keep(0, "latest", "bank", "e/sav")
+	if out != "2" {
+		t.Fatalf("the last good copy is gone: %q", out)
+	}
+	w.clock("2026-04-10T20:00:00Z")
+	w.keep(0, "put", "bank", "--nothing")
+	out, _ = w.keep(1, "check")
+	w.has(out, "no data from 2026-02-01") // February was not read whole
+	w.write("in/e/chk", "4")
+	out, _ = w.keep(0, "put", "bank", w.p("in/e"), "--covers", "2026-02", "--partial")
+	w.has(out, "fills no period")
+	out, _ = w.keep(1, "check")
+	w.has(out, "no data from 2026-02-01")
+}
+
+func TestNeverAnyStatement(t *testing.T) { // next to 8 and 16
+	w := newWorld(t)
+	w.set("31d")
+	for _, d := range []string{"2026-01-01", "2026-02-01", "2026-03-01", "2026-04-01"} {
+		w.clock(d + "T20:00:00Z")
+		w.keep(0, "put", "bank", "--nothing")
+	}
+	out, _ := w.keep(1, "check")
+	w.has(out, "no data from 2026-01-01")
+	_, e := w.keep(2, "put", "bank", w.write("in/x.pdf", "x"), "--covers", "2026-12")
+	w.has(e, "had not started")
+}
+
+func TestLineForAnArrivalThatIsNotThere(t *testing.T) { // 9
+	w := newWorld(t)
+	w.chat()
+	f := w.write("in/a.jsonl", msg(1, at, "x"))
+	w.keep(0, "put", "chat", f)
+	w.edit("chat", "void:\n  - {arrival: 2, why: typo for 1}\n")
+	out, _ := w.keep(1, "check")
+	w.has(out, "line for arrival 2, which does not exist")
+	_, e := w.keep(1, "put", "chat", f)
+	w.has(e, "Nothing was stored")
+}
+
+func TestSourceElsewhereDropsOffTheList(t *testing.T) { // 10
+	w := newWorld(t)
+	w.chat()
+	w.keep(0, "put", "chat", "--nothing")
+	args := []string{"declare", "far", "--what", "x", "--who", "y", "--kind", "files", "--every", "31d", "--at", w.p("elsewhere")}
+	w.keep(0, args...)
+	w.keep(0, "put", "far", "--nothing")
+	w.rewrite("cfg/sources.yaml", "far: "+w.p("elsewhere")+"\n", "")
+	out, _ := w.keep(1, "check")
+	w.has(out, "far: it is not in the list")
+	_, e := w.keep(1, args...) // back on the list, and says that the flags were not used
+	w.has(e, "was not used")
+	w.keep(0, "check")
+}
+
+func TestIDCorrectedLater(t *testing.T) { // 12
+	w := newWorld(t)
+	w.keep(0, "declare", "chat", "--what", "m", "--who", "p", "--kind", "rows", "--every", "1d", "--quiet", "30h", "--id", "id", "--time", "ts")
+	w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, at, "A")))
+	w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, at, "B")))
+	w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, "2026-12-26T09:00:00Z", "other"))) // the id was used again
+	count := func(want int) {
+		t.Helper()
+		if out, _ := w.keep(0, "latest", "chat", "a"); strings.Count(out, "\n") != want {
+			t.Fatalf("want %d rows:\n%s", want, out)
+		}
+	}
+	count(1)
+	w.rewrite("root/chat/source.yaml", "id: [id]", "id: [id, ts]")
+	w.edit("chat", "changed:\n  - {what: id, from: id, to: \"id,ts\", on: 2026-12-26, why: ids are used again}\n")
+	w.keep(0, "check")
+	count(2) // corrected for old rows too
+	w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, at, "B")))
+	count(2)
+}
+
+func TestNewFieldDoesNotUndoOldRows(t *testing.T) { // 12
+	w := newWorld(t)
+	w.chat()
+	w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, "2026-12-20T01:00:00Z", "A")+msg(2, "2026-12-26T01:00:00Z", "B")))
+	w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, "2026-12-20T01:00:00Z", "A2")))
+	w.rewrite("root/chat/source.yaml", "id: [id, ts]", "id: [uuid]")
+	w.rewrite("root/chat/source.yaml", "time: ts", "time: when")
+	w.edit("chat", "changed:\n  - {what: id, from: \"id,ts\", to: uuid, on: 2026-12-26, why: x}\n  - {what: time, from: ts, to: when, on: 2026-12-26, why: x}\n")
+	out, _ := w.keep(0, "latest", "chat", "a")
+	if strings.Count(out, "\n") != 2 {
+		t.Fatalf("got:\n%s", out)
+	}
+	out, _ = w.keep(1, "check")
+	w.has(out, "silent from 2026-12-19") // the hole is still there
+}
+
+func TestOneIDTwoSpellings(t *testing.T) { // 13
+	w := newWorld(t)
+	w.chat()
+	for _, pair := range [][2]string{{`"\u00e9"`, `"é"`}, {`"a/b"`, `"a\/b"`}, {`7`, `7.0`}, {`70`, `7e1`}} {
+		w.keep(0, "put", "chat", w.write("in/a.jsonl", `{"id":`+pair[0]+`,"ts":1798246800,"v":1}`+"\n"))
+		out, _ := w.keep(0, "put", "chat", w.write("in/a.jsonl", `{"id":`+pair[1]+`,"ts":1798246800,"v":2}`+"\n"))
+		w.has(out, "1 are new versions")
+	}
+	big := `{"id":9007199254740993,"ts":1798246800}` + "\n" + `{"id":9007199254740992,"ts":1798246800}` + "\n"
+	out, _ := w.keep(0, "put", "chat", w.write("in/b.jsonl", big))
+	w.has(out, "2 new rows, 0")
+}
+
+func TestEmptyTaken(t *testing.T) { // 14
+	w := newWorld(t)
+	w.chat()
+	w.keep(2, "put", "chat", w.write("in/a.jsonl", msg(1, at, "x")), "--taken", "")
+	w.keep(2, "put", "chat", w.p("in/a.jsonl"), "--failed", "")
+}
+
+func TestGoodCopyOfADamagedFile(t *testing.T) { // 15
+	w := newWorld(t)
+	w.set("31d")
+	f := w.write("in/jan.pdf", "jan")
+	w.keep(0, "put", "bank", "--covers", "none", f)
+	w.rewrite("root/bank/arrivals/000001/files/jan.pdf", "jan", "bad")
+	out, _ := w.keep(0, "put", "bank", "--covers", "none", f)
+	w.has(out, "1 new files")
+	if out, _ = w.keep(0, "latest", "bank", "jan.pdf"); out != "jan" {
+		t.Fatalf("got %q", out)
+	}
+	out, _ = w.keep(1, "check")
+	w.has(out, "arrival 1: files changed: 1")
+}
+
+func TestFolderCameBackNearlyEmpty(t *testing.T) { // 17
+	w := newWorld(t)
+	w.set("31d")
+	for _, n := range []string{"a", "b", "c", "d", "e"} {
+		w.write("in/st/"+n, n)
+	}
+	w.keep(0, "put", "bank", "--covers", "none", w.p("in/st"))
+	w.keep(0, "put", "bank", "--covers", "none", w.write("in/alone.pdf", "x")) // one more file is not a smaller folder
+	for _, n := range []string{"b", "c", "d", "e"} {
+		_ = os.Remove(w.p("in/st/" + n))
+	}
+	_, e := w.keep(3, "put", "bank", "--covers", "none", w.p("in/st"))
+	w.has(e, "less than half their files: 1")
+	out, _ := w.keep(0, "latest", "bank")
+	if strings.Count(out, "\n") != 6 {
+		t.Fatalf("kept files went missing:\n%s", out)
+	}
+	w.keep(1, "check")
+}
+
+func TestVoidedPeriodCanBeGivenAgain(t *testing.T) { // 18
+	w := newWorld(t)
+	w.set("400d")
+	w.keep(0, "put", "bank", w.write("in/jan.pdf", "jan"), "--covers", "2026-01")
+	f := w.write("in/feb.pdf", "feb")
+	w.keep(0, "put", "bank", f, "--covers", "2026-03")
+	out, _ := w.keep(1, "check")
+	w.has(out, "no data from 2026-02-01 to 2026-02-28")
+	w.edit("bank", "void:\n  - {arrival: 2, why: wrong month}\n")
+	w.keep(0, "put", "bank", f, "--covers", "2026-02")
+	w.keep(0, "check")
+}
+
+func TestSmallOnes(t *testing.T) {
+	w := newWorld(t)
+	w.set("31d")
+	w.keep(2, "put", "bank", "--covers", "none", w.write("in/.DS_Store", "x"))
+	w.keep(0, "put", "bank", "--nothing")
+	w.edit("bank", "from: 2062-01-01\n")
+	out, _ := w.keep(1, "check")
+	w.has(out, "from is later than the last look")
+	w.edit("bank", "---\nvoid: []\n")
+	out, _ = w.keep(1, "check")
+	w.has(out, "after a --- line")
+}
+
+func TestKilledBetweenTheRenameAndLast(t *testing.T) { // INV-4: .last one behind is an interrupted put
+	w := newWorld(t)
+	w.chat()
+	one, two := w.write("in/a.jsonl", msg(1, at, "x")), w.write("in/b.jsonl", msg(2, at, "y"))
+	w.keep(0, "put", "chat", one)
+	w.remove("root/chat/.last")
+	w.keep(0, "check")
+	w.keep(0, "put", "chat", two)
+	w.keep(0, "check")
+	w.remove("root/chat/.last") // now it is more than one behind
+	out, _ := w.keep(1, "check")
+	w.has(out, ".last is gone or behind")
+	w.keep(0, "put", "chat", "--nothing")
+	w.keep(0, "check")
+}

@@ -55,7 +55,7 @@ type declareCmd struct {
 func (c *declareCmd) Run(g *cli) error {
 	s := &store.Source{Name: c.Name, What: c.What, Who: c.Who, Kind: c.Kind, Every: c.Every, Quiet: c.Quiet, ID: c.ID, Time: c.Time, From: c.From, Zone: c.Zone, Folder: c.At}
 	if err := g.home.Declare(s); err != nil {
-		return err
+		return err // also store.ErrBack: nothing given now was used
 	}
 	fmt.Fprintf(g.out, "%s: declared in %s/source.yaml; days and months are counted in %s\n", c.Name, s.Folder, s.Zone)
 	return nil
@@ -65,8 +65,8 @@ type putCmd struct {
 	Source  string   `arg:""`
 	Paths   []string `arg:"" optional:"" name:"path" help:"Files or folders. For rows: one OBJECT.jsonl per chat or account, or a folder of them."`
 	Covers  string   `help:"files: the period this covers, such as 2026-03 or 2026-03-05..2026-03-31, or none. Missing months are found by it."`
-	Taken   string   `help:"When this was read at the source, if not now. For old exports."`
-	Failed  []string `sep:"none" placeholder:"PART" help:"A part the source did not give this time. Repeat for each."`
+	Taken   *string  `help:"When this was read at the source, if not now. For old exports."`
+	Failed  []string `sep:"none" placeholder:"PART" help:"A part the source did not give this time. Repeat for each. The next put without it says that everything was read, that part too."`
 	Partial bool     `help:"You did not look at everything, so this does not count as a look at the whole source."`
 	Nothing bool     `help:"You looked and there was nothing to hand over."`
 }
@@ -87,6 +87,9 @@ func (c *putCmd) Run(g *cli) error {
 	fmt.Fprintf(g.out, ", %d already kept", r.Handed-r.Kept)
 	if len(r.Failed) > 0 {
 		fmt.Fprintf(g.out, ", %d parts not read", len(r.Failed))
+	}
+	if r.Partial {
+		fmt.Fprint(g.out, "; partial, so it does not count as a look and fills no period")
 	}
 	fmt.Fprintln(g.out)
 	for _, d := range r.Doubts {

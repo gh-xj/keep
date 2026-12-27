@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -150,6 +151,9 @@ func readSource(folder string) (*Source, error) {
 	if err := d.Decode(s); err != nil {
 		return nil, fmt.Errorf("source.yaml: %w", err)
 	}
+	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return nil, errors.New("source.yaml: there is something after a --- line, and it would be ignored")
+	}
 	if err := s.validate(); err != nil {
 		return nil, fmt.Errorf("source.yaml: %w", err)
 	}
@@ -250,6 +254,9 @@ func (h *Home) Open(name string) (*Source, error) {
 	return s, nil
 }
 
+// ErrBack says that nothing was declared: the folder already had a declaration, and it is on the list again.
+var ErrBack = errors.New("it was declared before and had dropped off the list. It is back as it was; what you gave now was not used")
+
 // Declare creates the folder and source.yaml and adds the source to the list.
 func (h *Home) Declare(s *Source) error {
 	if s.Zone == "" {
@@ -283,7 +290,7 @@ func (h *Home) Declare(s *Source) error {
 	if old, err := readSource(folder); err == nil && old.Name != s.Name {
 		return fmt.Errorf("%s already belongs to %s", folder, old.Name)
 	} else if err == nil {
-		return h.addToList(m, s.Name, folder) // the folder was declared before and dropped off the list; its source.yaml stands
+		return errors.Join(h.addToList(m, s.Name, folder), ErrBack)
 	}
 	if left, err := os.ReadDir(folder); err == nil && len(left) > 0 {
 		return fmt.Errorf("%s is not empty; a source needs a folder of its own", folder)
@@ -303,6 +310,15 @@ func (h *Home) Declare(s *Source) error {
 
 func (h *Home) addToList(m map[string]string, name, folder string) error {
 	m[name] = folder
+	// A source kept elsewhere leaves a link under the root, so that a line lost from the list is noticed.
+	if link := filepath.Join(h.Root, name); link != folder {
+		if err := os.MkdirAll(h.Root, 0o700); err != nil {
+			return err
+		}
+		if err := os.Symlink(folder, link); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+	}
 	b, err := yaml.Marshal(m)
 	if err != nil {
 		return err
@@ -326,15 +342,22 @@ func (h *Home) unlisted() (names []string) {
 	}
 	in := map[string]bool{}
 	for _, f := range m {
-		in[f] = true
+		in[resolved(f)] = true
 	}
 	found, _ := filepath.Glob(filepath.Join(h.Root, "*", "source.yaml"))
 	for _, f := range found {
-		if d := filepath.Dir(f); !in[d] {
+		if d := filepath.Dir(f); !in[resolved(d)] {
 			names = append(names, filepath.Base(d))
 		}
 	}
 	return names
+}
+
+func resolved(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
 }
 
 func lock(path string) (func(), error) {

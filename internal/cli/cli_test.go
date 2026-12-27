@@ -159,7 +159,7 @@ func TestCreatedOnceAndAgainIsFree(t *testing.T) { // INV-2, INV-7
 	w.keep(0, "check")
 	after := tree(t, w.p("root"))
 	for p, h := range before {
-		if after[p] != h {
+		if after[p] != h && filepath.Base(p) != ".last" { // it names the newest arrival, so it moves
 			t.Errorf("changed: %s", p)
 		}
 	}

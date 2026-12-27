@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -64,6 +65,9 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 			return l, fmt.Errorf("arrival %d cannot be read, so what is current is not known; run keep check", a.Arrival)
 		}
 	}
+	if n := s.edited(all); len(n) > 0 {
+		return l, fmt.Errorf("arrival %d: its record was changed, so what is current is not known; run keep check", n[0])
+	}
 	if to != "" {
 		if left, err := os.ReadDir(to); err == nil && len(left) > 0 {
 			return l, fmt.Errorf("%s is not empty", to)
@@ -84,7 +88,14 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 			return err
 		}
 		p := filepath.Join(to, filepath.FromSlash(name))
-		return errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, b, 0o600))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			return err
+		}
+		err := writeNew(p, b, 0o600)
+		if errors.Is(err, fs.ErrExist) {
+			err = fmt.Errorf("two names are one name on this disk (upper and lower case, or two spellings of an accent): %s. Take them one by one; %s is not complete", name, to)
+		}
+		return err
 	}
 	found := false
 	list := object == "" && to == ""
@@ -132,8 +143,7 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 			}
 		}
 	} else {
-		order := inOrder(all)
-		for _, o := range objects(order) {
+		for _, o := range objects(all) {
 			if list {
 				fmt.Fprintln(w, o)
 				continue
@@ -142,11 +152,14 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 				continue
 			}
 			found = true
-			rows, err := s.kept(order, o)
+			past, _, lost, err := s.history(all, o, true)
 			if err != nil {
 				return l, err
 			}
-			rows, left := currentRows(rows)
+			if lost > 0 {
+				return l, errors.New("rows that were seen again are no longer there; run keep check")
+			}
+			rows, left := currentRows(past)
 			var b []byte
 			for _, r := range rows {
 				b = append(append(b, r.line...), '\n')
@@ -166,20 +179,22 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 }
 
 // currentRows gives every item once, as last read, ordered by when it happened.
-func currentRows(kept []row) (out []row, left int) {
-	place := map[string]int{}
-	for _, r := range kept {
-		if !r.json {
-			left++
-			continue
+func currentRows(past []reading) (out []row, left int) {
+	place, broken := map[string]int{}, map[string]bool{}
+	for _, p := range past {
+		for _, r := range p.rows {
+			if !r.json {
+				broken[r.id] = true
+				continue
+			}
+			if i, ok := place[r.id]; ok {
+				out[i] = r
+				continue
+			}
+			place[r.id] = len(out)
+			out = append(out, r)
 		}
-		if i, ok := place[r.id]; ok {
-			out[i] = r
-			continue
-		}
-		place[r.id] = len(out)
-		out = append(out, r)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].at.Before(out[j].at) })
-	return out, left
+	return out, len(broken)
 }

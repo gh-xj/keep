@@ -84,7 +84,7 @@ func oneLine(err error) string { return strings.Join(strings.Fields(err.Error())
 // checkFiles compares the disk with the records: missing, changed and extra files, missing arrivals, plain text in git.
 func (s *Source) checkFiles(r *Report, all []*arrival) {
 	next := 1
-	var previous *arrival
+	lastNumber, _ := s.last()
 	have := map[string]string{} // place relative to arrivals/ -> hash as found
 	var places []string
 	for _, a := range all {
@@ -92,13 +92,8 @@ func (s *Source) checkFiles(r *Report, all []*arrival) {
 			if !s.voided(next) {
 				r.add("arrival %d is missing", next)
 			}
-			previous = nil
 		}
 		next = a.Arrival + 1
-		if previous != nil && previous.raw != nil && a.raw != nil && a.Previous != hash(previous.raw) && !previous.void {
-			r.add("arrival %d: its record was changed", previous.Arrival)
-		}
-		previous = a
 		seen, missing, changed, extra := map[string]bool{}, 0, 0, 0
 		err := filepath.WalkDir(a.dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || d.Name() == ".DS_Store" {
@@ -149,6 +144,21 @@ func (s *Source) checkFiles(r *Report, all []*arrival) {
 			}
 		}
 	}
+	for ; next <= lastNumber; next++ {
+		if !s.voided(next) {
+			r.add("arrival %d is missing", next)
+		}
+	}
+	for _, n := range s.edited(all) {
+		r.add("arrival %d: its record was changed", n)
+	}
+	// One behind is what a put killed between its rename and .last leaves; the next put repairs it.
+	if len(all) > 0 && lastNumber < all[len(all)-1].Arrival-1 {
+		r.add(".last is gone or behind, so a lost newest arrival would not show; the next put writes it again")
+	}
+	if n := s.ahead(max(lastNumber, next-1)); n > 0 {
+		r.add("source.yaml has a line for arrival %d, which does not exist", n)
+	}
 	for _, a := range all {
 		gone := 0
 		for _, m := range a.Set {
@@ -163,7 +173,7 @@ func (s *Source) checkFiles(r *Report, all []*arrival) {
 	if left, err := os.ReadDir(s.Folder); err == nil {
 		for _, e := range left {
 			switch e.Name() {
-			case "arrivals", "source.yaml", ".lock", ".incoming", ".DS_Store":
+			case "arrivals", "source.yaml", ".last", ".lock", ".incoming", ".DS_Store":
 				continue
 			}
 			r.add("something in its folder was not put there by keep")
@@ -199,6 +209,12 @@ func (s *Source) checkDeclaration(r *Report, all []*arrival) {
 		bad       func(now, was string) bool
 	}
 	differs := func(now, was string) bool { return now != was }
+	for _, a := range all {
+		if a.raw != nil && a.Declared.Kind != s.Kind {
+			r.add("kind went from %s to %s; that cannot change, declare a new source instead", a.Declared.Kind, s.Kind)
+			return
+		}
+	}
 	for _, f := range []field{
 		{"every", s.Every, func(d Declared) string { return d.Every }, looser},
 		{"quiet", s.Quiet, func(d Declared) string { return d.Quiet }, looser},
@@ -210,7 +226,6 @@ func (s *Source) checkDeclaration(r *Report, all []*arrival) {
 			b, err := ParseMoment(was, s.Loc)
 			return was == "" || err != nil || a.After(b)
 		}},
-		{"kind", s.Kind, func(d Declared) string { return d.Kind }, differs},
 		{"id", strings.Join(s.ID, ","), func(d Declared) string { return strings.Join(d.ID, ",") }, differs},
 		{"time", s.Time, func(d Declared) string { return d.Time }, differs},
 	} {
@@ -230,7 +245,7 @@ func (s *Source) checkDeclaration(r *Report, all []*arrival) {
 		r.Notes = append(r.Notes, "quiet is none: a silence of any length passes")
 	}
 	if s.Every == "none" {
-		r.Notes = append(r.Notes, "every is none: nobody has to look")
+		r.Notes = append(r.Notes, "every is none: nobody has to look, and what is missing at the end is not reported")
 	}
 }
 
@@ -302,38 +317,26 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 
 	var had []span
 	if s.Kind == Rows {
-		for _, o := range objects(order) {
-			for _, a := range order {
-				p := rowsPath(o)
-				if _, ok := a.sums[p]; !ok {
-					continue
-				}
-				b, err := a.readKept(p)
-				if err != nil {
-					continue // checkFiles has said so
-				}
-				for _, w := range s.lines(b) {
-					if w.whole && !w.at.After(a.latestItem()) {
+		lost := 0
+		for _, o := range objects(all) {
+			past, _, n, _ := s.history(all, o, false) // damage was reported by checkFiles
+			lost += n
+			items := map[string]bool{}
+			for _, p := range past {
+				for _, w := range p.rows {
+					items[w.id] = true
+					if w.whole && !w.at.After(p.from.latestItem()) {
 						had = append(had, span{w.at, w.at})
 					}
 				}
 			}
+			r.Items += len(items)
 		}
-		r.Items = len(had)
+		if lost > 0 && len(r.Problems) == 0 {
+			r.add("rows that were seen again are no longer there: %d", lost)
+		}
 	} else {
-		for _, a := range order {
-			if a.Covers == "" || len(a.sums) == 0 { // a period counts only when something new came with it
-				continue
-			}
-			from, to, err := ParsePeriod(a.Covers, s.Loc)
-			if err != nil {
-				continue
-			}
-			if to.After(a.Taken) {
-				to = a.Taken
-			}
-			had = append(had, span{from, to})
-		}
+		had = s.covering(all)
 		r.Items = len(s.current(all))
 	}
 	for _, x := range had {
@@ -359,8 +362,10 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 		if every, rings, _ := ParseSpan(s.Every); rings {
 			tail = every + quiet
 		}
-		if len(had) == 0 { // nothing here has a period, so there is nothing to miss
-			return
+		for _, a := range all { // files without a period: there is nothing to miss
+			if len(had) == 0 && !a.void && len(a.Set) > 0 && a.Covers == "" {
+				return
+			}
 		}
 	}
 	start := order[0].Taken
@@ -368,7 +373,9 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 		start = had[0].from
 	}
 	if s.From != "" {
-		start, _ = ParseMoment(s.From, s.Loc)
+		if start, _ = ParseMoment(s.From, s.Loc); start.After(look.Taken) {
+			r.add("from is later than the last look, so nothing is checked")
+		}
 	}
 	const slack = 2 * time.Hour
 	raw := holes(had, start, look.Taken, quiet, tail)

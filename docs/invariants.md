@@ -13,7 +13,8 @@ form and characters that are not valid UTF-8.
 
 **INV-2  Created once.** An arrival only creates new files, and they are
 read-only from then on. This holds for rows that keep growing and for `keep`'s
-own records too: there is no append to an existing file.
+own records too: there is no append to an existing file. The one exception is
+`.last`, which names the newest arrival and is replaced as a whole.
 *Test:* hash, size and modification time of everything old are equal before and
 after every command, including failed ones.
 
@@ -28,10 +29,10 @@ once both end up whole.
 
 **INV-5  Accidents show.** Each arrival has a record of its files and hashes. A
 missing, shortened, edited or extra file makes `check` fail, also when a whole
-arrival is gone, and also when somebody stored a file there without `keep`.
+arrival is gone, the newest one included, and also when somebody stored a file there without `keep`.
 This guards against accidents, not intent: the records are on the same disk, and
 whoever changes both is not caught.
-*Test:* do each of these to a copy.
+*Test:* do each of these to a copy, to the newest arrival as well as to an old one.
 
 **INV-6  Readable without `keep`.** *Test:* a script using only `ls`, `cat` and
 `shasum` lists what a source holds and proves it whole.
@@ -48,12 +49,13 @@ keeps both, and the count of new versions is printed.
 
 **INV-9  One way out.** `latest` gives every item once, a row or a file, in its
 current version, without void arrivals: twelve statements handed over one by one
-are twelve files, and a folder in which one file of seven changed is seven. The rule for merging versions exists here and nowhere
-else, so every reader goes through it.
+are twelve files, and a folder in which one file of seven changed is seven. The
+rule for merging versions exists here and nowhere else, so every reader goes
+through it. When it cannot be sure what is current, it refuses.
 *Test:* four statements in four arrivals (the first version gave back one, a
-first-time user noticed); one changed file of seven (the prototype gave one); an item edited
-twice and one edited back; an old export handed over after a newer one; the same
-question before and after a void line.
+first-time user noticed); one changed file of seven (the prototype gave one); an
+item edited twice and one edited back; an old export handed over after a newer
+one; the same question before and after a void line.
 
 **INV-10  Void is reversible.** A void arrival is skipped by readers and by the
 search for holes; without the line everything is as before.
@@ -64,9 +66,10 @@ search for holes; without the line everything is as before.
 **INV-11  Three silences, three messages.** `check` fails, and says which source,
 which days and which of these it is: nobody looked for longer than declared; the
 last look failed for some part, and how many parts; or the items themselves are
-silent for longer than declared, or for files, no period covers those days. The last is measured between neighbouring items
-over everything kept, the final stretch ending at the last look, so a hole is
-found even when every run succeeded and `check` itself missed a week.
+silent for longer than declared, or for files, no period covers those days. The
+last is measured between neighbouring items over everything kept, the final
+stretch ending at the last look, so a hole is found even when every run
+succeeded and `check` itself missed a week.
 *Test:* stop the collector; make one chat fail and the others pass; hand over
 the same old data every day. Then the real case: over the WeChat rows since
 2025-01-01, eight silences ring and no ordinary day does.

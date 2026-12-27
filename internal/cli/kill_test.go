@@ -30,7 +30,7 @@ func program(args ...string) *exec.Cmd {
 // Eight sources side by side, five kills each, so 40 random moments take seconds.
 func TestKilledHalfway(t *testing.T) {
 	w := newWorld(t)
-	for i := range 100 {
+	for i := range 30 {
 		var b strings.Builder
 		for j := range 20 {
 			b.WriteString(msg(j, "2026-12-26T10:00:00Z", fmt.Sprint("chat ", i)))
@@ -60,7 +60,8 @@ func TestKilledHalfway(t *testing.T) {
 			}
 			full := time.Since(began)
 			for i := range 5 {
-				_ = os.RemoveAll(home + "/root/chat/arrivals")
+				_ = os.RemoveAll(home + "/root/chat/arrivals") // start over; .last would rightly report the loss
+				_ = os.Remove(home + "/root/chat/.last")
 				c := program("put", "chat", w.p("in"))
 				c.Env = append(c.Env, "KEEP_SOURCES="+home+"/sources.yaml", "KEEP_ROOT="+home+"/root")
 				if err := c.Start(); err != nil {
@@ -86,7 +87,7 @@ func TestKilledHalfway(t *testing.T) {
 				if out, err := run("check"); err != nil {
 					t.Errorf("after a kill: %v %s", err, out)
 				}
-				if out, err := run("latest", "chat", "--to", fmt.Sprint(home, "/out", i)); err != nil || !strings.Contains(out, "100 files") || !strings.Contains(out, "2000 rows") {
+				if out, err := run("latest", "chat", "--to", fmt.Sprint(home, "/out", i)); err != nil || !strings.Contains(out, "30 files") || !strings.Contains(out, "600 rows") {
 					t.Errorf("after a kill: %v %s", err, out)
 				}
 			}

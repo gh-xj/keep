@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"math/big"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -22,7 +23,9 @@ type row struct {
 	whole bool // it has the declared id and time
 }
 
-func (s *Source) parseRow(line []byte) row {
+// parseRow reads a line by the declaration of today, and, where the line lacks its fields, by the
+// one it arrived under: a corrected id applies to old rows too, a new field does not undo old ones.
+func parseRow(line []byte, zone *time.Location, by ...Declared) row {
 	r := row{line: line, id: "bytes:" + string(line), same: string(line)}
 	if !json.Valid(line) {
 		return r
@@ -36,18 +39,52 @@ func (s *Source) parseRow(line []byte) row {
 		out, _ := sortKeys(line, 0)
 		r.same = string(out)
 	}
-	var id strings.Builder
-	for _, k := range s.ID {
+	hasID, hasTime := false, false
+	for _, d := range by {
+		if !hasID {
+			var id string
+			if id, hasID = idOf(m, d.ID); hasID {
+				r.id = id
+			}
+		}
+		if !hasTime {
+			r.at, hasTime = itemTime(string(m[d.Time]), zone)
+		}
+	}
+	r.whole = hasID && hasTime
+	return r
+}
+
+func idOf(m map[string]json.RawMessage, fields []string) (string, bool) {
+	id := "id:" + strings.Join(fields, ",") + "\x00"
+	for _, k := range fields {
 		v, ok := m[k]
 		if !ok || string(v) == "null" {
-			return r
+			return "", false
 		}
-		part, _ := sortKeys(v, 0)
-		id.WriteString(string(part) + "\x00")
+		id += value(v) + "\x00"
 	}
-	r.id = "id:" + id.String()
-	r.at, r.whole = itemTime(string(m[s.Time]), s.Loc)
-	return r
+	return id, len(fields) > 0
+}
+
+// value makes two spellings of one id equal: "\u00e9" and "é", 1 and 1.0. What it cannot
+// normalise without losing something keeps its own spelling.
+func value(v json.RawMessage) string {
+	if v[0] == '"' {
+		var t string
+		if utf8.Valid(v) && json.Unmarshal(v, &t) == nil && !strings.ContainsRune(t, utf8.RuneError) {
+			return "s" + t
+		}
+	} else if v[0] == '-' || v[0] >= '0' && v[0] <= '9' {
+		_, exp, _ := strings.Cut(strings.ToLower(string(v)), "e")
+		if len(exp) <= 3 {
+			if n, ok := new(big.Rat).SetString(string(v)); ok {
+				return "n" + n.RatString()
+			}
+		}
+	}
+	out, _ := sortKeys(v, 0)
+	return "j" + string(out)
 }
 
 // sortKeys rewrites valid JSON without spaces and with sorted keys. Strings and numbers keep
@@ -108,10 +145,10 @@ func sortKeys(b []byte, i int) ([]byte, int) {
 }
 
 // lines splits a file into rows. Empty lines carry nothing and are not rows.
-func (s *Source) lines(b []byte) (out []row) {
+func lines(b []byte, zone *time.Location, by ...Declared) (out []row) {
 	for _, l := range bytes.Split(b, []byte{'\n'}) {
 		if len(bytes.TrimSpace(l)) > 0 {
-			out = append(out, s.parseRow(l))
+			out = append(out, parseRow(l, zone, by...))
 		}
 	}
 	return out
@@ -121,28 +158,19 @@ const rowsExt = ".jsonl"
 
 func rowsPath(object string) string { return "files/" + object + rowsExt }
 
-// kept gives all stored rows of one object, in the order the source was read.
-func (s *Source) kept(order []*arrival, object string) (out []row, err error) {
-	p := rowsPath(object)
-	for _, a := range order {
-		if _, ok := a.sums[p]; !ok {
-			continue
-		}
-		b, err := a.readKept(p)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, s.lines(b)...)
-	}
-	return out, nil
-}
+// An arrival also says which kept rows it was handed again: one short hash per line, in seen/.
+// Without it nobody could tell which version the source gave last, or what a void arrival leaves.
+func seenPath(object string) string { return "seen/" + object + ".txt" }
+
+func (r row) mark() string { return hash(r.line)[:16] }
 
 // objects lists what a rows source holds.
-func objects(order []*arrival) (out []string) {
+func objects(all []*arrival) (out []string) {
 	seen := map[string]bool{}
-	for _, a := range order {
+	for _, a := range all {
 		for p := range a.sums {
-			if o, ok := strings.CutSuffix(strings.TrimPrefix(p, "files/"), rowsExt); ok && !seen[o] {
+			o, isFile := strings.CutPrefix(p, "files/")
+			if o, ok := strings.CutSuffix(o, rowsExt); isFile && ok && !seen[o] {
 				seen[o] = true
 				out = append(out, o)
 			}
@@ -152,49 +180,98 @@ func objects(order []*arrival) (out []string) {
 	return out
 }
 
-// news picks the lines that are not kept yet. versions counts those whose item was known;
-// twice counts items handed over more than once in different words, a sign that id does not name a row.
-func news(kept, handed []row, backfill bool) (add []row, versions, twice int) {
-	known := map[string]map[string]bool{}
-	current := map[string]string{}
-	for _, r := range kept {
-		if known[r.id] == nil {
-			known[r.id] = map[string]bool{}
-		}
-		known[r.id][r.same] = true
-		current[r.id] = r.same
-	}
-	wordings := map[string]map[string]bool{}
-	for _, r := range handed {
-		if wordings[r.id] == nil {
-			wordings[r.id] = map[string]bool{}
-		}
-		wordings[r.id][r.same] = true
-	}
-	counted := map[string]bool{}
-	for _, r := range handed {
-		had := known[r.id] != nil
-		if had && r.same == current[r.id] {
+// reading is one object in one arrival: everything that was handed over, new or not.
+type reading struct {
+	from *arrival
+	rows []row
+}
+
+// history gives the readings of one object that count, oldest first, and every kept line by its
+// mark. A damaged file is an error when strict; otherwise what it held counts as not kept.
+func (s *Source) history(all []*arrival, object string, strict bool) (out []reading, bytesOf map[string]row, lost int, err error) {
+	bytesOf = map[string]row{}
+	own := map[*arrival][]row{}
+	p := rowsPath(object)
+	for _, a := range all { // a void arrival still lends its bytes to a later one that was handed the same row
+		if _, ok := a.sums[p]; !ok {
 			continue
 		}
-		// An item that went back to an older wording is a version again; an old export is not.
-		if had && known[r.id][r.same] && (backfill || len(wordings[r.id]) > 1) {
+		b, err := a.readKept(p)
+		if err != nil {
+			if strict && !a.void {
+				return nil, nil, 0, err
+			}
 			continue
 		}
-		if had {
-			versions++
-		} else {
-			known[r.id] = map[string]bool{}
+		own[a] = lines(b, a.zone(s), s.declared(), a.Declared)
+		for _, r := range own[a] {
+			bytesOf[r.mark()] = r
 		}
-		if len(wordings[r.id]) > 1 && !counted[r.id] {
+	}
+	p = seenPath(object)
+	for _, a := range inOrder(all) {
+		rows := own[a]
+		if _, ok := a.sums[p]; ok {
+			b, err := a.readKept(p)
+			if err != nil {
+				if strict {
+					return nil, nil, 0, err
+				}
+				continue
+			}
+			for _, m := range strings.Fields(string(b)) {
+				if r, ok := bytesOf[m]; ok {
+					rows = append(rows, r)
+				} else {
+					lost++
+				}
+			}
+		}
+		if len(rows) > 0 {
+			out = append(out, reading{a, rows})
+		}
+	}
+	return out, bytesOf, lost, nil
+}
+
+// sift splits what was handed over into lines to store and marks of lines that are kept already.
+func sift(past []reading, bytesOf map[string]row, handed []row) (add []row, again []string, versions, twice int) {
+	kept := map[string]string{} // id and wording -> mark
+	for m, r := range bytesOf {
+		kept[r.id+"\x00"+r.same] = m
+	}
+	known := map[string]bool{}
+	for _, p := range past {
+		for _, r := range p.rows {
+			known[r.id] = true
+		}
+	}
+	wording := map[string]string{}
+	done, counted := map[string]bool{}, map[string]bool{}
+	for _, r := range handed {
+		if was, ok := wording[r.id]; ok && was != r.same && !counted[r.id] {
 			counted[r.id] = true
 			twice++
 		}
-		known[r.id][r.same] = true
-		current[r.id] = r.same
+		wording[r.id] = r.same
+		key := r.id + "\x00" + r.same
+		if done[key] {
+			continue
+		}
+		done[key] = true
+		if m, ok := kept[key]; ok {
+			again = append(again, m)
+			continue
+		}
+		if known[r.id] {
+			versions++
+		}
 		add = append(add, r)
 	}
-	return add, versions, twice
+	if len(add) == 0 {
+		twice = 0 // said when those lines first came
+	}
+	return add, again, versions, twice
 }
 
 func isGone(err error) bool { return errors.Is(err, fs.ErrNotExist) }
