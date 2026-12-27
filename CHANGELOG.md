@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- When several `ls` run at once, one of them reads a changed source again and the others
+  wait for it.
+
 ## 0.3.1 — 2026-12-27
 
 For programs and agents that ask before they fetch.
