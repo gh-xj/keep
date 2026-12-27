@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (not installed yet)
+## 0.1.0 — 2026-12-26
 
 First version: `declare`, `put`, `latest`, `ls`, `check`.
 
