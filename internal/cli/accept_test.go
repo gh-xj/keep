@@ -18,6 +18,7 @@ func TestHintIsNotAnAnswer(t *testing.T) { // pasted as it is, it is refused
 func TestOneThingWorthKeeping(t *testing.T) {
 	w := newWorld(t)
 	w.keep(0, "declare", "inbox", "--kind", "files", "--what", "w", "--who", "p", "--every", "none")
+	w.keep(0, "check") // nothing is expected, so nothing is missing
 	w.keep(0, "put", "inbox", w.write("in/x.png", "1"))
 	out, _ := w.keep(0, "put", "inbox", w.write("in/x.png", "2"))
 	w.has(out, "1 new files (1 are new versions)") // the older one is no longer what latest gives

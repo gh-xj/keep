@@ -320,7 +320,9 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 		}
 	}
 	if look == nil {
-		r.add("nobody has looked yet")
+		if s.Every != "none" {
+			r.add("nobody has looked yet")
+		}
 		return
 	}
 	r.LastLook = look.Taken

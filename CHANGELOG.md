@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 — 2026-12-26
+
+- A source with `every: none` that is still empty is no problem.
+
 ## 0.1.1 — 2026-12-26
 
 - A source with `every: none` takes files without `--covers`.
