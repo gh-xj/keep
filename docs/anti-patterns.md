@@ -11,8 +11,8 @@ with all of them. **Instead:** the collector fetches, then calls `keep`.
 **Looks like:** `rm`, retention, pruning old versions, compaction, dedupe by
 removing. **Why not:** an original that expired at the source cannot be fetched
 again, and a tool that can delete will one day delete the wrong thing.
-**Instead:** a person deletes by hand and writes the reason in the source's
-file; until then `check` reports it as lost.
+**Instead:** declare the arrival void. A person deletes by hand only what must
+not be on this disk at all, such as a credential, and says so in the same line.
 
 ## NO-3  Touching the content
 **Looks like:** pretty-printing, re-encoding, sorting keys, unzipping, moving a
@@ -24,7 +24,10 @@ credentials in the collector, before the door.
 ## NO-4  An index, a cache or a query
 **Looks like:** SQLite beside the files, `keep search`, a counter that saves a
 re-read. **Why not:** a second truth, and it drifts. **Instead:** readers build
-their own index from the originals and can throw it away.
+their own index from the originals and can throw it away. A full check without
+one took 0.5 s for 175,566 rows and about 3 s for 2.8 GB (2026-12-26, files
+probably already in memory). Reopen this only when a full check of every source
+takes more than 60 s, and then only for a list of hashes that can be thrown away.
 
 ## NO-5  Running by itself
 **Looks like:** a daemon, a watcher, a schedule, a notification, any network
@@ -51,3 +54,10 @@ is declared in their files. If it cannot be declared, it belongs in the collecto
 **Looks like:** a second copy on another disk, a sync, a restore. **Why not:**
 one door cannot also vouch for the building. **Instead:** backup copies the
 folder like any other; `check` can be run on the copy to prove it is whole.
+
+## NO-10  Turning the bell off
+**Looks like:** `check --ignore`, a longer allowed silence because it is red,
+one excuse that covers a whole source. **Why not:** it is the easiest way to
+green, and afterwards the next break is silent too. **Instead:** fill the hole,
+or explain that one hole with its dates. Loosening what a source declares needs
+a date and a reason, and `check` keeps printing that it was loosened.
