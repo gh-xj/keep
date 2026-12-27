@@ -175,6 +175,13 @@ that counts saw in the same part is one line in `check`, the same line until a l
 sees it again or `explained` names the arrival.
 *Test:* 0, 1 and 0 of 3 on three days; explained; and a file that is there and not due.
 
+**INV-29  A pointer is never taken for something kept.** Every answer that rests on one
+says so, it fills no period and is no look, and bytes other than those it names are never
+given out. Until its day, a file that is gone or changed rings, unless the disk it is on
+is not attached. The same bytes, once handed over, take its place.
+*Test:* files that are there, changed, changed with the same size and time, gone, past
+their day, explained, void, and handed over later under another name.
+
 ## For programs
 
 **INV-26  A program can rely on it.** `ls --json` and `check --json` give one object

@@ -95,6 +95,8 @@ type Entry struct {
 	Notes      map[string]string `json:"notes,omitempty"`
 	Origin     string            `json:"origin,omitempty"`
 	Downloaded []string          `json:"downloaded_from,omitempty"`
+	Pointer    string            `json:"only_pointer_to,omitempty"` // its bytes are not kept
+	Until      *time.Time        `json:"until,omitempty"`
 
 	line []byte // of a row
 }
@@ -104,6 +106,7 @@ type Latest struct {
 	Newest         int // the newest arrival; give it to Since next time
 	Objects, Items int
 	Left           int // lines that are not JSON, which a reader cannot use
+	Pointed        int // files that are only pointed at
 	Passed         int // files whose newest version is doubtful, so an older one was given
 }
 
@@ -196,8 +199,39 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 		for p := range now {
 			paths = append(paths, p)
 		}
+		aside := s.pointedAt(all, now)
+		for p := range aside {
+			if _, ok := now[p]; !ok {
+				paths = append(paths, p)
+			}
+		}
 		sort.Strings(paths)
 		for _, path := range paths {
+			if p, ok := aside[path]; ok {
+				if object != "" && path != object || !strings.HasPrefix(path, folder) {
+					continue
+				}
+				if found = true; p.by.Arrival <= o.Since {
+					continue
+				}
+				if p.at == "" {
+					l.Pointed++
+				}
+				if list {
+					l.List = append(l.List, p.entry(s))
+				} else if p.at != "" {
+					n, in, _ := strings.Cut(p.at, "/")
+					if err := h.handOn(s, at[n], in, Member{At: p.at, SHA256: p.SHA256, Bytes: p.Bytes}, func(r io.Reader) error { return put(path, r) }); err != nil {
+						return l, err
+					}
+					l.Objects++
+				} else if to == "" {
+					if err := p.give(h.Now(), w); err != nil {
+						return l, err
+					}
+				}
+				continue
+			}
 			m := now[path]
 			n, p, _ := strings.Cut(m.At, "/")
 			came := firstWith(all, path, m.SHA256)

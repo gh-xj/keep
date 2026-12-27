@@ -42,6 +42,10 @@ keep check                                            # exit 1 and one line per 
 keep ls
 ```
 
+A file that is too large to keep, or a temporary one, can be pointed at instead: `keep put evidence --pointer "40 GB,
+can be made again" --refs disk.img` writes down where it is and its hash, and no bytes. `check` says when it is gone;
+`keep` cannot bring it back.
+
 Fetching is not its work: whatever fetches hands the files over.
 
 ## The five commands

@@ -8,7 +8,9 @@ has, and says what is missing.
    `keep` has to say about it goes beside it, never inside it.
 
 2. The folder is the contract. With `keep` gone, `ls`, `cat` and `shasum` are
-   enough to read the data and to prove it is whole.
+   enough to read the data and to prove it is whole. A pointer (`put --pointer`) is not
+   something kept: it says which bytes were where on a day, everywhere it shows it is
+   called a pointer, and it cannot prove that they are still there.
 
 3. Every arrival is new files, and a kept file is never opened for writing
    again, by anybody. A later version stands next to the earlier one.

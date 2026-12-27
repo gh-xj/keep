@@ -23,7 +23,9 @@ type PutOptions struct {
 	Failed  []string
 	Partial bool
 	Nothing bool
-	Name    string // files: what In is called; Paths then has a -
+	Pointer *string // files: do not keep the bytes, only say where they are; the reason
+	Until   string  // the last day they are expected to be there
+	Name    string  // files: what In is called; Paths then has a -
 	In      io.Reader
 	Under   string   // files: the folder they go into
 	Notes   []string // key=value
@@ -183,7 +185,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if o.Nothing && len(o.Paths) > 0 {
 		return nil, ErrUsage{"--nothing says there was nothing to hand over, but files were given"}
 	}
-	if s.Kind == Files && !o.Nothing && o.Covers == "" && (s.Every != "none" || s.Due != "") && len(o.Paths) > 0 {
+	if s.Kind == Files && !o.Nothing && o.Pointer == nil && o.Covers == "" && (s.Every != "none" || s.Due != "") && len(o.Paths) > 0 {
 		return nil, ErrUsage{"which period does this cover? Add --covers 2026-03 or --covers 2026-03-05..2026-03-31, or --covers none if it has no period. Missing months are found by it"}
 	}
 	if o.Covers == "none" {
@@ -234,6 +236,10 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if from, _, _ := ParsePeriod(o.Covers, s.Loc); o.Covers != "" && from.After(taken) {
 		return nil, ErrUsage{"--covers: that period had not started when this was read"}
 	}
+	pointed, err := s.pointTo(&o, now)
+	if err != nil {
+		return nil, err
+	}
 	looks, err := o.looks()
 	if err != nil {
 		return nil, err
@@ -281,7 +287,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		return nil, ErrUnreached{err}
 	}
 	r := &Record{Arrival: s.lastNumber + 1, Previous: s.lastSum, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers,
-		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared(), Looks: looks,
+		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared(), Looks: looks, Pointers: pointed,
 		Format: 1, By: o.By, Program: h.Program, Notes: notes}
 	r.Machine, _ = os.Hostname()
 	if b, err := os.ReadFile(s.yaml()); err == nil && string(b) != lastDeclaration(all) {
@@ -323,6 +329,12 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	stage := s.staged(r.Arrival)
 	if err := os.MkdirAll(filepath.Join(stage, "files"), 0o700); err != nil {
 		return nil, err
+	}
+	if pointed != nil {
+		if err := s.point(r, in); err != nil {
+			return nil, fmt.Errorf("%w. %s", err, nothingStored)
+		}
+		in, r.Folders, o.Nothing = nil, nil, true
 	}
 	for _, i := range in {
 		if name, err := credentialIn(i.from); err != nil {

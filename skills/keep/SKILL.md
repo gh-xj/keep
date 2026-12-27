@@ -49,6 +49,16 @@ record. Pass on to other agents the conclusion and the line, not a retelling.
   recognises, and it does not recognise all.
 - The original stays where it is. `keep` copies; it never moves or deletes.
 
+## Too large, or temporary
+
+Keep it if you can; a source can be declared on a large disk with `--at`. Only when the
+bytes can be made or fetched again, or nobody will need them after a while:
+
+    keep put notes --under scan --refs --pointer "40 GB, made again by run.sh" --until 2027-01-31 disk.img
+
+This keeps no bytes, only the place and the hash (0.4.0 or later). The line opens the file
+while it is there; when it is gone, it is gone, and what rests on it no longer holds.
+
 ## Cite what is already kept
 
     keep latest mail 'messages#<id>' --refs     # one row of a source of rows: OBJECT#ID

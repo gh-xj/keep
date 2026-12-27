@@ -57,8 +57,9 @@ var ErrNoBytes error = ErrUnreached{errors.New("nothing that is kept has that ha
 
 // Finder opens references. It remembers what it hashed, so a report with many of them is read once.
 type Finder struct {
-	home   *Home
-	loaded map[string]*shelf
+	home    *Home
+	loaded  map[string]*shelf
+	pointed map[string]bool // hashes that were found only by a pointer
 }
 
 type shelf struct {
@@ -70,7 +71,7 @@ type shelf struct {
 	now    map[string]kept
 }
 
-func (h *Home) Finder() *Finder { return &Finder{h, map[string]*shelf{}} }
+func (h *Home) Finder() *Finder { return &Finder{h, map[string]*shelf{}, map[string]bool{}} }
 
 func (f *Finder) shelf(name string) (*shelf, error) {
 	if s, ok := f.loaded[name]; ok {
@@ -106,6 +107,12 @@ func (f *Finder) Look(r Ref) (e *Entry, named, newer bool) {
 	}
 	a := firstWith(s.all, r.Name, r.Sum)
 	if a == nil {
+		for _, p := range pointers(s.all) { // it vouches for the name, also when the bytes came in under another
+			if p.Path == r.Name && strings.HasPrefix(p.SHA256, r.Sum) {
+				e := p.entry(s.source)
+				return &e, true, false
+			}
+		}
 		return nil, len(s.files[r.Sum[:16]]) == 0, false
 	}
 	if s.now == nil {
@@ -160,6 +167,16 @@ func (f *Finder) Open(r Ref, w io.Writer) error {
 			return nil
 		} else if !errors.Is(err, ErrNoBytes) {
 			last = err
+		}
+	}
+	if s := f.loaded[r.Source]; s != nil { // only when no source has kept the bytes
+		for _, p := range pointers(s.all) {
+			if p.at == "" && strings.HasPrefix(p.SHA256, r.Sum) && p.Path == r.Name {
+				if last = p.give(f.home.Now(), w); last == nil {
+					f.pointed[r.Sum] = true
+					return nil
+				}
+			}
 		}
 	}
 	var gone ErrUndeclared

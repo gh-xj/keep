@@ -32,6 +32,8 @@ type Report struct {
 	Unread   int       // large files that were not read this time
 	Since    string    // the day since which each of those was read, "" when one never was
 	Checked  time.Time // when all this was found
+	Pointed  int       // files that are only pointed at
+	Away     int       // of these, not looked at: the disk is not attached, or it cannot be read
 	Blind    bool      // nothing of it could be looked at
 }
 
@@ -97,6 +99,7 @@ func (h *Home) check(name string, full bool) *Report {
 	s.checkDeclaration(r, all, h.Now())
 	s.checkDoubts(r, all, h.Now())
 	s.checkLooks(r, all)
+	s.checkPointers(r, all, h.Now(), full)
 	s.checkSilence(r, all, h.Now())
 	return r
 }

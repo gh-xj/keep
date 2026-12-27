@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 — 2026-12-27
+
+- `put --pointer WHY`: for a file that is too large to keep or will not last. Only where it
+  is and its hash are written down, not the bytes. It can be cited and opened like
+  anything kept, as long as the file is there; `check` rings when it is gone or changed.
+  `--until DAY`: after that day it does not. When in doubt, keep the file: a pointer
+  cannot bring it back. Older programs do not see pointers.
+- Core belief 2 now says what a pointer is not.
+
 ## 0.3.4 — 2026-12-27
 
 - `put` says it when a file is only in the cloud (iCloud, Dropbox) and has to be downloaded first.

@@ -18,7 +18,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.3.4"
+var version = "0.4.0"
 
 const (
 	exitOK = iota
@@ -76,6 +76,8 @@ type putCmd struct {
 	Nothing bool     `help:"You looked and there was nothing to hand over."`
 	Saw     string   `type:"path" placeholder:"LIST" help:"A file, or - for standard input, with the name of everything that is at the source now, one a line; also what is neither new nor due. Files: the path as latest lists it. Rows: OBJECT#ID. latest --gone then tells what is gone."`
 	Of      []string `sep:"none" placeholder:"PART" help:"The list has this part, and all of it: an object, a folder, or raw__* for the names that begin with raw__; repeat for each. Each is then compared by itself. Add --partial when these are not all parts of the source."`
+	Pointer *string  `placeholder:"WHY" help:"files: do not keep the bytes, only write down where they are and their hash; for what is too large or will not last. Say why. The file can then be lost: when in doubt leave this out."`
+	Until   string   `placeholder:"DAY" help:"With --pointer: after this day it is no problem when the file is gone."`
 	Name    string   `help:"files: what the content of standard input is to be called, when PATH is -: ... | keep put notes --name page.txt -"`
 	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as one for each piece of research."`
 	Note    []string `sep:"none" placeholder:"KEY=VALUE" help:"Something worth knowing about this arrival that nobody can find out later, such as from=https://example.org/page; repeat for more. What may be a login is taken out of an address."`
@@ -111,7 +113,7 @@ func (c *putCmd) Run(g *cli) error {
 		}
 	}
 	r, err := g.home.Put(c.Source, store.PutOptions{Paths: c.Paths, Covers: c.Covers, Taken: c.Taken, Failed: c.Failed, Partial: c.Partial, Nothing: c.Nothing,
-		Under: c.Under, Notes: c.Note, List: list, By: c.By, Saw: saw, Of: c.Of, Name: c.Name, In: os.Stdin})
+		Under: c.Under, Notes: c.Note, List: list, By: c.By, Saw: saw, Of: c.Of, Name: c.Name, In: os.Stdin, Pointer: c.Pointer, Until: c.Until})
 	if r == nil {
 		return onlineOnly(err)
 	}
@@ -125,7 +127,14 @@ func (c *putCmd) Run(g *cli) error {
 		fmt.Fprintf(g.err, "%s: kept before under another name, and cited by that one: %d\n", r.Source, r.Renamed)
 	}
 	if c.JSON {
-		return errors.Join(err, g.json(map[string]any{"source": r.Source, "arrival": r.Arrival, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs}))
+		return errors.Join(err, g.json(map[string]any{"source": r.Source, "arrival": r.Arrival, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "only_pointers": r.Pointers != nil}))
+	}
+	if r.Pointers != nil {
+		fmt.Fprintf(g.out, "%s: arrival %d: only pointers, the bytes are not kept: %d files\n", r.Source, r.Arrival, len(r.Pointers.Files))
+		for _, l := range r.Refs {
+			fmt.Fprintln(g.out, l)
+		}
+		return err
 	}
 	unit := "files"
 	if r.Declared.Kind == store.Rows {
@@ -180,7 +189,11 @@ func (c *latestCmd) Run(g *cli) error {
 		}
 		f := g.home.Finder()
 		if !c.JSON {
-			return f.Open(ref, g.out)
+			err := f.Open(ref, g.out)
+			if err == nil && f.Pointed(ref) {
+				fmt.Fprintln(g.err, "only a pointer: these bytes are not kept, they were read from where they are")
+			}
+			return err
 		}
 		if err := f.Open(ref, io.Discard); err != nil {
 			return err
@@ -217,6 +230,13 @@ func (c *latestCmd) Run(g *cli) error {
 		} else {
 			fmt.Fprintln(g.out, e.Name)
 		}
+	}
+	if l.Pointed > 0 {
+		left := ""
+		if c.To != "" {
+			left, g.code = ", so they were left out", exitProblem
+		}
+		fmt.Fprintf(g.err, "%s: files that are not kept, only pointed at%s: %d\n", c.Source, left, l.Pointed)
 	}
 	if l.Passed > 0 {
 		fmt.Fprintf(g.err, "%s: files whose newest version is marked as doubtful, so you get the one before it: %d\n", c.Source, l.Passed)
@@ -342,7 +362,7 @@ func (c *checkCmd) refs(g *cli) error {
 		if err != nil {
 			return store.ErrUnreached{Err: err}
 		}
-		bad, older := 0, 0
+		bad, older, pointed := 0, 0, 0
 		for _, r := range refs {
 			if err := f.Open(r, io.Discard); err != nil {
 				bad++
@@ -350,6 +370,11 @@ func (c *checkCmd) refs(g *cli) error {
 					g.code = exitUnreached
 				}
 				fmt.Fprintf(g.out, "%s:%d: keep:%s/... sha256:%.16s: %s\n", file, r.Line, r.Source, r.Sum, err)
+				continue
+			}
+			if f.Pointed(r) {
+				pointed++
+				fmt.Fprintf(g.err, "%s:%d: note: only a pointer, its bytes are not kept\n", file, r.Line)
 				continue
 			}
 			_, named, newer := f.Look(r)
@@ -370,7 +395,7 @@ func (c *checkCmd) refs(g *cli) error {
 			fmt.Fprintf(g.out, "%s: references: %d, of which %d do not hold\n", file, len(refs), bad)
 			g.code = max(g.code, exitProblem)
 		default:
-			fmt.Fprintf(g.out, "%s: ok; references: %d, all bytes are there and unchanged%s\n", file, len(refs), map[bool]string{true: fmt.Sprintf("; cited in an older version: %d", older)}[older > 0])
+			fmt.Fprintf(g.out, "%s: ok; references: %d, all bytes are there and unchanged%s%s\n", file, len(refs), map[bool]string{true: fmt.Sprintf("; not kept, only a pointer: %d", pointed)}[pointed > 0], map[bool]string{true: fmt.Sprintf("; cited in an older version: %d", older)}[older > 0])
 		}
 	}
 	return nil
@@ -384,7 +409,20 @@ func (g *cli) json(v any) error {
 }
 
 // reach says what an ok covers, so that nobody reads more into it.
-func reach(r *store.Report) string {
+func reach(r *store.Report) string { return covered(r) + pointed(r) }
+
+func pointed(r *store.Report) string {
+	s := ""
+	if r.Pointed > 0 {
+		s = fmt.Sprintf("; not kept, only pointed at: %d files", r.Pointed)
+	}
+	if r.Away > 0 {
+		s += fmt.Sprintf(", of which %d could not be looked at", r.Away)
+	}
+	return s
+}
+
+func covered(r *store.Report) string {
 	if !r.InPart.IsZero() {
 		return "; only parts were handed over so far, so nothing says that this is all of it" + unread(r)
 	}

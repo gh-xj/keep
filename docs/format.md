@@ -111,6 +111,17 @@ hashes of two cannot be joined.
 `looks` is there only after `--saw`: for each part (`of`; left out: the whole source)
 how many names were `seen`.
 
+## Pointers: what was not kept
+
+`put --pointer WHY` keeps no bytes. The arrival has an empty `files/`, is `partial`, and
+its `record.json` has `pointers`: `why`, `until` (from this moment on nobody expects the
+files to be there; left out: no end), and `files`, each with `path` (its name in the source),
+`where` (the path it was read at), `modified`, `sha256` and `bytes`. It is never in `set`
+or `SHA256SUMS`. A reference to it looks like any other; to follow one without `keep`,
+look for the hash in `record.json` and hash the file at `where`. When the same bytes are
+handed over later, those count and the pointer is passed over. Programs before 0.4.0 do not
+know the field: they do not find the reference, and do not ring when the file is gone.
+
 ## What was at the source
 
 What is handed over does not say what is there: most of it is kept already or not
@@ -318,6 +329,8 @@ last moment; without `to` it still goes on), `arrival` and `count`:
 | `git-unknown` | git could not say whether it would |
 | `large-not-read` | `count` large files were not read for more than 90 days |
 | `state-not-written` | which large files were read cannot be remembered |
+| `pointer-gone` | `count` files that were only pointed at are no longer there |
+| `pointer-changed` | `count` files that were only pointed at have other bytes now |
 
 A code keeps its meaning too. A new kind of problem gets a new one, so treat one you do
 not know as a problem.

@@ -38,6 +38,8 @@ const (
 	NoData            Code = "no-data"
 	LargeNotRead      Code = "large-not-read"
 	StateNotWritten   Code = "state-not-written"
+	PointerGone       Code = "pointer-gone"
+	PointerChanged    Code = "pointer-changed"
 )
 
 // Problem is one line of check. Text changes only when the problem does. The rest is there where it has a meaning.

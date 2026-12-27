@@ -65,6 +65,7 @@ type Record struct {
 	Doubts   []Doubt   `json:"doubts,omitempty"`
 	Set      []Member  `json:"set,omitempty"`
 	Looks    []Look    `json:"looks,omitempty"` // put --saw
+	Pointers *Pointers `json:"pointers,omitempty"`
 	Sums     string    `json:"sums"`
 	Previous string    `json:"previous,omitempty"`
 
