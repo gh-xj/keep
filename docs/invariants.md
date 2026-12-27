@@ -46,11 +46,12 @@ does record that somebody looked.
 keeps both, and the count of new versions is printed.
 *Test:* an edited row; a nickname changed on every row of one person.
 
-**INV-9  One way out.** `latest` gives a file set complete, also when one file of
-seven changed; and for rows it gives every item once, in its current version,
-without void arrivals. The rule for merging versions exists here and nowhere
+**INV-9  One way out.** `latest` gives every item once, a row or a file, in its
+current version, without void arrivals: twelve statements handed over one by one
+are twelve files, and a folder in which one file of seven changed is seven. The rule for merging versions exists here and nowhere
 else, so every reader goes through it.
-*Test:* one changed file of seven (the prototype returned one); an item edited
+*Test:* four statements in four arrivals (the first version gave back one, a
+first-time user noticed); one changed file of seven (the prototype gave one); an item edited
 twice and one edited back; an old export handed over after a newer one; the same
 question before and after a void line.
 
@@ -63,7 +64,7 @@ search for holes; without the line everything is as before.
 **INV-11  Three silences, three messages.** `check` fails, and says which source,
 which days and which of these it is: nobody looked for longer than declared; the
 last look failed for some part, and how many parts; or the items themselves are
-silent for longer than declared. The last is measured between neighbouring items
+silent for longer than declared, or for files, no period covers those days. The last is measured between neighbouring items
 over everything kept, the final stretch ending at the last look, so a hole is
 found even when every run succeeded and `check` itself missed a week.
 *Test:* stop the collector; make one chat fail and the others pass; hand over
@@ -78,7 +79,8 @@ today.
 **INV-13  Green cannot be bought.** An explanation covers one hole with a start
 and an end. A declaration looser than the one recorded with an earlier arrival
 fails `check` until it carries a date and a reason, and is printed after that.
-*Test:* double the allowed silence; explain one hole and open a second.
+*Test:* double the allowed silence; move `from` past the holes (what a first-time
+user did when told not to report one); explain one hole and open a second.
 
 **INV-14  One bad source never hides another.** `check` goes through all of
 them, names each problem, then exits 1. A declared source whose folder is gone

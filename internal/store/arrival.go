@@ -26,6 +26,7 @@ type Member struct {
 	At       string    `json:"at"`
 	SHA256   string    `json:"sha256"`
 	Bytes    int64     `json:"bytes"`
+	Shrunk   bool      `json:"shrunk,omitempty"`
 }
 
 type Doubt struct {
@@ -36,7 +37,8 @@ type Doubt struct {
 type Declared struct {
 	Kind  string   `json:"kind"`
 	Every string   `json:"every"`
-	Quiet string   `json:"quiet"`
+	Quiet string   `json:"quiet,omitempty"`
+	From  string   `json:"from,omitempty"`
 	ID    []string `json:"id,omitempty"`
 	Time  string   `json:"time,omitempty"`
 }

@@ -17,7 +17,7 @@ has, and says what is missing.
    wrote", "the collector stopped" and "the collector ran but its source had
    gone dumb" look the same on disk. So every run reports how far it looked and
    what it could not read, even when it brings nothing; and every source says
-   how long it can be silent before that is wrong. Longer than that rings,
+   how long it can be silent, or which days it covers. A hole rings,
    whenever it happened, until that one hole is filled or explained.
 
 5. Declare, do not guess. A source says in one file what it is, where it is

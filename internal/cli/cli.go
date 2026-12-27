@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/alecthomas/kong"
 
@@ -26,7 +27,7 @@ const (
 type cli struct {
 	Declare declareCmd `cmd:"" help:"Say once what a source is: who fetches it, how often, how long it may be silent."`
 	Put     putCmd     `cmd:"" help:"Store what came in, whole or not at all. Also to say that you looked and there was nothing."`
-	Latest  latestCmd  `cmd:"" help:"Give back what is current: every item once, in its newest version."`
+	Latest  latestCmd  `cmd:"" help:"Give back what is kept: every row or file once, in its newest version. With only a SOURCE, list what there is."`
 	Ls      lsCmd      `cmd:"" aliases:"list" help:"List the sources: last look, newest item, size, number of problems."`
 	Check   checkCmd   `cmd:"" help:"Look for holes, silence, and lost or changed files. Exits 1 when there is one; one line each."`
 
@@ -41,28 +42,29 @@ type declareCmd struct {
 	Name  string   `arg:"" help:"Short name, a-z 0-9 and -."`
 	What  string   `required:"" help:"What it is, in a few words."`
 	Who   string   `required:"" help:"Who fetches it and gets asked when it breaks."`
-	Kind  string   `required:"" enum:"files,rows" help:"files: a set taken again from time to time (an export, statements). rows: something that keeps growing (chats), one JSON object per line."`
+	Kind  string   `required:"" enum:"files,rows" help:"files: an export, a statement or a folder that comes again from time to time. rows: something that keeps growing (chats), one JSON object per line."`
 	Every string   `required:"" help:"Somebody looks at least this often: 1d, 31d; or none."`
-	Quiet string   `required:"" help:"Longest normal silence before it counts as a hole: 30h, 2d; or none."`
+	Quiet string   `help:"rows: the longest silence that is still normal, such as 30h; or none."`
 	ID    []string `help:"rows: the fields that make two rows the same item, such as local_id,timestamp."`
 	Time  string   `help:"rows: the field that says when the item happened."`
-	From  string   `help:"Do not report silences before this date."`
+	From  string   `help:"Data is expected from this date on (default: from the first item)."`
+	Zone  string   `help:"The zone its days and months are counted in, such as Asia/Shanghai (default: this machine's)."`
 	At    string   `type:"path" help:"Folder to keep it in (default ~/.local/share/keep/NAME)."`
 }
 
 func (c *declareCmd) Run(g *cli) error {
-	s := &store.Source{Name: c.Name, What: c.What, Who: c.Who, Kind: c.Kind, Every: c.Every, Quiet: c.Quiet, ID: c.ID, Time: c.Time, From: c.From, Folder: c.At}
+	s := &store.Source{Name: c.Name, What: c.What, Who: c.Who, Kind: c.Kind, Every: c.Every, Quiet: c.Quiet, ID: c.ID, Time: c.Time, From: c.From, Zone: c.Zone, Folder: c.At}
 	if err := g.home.Declare(s); err != nil {
 		return err
 	}
-	fmt.Fprintf(g.out, "%s: declared in %s/source.yaml\n", c.Name, s.Folder)
+	fmt.Fprintf(g.out, "%s: declared in %s/source.yaml; days and months are counted in %s\n", c.Name, s.Folder, s.Zone)
 	return nil
 }
 
 type putCmd struct {
 	Source  string   `arg:""`
 	Paths   []string `arg:"" optional:"" name:"path" help:"Files or folders. For rows: one OBJECT.jsonl per chat or account, or a folder of them."`
-	Covers  string   `help:"files: the period this covers, such as 2026-03 or 2026-03-05..2026-03-31."`
+	Covers  string   `help:"files: the period this covers, such as 2026-03 or 2026-03-05..2026-03-31, or none. Missing months are found by it."`
 	Taken   string   `help:"When this was read at the source, if not now. For old exports."`
 	Failed  []string `sep:"none" placeholder:"PART" help:"A part the source did not give this time. Repeat for each."`
 	Partial bool     `help:"You did not look at everything, so this does not count as a look at the whole source."`
@@ -101,15 +103,15 @@ type latestCmd struct {
 }
 
 func (c *latestCmd) Run(g *cli) error {
-	if (c.Object == "") == (c.To == "") {
-		return store.ErrUsage{Text: "say which one: keep latest " + c.Source + " OBJECT, or keep latest " + c.Source + " --to EMPTY-FOLDER for everything"}
+	if c.Object != "" && c.To != "" {
+		return store.ErrUsage{Text: "--to is for everything; leave out " + c.Object + ", or leave out --to and redirect the output"}
 	}
 	l, err := g.home.Latest(c.Source, c.Object, c.To, g.out)
 	if err != nil {
 		return err
 	}
-	if l.Marked > 0 {
-		fmt.Fprintf(g.err, "%s: arrival %d is marked as doubtful, so this is arrival %d\n", c.Source, l.Marked, l.Arrival)
+	if l.Passed > 0 {
+		fmt.Fprintf(g.err, "%s: files whose newest version is marked as doubtful, so you get the one before it: %d\n", c.Source, l.Passed)
 	}
 	if l.Left > 0 {
 		fmt.Fprintf(g.err, "%s: %d kept lines are not JSON and were left out\n", c.Source, l.Left)
@@ -145,7 +147,7 @@ func (c *lsCmd) Run(g *cli) error {
 				look = r.LastLook.In(s.Loc).Format("2006-01-02 15:04")
 			}
 			if !r.Newest.IsZero() {
-				newest = r.Newest.In(s.Loc).Format("2006-01-02 15:04")
+				newest = r.Newest.Add(-time.Second).In(s.Loc).Format("2006-01-02 15:04")
 			}
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%d\t%.1f\t%d\n", r.Name, kind, who, look, newest, r.Items, r.Arrivals, float64(r.Bytes)/1e6, len(r.Problems))
@@ -171,17 +173,43 @@ func (c *checkCmd) Run(g *cli) error {
 			g.code = exitProblem
 		}
 		if len(r.Problems) == 0 {
-			fmt.Fprintf(g.out, "%s: ok\n", r.Name)
+			fmt.Fprintf(g.out, "%s: ok%s\n", r.Name, reach(r))
 		}
 		for _, n := range r.Notes {
 			fmt.Fprintf(g.err, "%s: note: %s\n", r.Name, n)
+		}
+		for _, n := range r.Hints {
+			fmt.Fprintf(g.err, "%s: %s\n", r.Name, n)
 		}
 	}
 	return nil
 }
 
+// reach says what an ok covers, so that nobody reads more into it.
+func reach(r *store.Report) string {
+	s := ""
+	if !r.Newest.IsZero() {
+		s = fmt.Sprintf("; from %s to %s ", r.Oldest.In(r.Source.Loc).Format(time.DateOnly), r.Newest.Add(-time.Second).In(r.Source.Loc).Format(time.DateOnly))
+		switch {
+		case r.Source.Quiet == "none":
+			s += "silences are not looked at"
+		case r.Known > 0:
+			s += fmt.Sprintf("nothing missing but %d known holes", r.Known)
+		default:
+			s += "nothing missing"
+		}
+	}
+	if !r.Next.IsZero() {
+		s += "; next look by " + r.Next.In(r.Source.Loc).Format("2006-01-02 15:04")
+	}
+	return s
+}
+
 // Execute runs one command line and gives the exit code.
 func Execute(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		args = []string{"--help"}
+	}
 	g := &cli{out: stdout, err: stderr}
 	exited, code := false, 0
 	p, err := kong.New(g, kong.Name("keep"),

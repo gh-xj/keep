@@ -10,53 +10,46 @@ import (
 	"strings"
 )
 
-// look is the fingerprint of a set: same paths, same bytes.
-func (r *Record) look() string {
-	m := map[string]string{}
-	for _, f := range r.Set {
-		m[f.Path] = f.SHA256
-	}
-	return hash(formatSums(m))
-}
-
+// accepted holds the doubtful files that source.yaml says are right after all, by path and bytes.
 func (s *Source) accepted(all []*arrival) map[string]bool {
 	ok := map[string]bool{}
 	for _, a := range all {
 		for _, e := range s.Explained {
-			if e.Arrival == a.Arrival && a.raw != nil {
-				ok[a.look()] = true
+			for _, m := range a.Set {
+				if e.Arrival == a.Arrival && m.Shrunk {
+					ok[m.key()] = true
+				}
 			}
 		}
 	}
 	return ok
 }
 
-func (r *Record) marked(what string) bool {
-	for _, d := range r.Doubts {
-		if d.What == what {
-			return true
-		}
-	}
-	return false
-}
+func (m Member) key() string { return m.Path + "\x00" + m.SHA256 }
 
-// current is the newest complete set nobody has a doubt about.
-func (s *Source) current(all []*arrival) (good *arrival) {
+// current gives every file once, by path, as last read; a doubtful version is passed over.
+// A file that is no longer at the source is still here: that is what it was kept for.
+func (s *Source) current(all []*arrival) map[string]Member {
 	fine := s.accepted(all)
+	now := map[string]Member{}
 	for _, a := range inOrder(all) {
-		if len(a.Set) > 0 && !a.Partial && (!a.marked(shrunk) || fine[a.look()]) {
-			good = a
+		for _, m := range a.Set {
+			if !m.Shrunk || fine[m.key()] {
+				now[m.Path] = m
+			}
 		}
 	}
-	return good
+	return now
 }
 
 type Latest struct {
-	Objects, Items, Left int // Left: lines that are not JSON, which a reader cannot use
-	Arrival, Marked      int // files: the arrival given, and a newer one passed over
+	Objects, Items int
+	Left           int // lines that are not JSON, which a reader cannot use
+	Passed         int // files whose newest version is doubtful, so an older one was given
 }
 
-// Latest gives the current state of a source: one object to w, or everything into an empty folder.
+// Latest gives the current state of a source: one object to w, everything into an empty folder,
+// or, with neither, the names of what there is.
 func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error) {
 	s, err := h.Open(name)
 	if err != nil {
@@ -94,41 +87,57 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 		return errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, b, 0o600))
 	}
 	found := false
+	list := object == "" && to == ""
 	if s.Kind == Files {
-		good := s.current(all)
-		if good == nil {
-			return l, errors.New("there is no set to give")
-		}
-		l.Arrival = good.Arrival
-		order := inOrder(all)
-		if last := order[len(order)-1]; last.marked(shrunk) && last != good && !s.accepted(all)[last.look()] {
-			l.Marked = last.Arrival
-		}
+		now := s.current(all)
 		at := map[string]*arrival{}
+		newest := map[string]Member{}
 		for _, a := range all {
 			at[number(a.Arrival)] = a
 		}
-		for _, m := range good.Set {
-			if object != "" && m.Path != object {
+		for _, a := range inOrder(all) {
+			for _, m := range a.Set {
+				newest[m.Path] = m
+			}
+		}
+		paths := make([]string, 0, len(now))
+		for p := range now {
+			paths = append(paths, p)
+		}
+		sort.Strings(paths)
+		for _, path := range paths {
+			m := now[path]
+			if list {
+				fmt.Fprintln(w, path)
+				continue
+			}
+			if object != "" && path != object {
 				continue
 			}
 			found = true
 			n, p, _ := strings.Cut(m.At, "/")
 			if at[n] == nil || at[n].sums[p] != m.SHA256 {
-				return l, fmt.Errorf("arrival %d: a kept file is missing or was changed; run keep check", good.Arrival)
+				return l, errors.New("a kept file is missing or was changed; run keep check")
 			}
 			b, err := at[n].readKept(p)
 			if err != nil {
 				return l, err
 			}
-			if err := put(m.Path, b); err != nil {
+			if err := put(path, b); err != nil {
 				return l, err
 			}
 			l.Objects++
+			if newest[path].SHA256 != m.SHA256 {
+				l.Passed++
+			}
 		}
 	} else {
 		order := inOrder(all)
 		for _, o := range objects(order) {
+			if list {
+				fmt.Fprintln(w, o)
+				continue
+			}
 			if object != "" && o != object {
 				continue
 			}
@@ -151,7 +160,7 @@ func (h *Home) Latest(name, object, to string, w io.Writer) (l Latest, err error
 		}
 	}
 	if object != "" && !found {
-		return l, fmt.Errorf("%s holds nothing called %q", s.Name, object)
+		return l, fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is", s.Name, object, s.Name)
 	}
 	return l, nil
 }

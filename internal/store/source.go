@@ -49,7 +49,7 @@ type Source struct {
 	Who       string      `yaml:"who"`
 	Kind      string      `yaml:"kind"`
 	Every     string      `yaml:"every"`
-	Quiet     string      `yaml:"quiet"`
+	Quiet     string      `yaml:"quiet,omitempty"`
 	Zone      string      `yaml:"zone"`
 	ID        []string    `yaml:"id,omitempty,flow"`
 	Time      string      `yaml:"time,omitempty"`
@@ -75,7 +75,7 @@ func (s *Source) validate() (err error) {
 	if !nameRule.MatchString(s.Name) {
 		return fmt.Errorf("the name %q can only hold a-z, 0-9 and -", s.Name)
 	}
-	if err = errors.Join(miss("what", s.What), miss("who", s.Who), miss("every", s.Every), miss("quiet", s.Quiet), miss("zone", s.Zone)); err != nil {
+	if err = errors.Join(miss("what", s.What), miss("who", s.Who), miss("every", s.Every), miss("zone", s.Zone)); err != nil {
 		return err
 	}
 	if s.Loc, err = time.LoadLocation(s.Zone); err != nil {
@@ -83,9 +83,6 @@ func (s *Source) validate() (err error) {
 	}
 	if _, _, err = ParseSpan(s.Every); err != nil {
 		return fmt.Errorf("every: %w", err)
-	}
-	if _, _, err = ParseSpan(s.Quiet); err != nil {
-		return fmt.Errorf("quiet: %w", err)
 	}
 	if s.From != "" {
 		if _, err = ParseMoment(s.From, s.Loc); err != nil {
@@ -97,9 +94,12 @@ func (s *Source) validate() (err error) {
 		if len(s.ID) == 0 || s.Time == "" {
 			return errors.New("a rows source needs id (the fields that make two rows the same item) and time (the field that says when)")
 		}
+		if _, _, err = ParseSpan(s.Quiet); err != nil {
+			return fmt.Errorf("a rows source needs quiet, its longest normal silence: %w", err)
+		}
 	case Files:
-		if len(s.ID) > 0 || s.Time != "" {
-			return errors.New("id and time belong to a rows source")
+		if len(s.ID) > 0 || s.Time != "" || s.Quiet != "" {
+			return errors.New("id, time and quiet belong to a rows source; for files, holes are found by the periods given with put --covers")
 		}
 	default:
 		return fmt.Errorf("kind is %q; it can be rows (things that keep growing) or files (a set taken again from time to time)", s.Kind)
@@ -114,13 +114,8 @@ func (s *Source) validate() (err error) {
 			return errors.New("each explained line needs why, and either from and to, or an arrival number")
 		}
 		if e.Arrival == 0 {
-			a, err := ParseMoment(e.From, s.Loc)
-			b, err2 := ParseMoment(e.To, s.Loc)
-			if err = errors.Join(err, err2); err != nil {
+			if _, _, err := ParsePeriod(e.From+".."+e.To, s.Loc); err != nil {
 				return fmt.Errorf("explained: %w", err)
-			}
-			if !b.After(a) {
-				return errors.New("explained: a line ends before it starts")
 			}
 		}
 	}
@@ -222,9 +217,9 @@ type ErrUndeclared struct{ Name, Known string }
 func (e ErrUndeclared) Error() string {
 	return fmt.Sprintf(`no source is called %q. Nothing was stored. Known: %s
 Declare it once, then put again:
-  keep declare %s --kind files --what "monthly statements" --who "finance" --every 31d --quiet 1d
+  keep declare %s --kind files --what "monthly statements" --who "finance" --every 31d
   keep declare %s --kind rows --id id --time timestamp --what "chat messages" --who "people" --every 1d --quiet 30h
-files is a set taken again from time to time; rows is something that keeps growing, one JSON object per line.`, e.Name, e.Known, e.Name, e.Name)
+files is an export, a statement or a folder that comes again from time to time; rows is something that keeps growing, one JSON object per line.`, e.Name, e.Known, e.Name, e.Name)
 }
 
 // Open reads the declaration of one source.
@@ -283,7 +278,7 @@ func (h *Home) Declare(s *Source) error {
 		return err
 	}
 	if at, ok := m[s.Name]; ok {
-		return fmt.Errorf("%s is declared already; edit %s", s.Name, filepath.Join(at, "source.yaml"))
+		return fmt.Errorf("%s is declared already. Nothing was changed. Its declaration is edited by hand: %s", s.Name, filepath.Join(at, "source.yaml"))
 	}
 	if old, err := readSource(folder); err == nil && old.Name != s.Name {
 		return fmt.Errorf("%s already belongs to %s", folder, old.Name)

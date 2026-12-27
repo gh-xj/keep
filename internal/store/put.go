@@ -153,9 +153,11 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if o.Nothing && len(o.Paths) > 0 {
 		return nil, ErrUsage{"--nothing says there was nothing to hand over, but files were given"}
 	}
-	quiet, rings, _ := ParseSpan(s.Quiet)
-	if s.Kind == Files && rings && !o.Nothing && o.Covers == "" {
-		return nil, ErrUsage{fmt.Sprintf("which period does this cover? Add --covers 2026-03 or --covers 2026-03-05..2026-03-31. %s declares quiet %s, and holes are found by period", s.Name, quietText(quiet))}
+	if s.Kind == Files && !o.Nothing && o.Covers == "" {
+		return nil, ErrUsage{"which period does this cover? Add --covers 2026-03 or --covers 2026-03-05..2026-03-31, or --covers none if it has no period. Missing months are found by it"}
+	}
+	if o.Covers == "none" {
+		o.Covers = ""
 	}
 	if o.Covers != "" {
 		if s.Kind == Rows {
@@ -193,7 +195,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		return nil, err
 	}
 	r := &Record{Arrival: 1, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers, Failed: o.Failed, Partial: o.Partial,
-		Declared: Declared{s.Kind, s.Every, s.Quiet, s.ID, s.Time}}
+		Declared: Declared{s.Kind, s.Every, s.Quiet, s.From, s.ID, s.Time}}
 	if len(all) > 0 {
 		last := all[len(all)-1]
 		r.Arrival = last.Arrival + 1
@@ -266,16 +268,6 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	return r, errors.Join(syncDir(s.arrivalsDir()), syncDir(s.Folder))
 }
 
-func quietText(d time.Duration) string {
-	if d >= 48*time.Hour && d%(24*time.Hour) == 0 {
-		return fmt.Sprintf("%dd", int(d.Hours()/24))
-	}
-	if d%time.Hour == 0 {
-		return fmt.Sprintf("%dh", int(d.Hours()))
-	}
-	return strings.TrimSuffix(d.Round(time.Minute).String(), "0s")
-}
-
 func syncDir(p string) error {
 	f, err := os.Open(p)
 	if err != nil {
@@ -343,7 +335,7 @@ func (r *Record) doubt(what string, n int) {
 	r.Doubts = append(r.Doubts, Doubt{what, n})
 }
 
-const shrunk = "files came back at less than half their size"
+const shrunk = "files that came back at less than half their size"
 
 func (s *Source) stageFiles(r *Record, all []*arrival, in []input, stage string, sums map[string]string) error {
 	where := map[string]string{} // hash -> bytes already kept, relative to arrivals/
@@ -376,18 +368,14 @@ func (s *Source) stageFiles(r *Record, all []*arrival, in []input, stage string,
 		r.Set = append(r.Set, m)
 	}
 	r.Handed = len(in)
-	if good := s.current(all); good != nil && len(in) > 0 {
-		size := map[string]int64{}
-		for _, m := range r.Set {
-			size[m.Path] = m.Bytes
+	now := s.current(all)
+	n := 0
+	for i, m := range r.Set {
+		if was, ok := now[m.Path]; ok && m.Bytes*2 < was.Bytes {
+			r.Set[i].Shrunk = true
+			n++
 		}
-		n := 0
-		for _, m := range good.Set {
-			if now, still := size[m.Path]; still && now*2 < m.Bytes {
-				n++
-			}
-		}
-		r.doubt(shrunk, n)
 	}
+	r.doubt(shrunk, n)
 	return nil
 }

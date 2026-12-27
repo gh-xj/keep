@@ -15,8 +15,12 @@ type Report struct {
 	Name     string
 	Problems []string
 	Notes    []string
+	Hints    []string // what to write where, for whoever repairs it
+	Next     time.Time
+	Known    int // holes that source.yaml explains
 	Source   *Source
 	LastLook time.Time
+	Oldest   time.Time
 	Newest   time.Time // rows: the newest item; files: the end of the newest period covered
 	Arrivals int
 	Items    int
@@ -198,6 +202,14 @@ func (s *Source) checkDeclaration(r *Report, all []*arrival) {
 	for _, f := range []field{
 		{"every", s.Every, func(d Declared) string { return d.Every }, looser},
 		{"quiet", s.Quiet, func(d Declared) string { return d.Quiet }, looser},
+		{"from", s.From, func(d Declared) string { return d.From }, func(now, was string) bool {
+			if now == "" || now == was {
+				return false
+			}
+			a, _ := ParseMoment(now, s.Loc)
+			b, err := ParseMoment(was, s.Loc)
+			return was == "" || err != nil || a.After(b)
+		}},
 		{"kind", s.Kind, func(d Declared) string { return d.Kind }, differs},
 		{"id", strings.Join(s.ID, ","), func(d Declared) string { return strings.Join(d.ID, ",") }, differs},
 		{"time", s.Time, func(d Declared) string { return d.Time }, differs},
@@ -208,18 +220,25 @@ func (s *Source) checkDeclaration(r *Report, all []*arrival) {
 			}
 			if was := f.was(a.Declared); f.bad(f.now, was) {
 				if !explained(f.what, f.now) {
-					r.add("%s went from %s to %s without a changed line that says when and why", f.what, was, f.now)
+					r.add("%s went from %s to %s without a changed line that says when and why", f.what, orNone(was), orNone(f.now))
 				}
 				break
 			}
 		}
 	}
-	if s.Quiet == "none" {
+	if s.Kind == Rows && s.Quiet == "none" {
 		r.Notes = append(r.Notes, "quiet is none: a silence of any length passes")
 	}
 	if s.Every == "none" {
 		r.Notes = append(r.Notes, "every is none: nobody has to look")
 	}
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
 }
 
 func (s *Source) checkDoubts(r *Report, all []*arrival) {
@@ -229,29 +248,33 @@ func (s *Source) checkDoubts(r *Report, all []*arrival) {
 		if a.void || a.raw == nil {
 			continue
 		}
-		explained := s.Kind == Files && fine[a.look()]
+		explained := false
 		for _, e := range s.Explained {
 			explained = explained || e.Arrival == a.Arrival
 		}
 		for _, d := range a.Doubts {
-			key := d.What
-			if s.Kind == Files {
-				key += a.look()
-			} else {
-				key += number(a.Arrival)
+			n := d.Count
+			if d.What == shrunk { // the same bad file handed over again is the same problem
+				n = 0
+				for _, m := range a.Set {
+					if m.Shrunk && !fine[m.key()] && !said[m.key()] {
+						said[m.key()] = true
+						n++
+					}
+				}
 			}
-			if explained || said[key] {
-				continue
+			if n > 0 && !explained {
+				r.add("arrival %d is marked: %s: %d", a.Arrival, d.What, n)
+				r.Hints = append(r.Hints, fmt.Sprintf("if that is right after all, add under explained: in %s:  - {arrival: %d, why: ...}   if it is wrong, add under void: the same line", s.yaml(), a.Arrival))
 			}
-			said[key] = true
-			r.add("arrival %d is marked: %s: %d", a.Arrival, d.What, d.Count)
 		}
 	}
 }
 
+func (s *Source) yaml() string { return filepath.Join(s.Folder, "source.yaml") }
+
 // checkSilence tells three silences apart: nobody looked, a look failed in part, and the source itself has a hole.
 func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
-	show := func(t time.Time) string { return t.In(s.Loc).Format(Printed) }
 	order := inOrder(all)
 	var look *arrival
 	failed := map[string]bool{}
@@ -268,8 +291,10 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 		return
 	}
 	r.LastLook = look.Taken
-	if every, rings, _ := ParseSpan(s.Every); rings && now.Sub(look.Taken) > every {
-		r.add("nobody looked since %s (every %s)", show(look.Taken), s.Every)
+	if every, rings, _ := ParseSpan(s.Every); rings {
+		if r.Next = look.Taken.Add(every); now.After(r.Next) {
+			r.add("nobody looked since %s (every %s)", s.show(look.Taken), s.Every)
+		}
 	}
 	if len(failed) > 0 {
 		r.add("the last look could not read all parts; parts not read: %d", len(failed))
@@ -309,43 +334,49 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 			}
 			had = append(had, span{from, to})
 		}
-		if good := s.current(all); good != nil {
-			r.Items = len(good.Set)
-		}
+		r.Items = len(s.current(all))
 	}
 	for _, x := range had {
 		if x.to.After(r.Newest) {
 			r.Newest = x.to
 		}
 	}
-	quiet, rings, _ := ParseSpan(s.Quiet)
-	if !rings {
-		return
+	if len(had) > 0 {
+		sort.Slice(had, func(i, j int) bool { return had[i].from.Before(had[j].from) })
+		r.Oldest = had[0].from
+	}
+	var quiet, tail time.Duration
+	if s.Kind == Rows {
+		q, rings, _ := ParseSpan(s.Quiet)
+		if !rings {
+			return
+		}
+		quiet, tail = q, q
+	} else {
+		// Periods follow each other, give or take a day. The statement of a month comes after the
+		// month, so the last stretch may also last as long as the time between two looks.
+		quiet, tail = 24*time.Hour, 1<<62
+		if every, rings, _ := ParseSpan(s.Every); rings {
+			tail = every + quiet
+		}
+		if len(had) == 0 { // nothing here has a period, so there is nothing to miss
+			return
+		}
 	}
 	start := order[0].Taken
 	if len(had) > 0 {
-		sort.Slice(had, func(i, j int) bool { return had[i].from.Before(had[j].from) })
 		start = had[0].from
 	}
 	if s.From != "" {
 		start, _ = ParseMoment(s.From, s.Loc)
 	}
 	const slack = 2 * time.Hour
-	// A look at a chat sees up to that moment. The statement of a month comes after the month,
-	// so the last stretch of a files source may also last as long as the time between two looks.
-	tail := quiet
-	if every, comes, _ := ParseSpan(s.Every); s.Kind == Files {
-		if tail += every; !comes {
-			tail = 1 << 62
-		}
-	}
 	raw := holes(had, start, look.Taken, quiet, tail)
 	for _, e := range s.Explained {
 		if e.Arrival > 0 {
 			continue
 		}
-		from, _ := ParseMoment(e.From, s.Loc)
-		to, _ := ParseMoment(e.To, s.Loc)
+		from, to, _ := ParsePeriod(e.From+".."+e.To, s.Loc)
 		touches, fits := false, false
 		for _, x := range raw {
 			if from.Before(x.to) && to.After(x.from) {
@@ -356,7 +387,8 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 		switch {
 		case fits:
 			had = append(had, span{from, to})
-			r.Notes = append(r.Notes, fmt.Sprintf("silent from %s to %s: %s", show(from), show(to), e.Why))
+			r.Known++
+			r.Notes = append(r.Notes, fmt.Sprintf("known hole from %s to %s: %s", e.From, e.To, e.Why))
 		case touches:
 			r.add("the explained line from %s to %s covers more than one hole; write one line per hole", e.From, e.To)
 		default:
@@ -364,12 +396,37 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 		}
 	}
 	for _, x := range holes(had, start, look.Taken, quiet, tail) {
-		if x.to.Equal(look.Taken) {
-			r.add("silent from %s until now (quiet %s)", show(x.from), s.Quiet)
-		} else {
-			r.add("silent from %s to %s (quiet %s)", show(x.from), show(x.to), s.Quiet)
+		from, to := s.showPeriod(x)
+		open := x.to.Equal(look.Taken)
+		word, why := "silent", " (quiet "+s.Quiet+")"
+		if s.Kind == Files {
+			word, why = "no data", ""
+			if open {
+				from, _ = s.showPeriod(span{x.from, x.from})
+				why = " (every " + s.Every + ")"
+			}
+		}
+		if open {
+			r.add("%s from %s until now%s", word, from, why)
+			continue
+		}
+		r.add("%s from %s to %s%s", word, from, to, why)
+		if len(r.Hints) < 3 {
+			r.Hints = append(r.Hints, fmt.Sprintf("if the hole cannot be filled and you know why, add under explained: in %s:  - {from: %q, to: %q, why: ...}", s.yaml(), from, to))
 		}
 	}
+}
+
+// show prints a moment in the zone of the source; a period of whole days is printed as days, both included.
+func (s *Source) show(t time.Time) string { return t.In(s.Loc).Format(Printed) }
+
+func (s *Source) showPeriod(x span) (from, to string) {
+	a, b := x.from.In(s.Loc), x.to.In(s.Loc)
+	midnight := func(t time.Time) bool { return t.Format("150405.000") == "000000.000" }
+	if midnight(a) && midnight(b) {
+		return a.Format(time.DateOnly), b.AddDate(0, 0, -1).Format(time.DateOnly)
+	}
+	return s.show(a), s.show(b)
 }
 
 // holes gives the stretches between start and end in which nothing happened for longer than quiet,
