@@ -20,7 +20,8 @@ tasks:
   offline:
     desc: INV-19, no network package is linked in
     cmds:
-      - '! go list -deps ./cmd/keep | grep -qxE "net|net/http|crypto/tls"'
+      - go list -deps ./cmd/keep | grep -qx net/url   # the search itself works
+      - if go list -deps ./cmd/keep | grep -xE "net|net/http|crypto/tls"; then exit 1; fi
 
   build:
     cmds: [go build -o bin/keep ./cmd/keep]

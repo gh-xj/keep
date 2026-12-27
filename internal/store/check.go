@@ -331,7 +331,15 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 		start, _ = ParseMoment(s.From, s.Loc)
 	}
 	const slack = 2 * time.Hour
-	raw := holes(had, start, look.Taken, quiet)
+	// A look at a chat sees up to that moment. The statement of a month comes after the month,
+	// so the last stretch of a files source may also last as long as the time between two looks.
+	tail := quiet
+	if every, comes, _ := ParseSpan(s.Every); s.Kind == Files {
+		if tail += every; !comes {
+			tail = 1 << 62
+		}
+	}
+	raw := holes(had, start, look.Taken, quiet, tail)
 	for _, e := range s.Explained {
 		if e.Arrival > 0 {
 			continue
@@ -355,7 +363,7 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 			r.Notes = append(r.Notes, fmt.Sprintf("the explained line from %s to %s matches no hole any more", e.From, e.To))
 		}
 	}
-	for _, x := range holes(had, start, look.Taken, quiet) {
+	for _, x := range holes(had, start, look.Taken, quiet, tail) {
 		if x.to.Equal(look.Taken) {
 			r.add("silent from %s until now (quiet %s)", show(x.from), s.Quiet)
 		} else {
@@ -364,8 +372,9 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 	}
 }
 
-// holes gives the stretches between start and end in which nothing happened for longer than quiet.
-func holes(had []span, start, end time.Time, quiet time.Duration) (out []span) {
+// holes gives the stretches between start and end in which nothing happened for longer than quiet,
+// or, for the stretch that is still open, longer than tail.
+func holes(had []span, start, end time.Time, quiet, tail time.Duration) (out []span) {
 	had = append([]span(nil), had...)
 	sort.Slice(had, func(i, j int) bool { return had[i].from.Before(had[j].from) })
 	at := start
@@ -377,7 +386,7 @@ func holes(had []span, start, end time.Time, quiet time.Duration) (out []span) {
 			at = x.to
 		}
 	}
-	if end.Sub(at) > quiet {
+	if end.Sub(at) > tail {
 		out = append(out, span{at, end})
 	}
 	return out

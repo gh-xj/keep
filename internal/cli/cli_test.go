@@ -410,6 +410,17 @@ func TestPeriods(t *testing.T) { // INV-11 for files
 	w.keep(0, "check")
 }
 
+func TestMonthNotOverYetIsNoHole(t *testing.T) {
+	w := newWorld(t)
+	w.set("31d", "2d")
+	w.keep(0, "put", "bank", w.write("in/nov.pdf", "nov"), "--covers", "2026-11")
+	w.keep(0, "check")
+	w.clock("2027-01-05T20:00:00Z")
+	w.keep(0, "put", "bank", "--nothing")
+	out, _ := w.keep(1, "check")
+	w.has(out, "silent from 2026-12-01T")
+}
+
 func TestSameProblemSameLine(t *testing.T) { // INV-16
 	w := newWorld(t)
 	w.chat()
