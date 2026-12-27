@@ -10,8 +10,9 @@ again. It knows nothing of tasks, trackers or reports; the folder and the line a
 
 ## Before you fetch
 
-    keep ls                       # which sources there are, and up to when
     keep latest notes visa/fees/ # what this piece of research has already; "holds nothing" is normal at first
+
+Name the source. `keep ls` reads all of them; do not run it for this.
 
 ## When you have it, not later
 
