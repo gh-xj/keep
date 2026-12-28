@@ -6,7 +6,7 @@ Requests that sound reasonable and are refused. Cite by number.
 **Looks like:** `keep pull chats`, a login, a browser step, a retry.
 **Why not:** each site breaks in its own way; a door that also fetches breaks
 with all of them. **Instead:** the collector fetches, then calls `keep`.
-`keep run -- COMMAND` is not fetching: it runs what is handed over on the command
+`keep add FOLDER -- COMMAND` is not fetching: it runs what is handed over on the command
 line, once, and stores what it printed. `keep` knows no site, no login and no
 retry; the caller fetches.
 

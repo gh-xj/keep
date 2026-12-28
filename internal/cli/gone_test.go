@@ -50,7 +50,7 @@ func TestOriginalsThatAreGoneAreNotOnTheirWay(t *testing.T) { // INV-34
 		os.Remove(w.p("one/cfg/computer"))
 		for _, args := range [][]string{{"check"}, {"check", "trips"}, {"check", "--full"}} {
 			out, e := w.keep(4, args...)
-			w.has(out+e, "none of its originals is here")
+			w.has(out+e, "arrivals is here whole")
 		}
 		out, _ := w.keep(0, "ls", "--json")
 		if strings.Contains(out, `"problems":0`) {

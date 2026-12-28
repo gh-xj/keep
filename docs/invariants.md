@@ -102,7 +102,7 @@ is a problem, not an absence, and so is one on a disk that is not attached.
 **INV-15  Nothing private is printed.** Output holds source names, dates, counts
 and arrival numbers. File and object names often carry a person's name, so they
 are not printed, with two exceptions: a refused `put` names the file that caused
-it to whoever handed it over, and `latest`, `put` and `run` give the lines by which to cite what was asked for or just handed over.
+it to whoever handed it over, and `latest`, `put` and `add` give the lines by which to cite what was asked for or just handed over.
 *Test:* marked strings in content and in file names, searched for in all output.
 
 **INV-16  The same problem is the same line.** `check` prints one line per
@@ -112,7 +112,7 @@ can ring on new lines only, so an old hole does not cover a new one.
 
 ## At the door
 
-**INV-17  `keep` writes no login down itself.** The command line of `run`, what `--must-say` looks for and every `--note` are looked at before anything runs or is stored, for these go into the record:
+**INV-17  `keep` writes no login down itself.** The command line that `add` runs, what `--must-say` looks for and every `--note` are looked at before anything runs or is stored, for these go into the record:
 a private key, a token whose form is known (GitHub, GitLab, Slack, npm, Stripe, Hugging Face, SendGrid, AWS, Google, a JSON web token, `sk-...`), and a value behind the name of a login, as a header, a switch,
 a setting or in the shapes that common tools take. It is refused by the name of the field, and the value is never printed. The list lowers the risk and proves nothing.
 What a program or a manual writes in place of one (`${TOKEN}`, `your_password`, `xxxx-xxx-xxx`, `[REDACTED]`) is none.
@@ -144,7 +144,7 @@ cited by the name they were just given, also when they were kept under another o
 
 **INV-21  Where it came from is written down at once.** Each arrival says who
 handed it over, with which program, on which machine, and under which declaration;
-new files say where they lay. No login is written down with it: a note or a command line of `run` with a token of a known form in it (INV-17) is refused.
+new files say where they lay. No login is written down with it: a note or a command line that `add` runs with a token of a known form in it (INV-17) is refused.
 *Test:* an address with a login in every place that can hold one.
 
 **INV-22  What is new since last time can be asked for.** `latest --since N` leaves
@@ -182,7 +182,7 @@ sees it again or `explained` names the arrival.
 ## A command
 
 **INV-30  A command is kept as it spoke, and a failed one is never taken for an
-answer.** `run` stores standard output byte for byte, and standard error beside it,
+answer.** `add -- COMMAND` stores standard output byte for byte, and standard error beside it,
 with the command line and how it ended. One that exits with a code that is no answer, is ended by a signal,
 runs past its time, prints nothing but something on standard error, or lacks a text it had to say, is stored and said, exit 3: it is no look, fills no period, does
 not replace a good version in `latest`, and does not turn `check` red by itself. A
@@ -192,7 +192,7 @@ whatever the output is. The script that was run is kept as it was before, apart 
 When its output cannot be stored, it stays in a folder for
 this user only, among the temporary files and in no source, current folder or repository, and the answer says
 where it is and how to delete it: a command may not be one to run twice. The command to hand it over says when it ran,
-and gives what is no answer a name of its own, under `failed/`; the notes `failed-command` and `command` say then what `run` would have written down. The command line is not printed, since not every login in it is recognised. If it cannot stay, the answer says that too.
+and gives what is no answer a name of its own, under `failed/`; the notes `failed-command` and `command` say then what `add` would have written down. The command line is not printed, since not every login in it is recognised. If it cannot stay, the answer says that too.
 *Test:* a failure after a success, only failures, a smaller and an empty output, a
 timeout with a child, only standard error with exit 0, a program that is not there, each form of a login.
 
@@ -244,7 +244,7 @@ a folder without permission.
 `only-here`, and the same bytes under any name, are refused by every `.keep`, and nothing of that
 hand-over is stored. A source that cannot be read is no permission: nothing goes into a project, and
 no command runs for one. Only a project that is away, which cannot have `stays`, holds up no other.
-Whole files are compared, the script of a `run` too, and for a rows source whole lines: not text that
+Whole files are compared, the script of a command too, and for a rows source whole lines: not text that
 was changed, and not files under 64 bytes. What moved into a project is not stored in its old folder
 again.
 *Test:* the same bytes under another name, the path in the source's own folder in either case, another
@@ -262,6 +262,12 @@ loss.
 if it were in the cloud, with and without `--full`, and one that cannot be fetched.
 
 ## Comparing
+
+**INV-38  A date that nobody looked at is never shown as one that somebody knew.** With `--taken file` the record says so,
+and so do `latest`, `ls --arrivals` and the answer to `put`; each file goes by its own time, also where versions are put in
+order. Where one time stands for all (rows, `--covers`), files of different days are refused. Of an older record it is said
+that it may be so.
+*Test:* two files of different months, a day that was said, an old record; versions handed over in both orders; rows of two days.
 
 **INV-31  Different means compared.** `diff` exits 1 only when it has both sides and they
 differ, 0 when they are the same, and 4 when one could not be looked up, also when a kept

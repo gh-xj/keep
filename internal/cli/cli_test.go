@@ -60,12 +60,22 @@ func (w *world) write(name, body string) string {
 	return p
 }
 
-// unstored is keep run with a command after which the source cannot be locked, so what it printed cannot be stored.
+// unstored is keep add with a command after which the source cannot be locked, so what it printed cannot be stored.
 func (w *world) unstored(source string, args ...string) (stdout, stderr string) {
 	w.Helper()
 	folder, at := w.p("root/"+source), slices.Index(args, "--")+1
 	defer os.Chmod(folder+"/.lock", 0o600)
-	all := slices.Concat([]string{"run", source}, args[:at], []string{"sh", "-c", `: >> "$0/.lock"; chmod 0 "$0/.lock"; exec "$@"`, folder}, args[at:])
+	head, folder2 := slices.Clone(args[:at]), "."
+	for i := 0; i < len(head); i++ { // the folder is the first word of add
+		if v, ok := strings.CutPrefix(head[i], "--under="); ok {
+			folder2 = v
+			head = slices.Delete(head, i, i+1)
+		} else if head[i] == "--under" {
+			folder2 = head[i+1]
+			head = slices.Delete(head, i, i+2)
+		}
+	}
+	all := slices.Concat([]string{"add", "--source", source, folder2}, head, []string{"sh", "-c", `: >> "$0/.lock"; chmod 0 "$0/.lock"; exec "$@"`, folder}, args[at:])
 	return w.keep(1, all...)
 }
 
@@ -98,6 +108,18 @@ func (w *world) edit(source, add string) {
 func (w *world) chat() {
 	w.Helper()
 	w.keep(0, "declare", "chat", "--what", "messages", "--who", "people", "--kind", "rows", "--every", "1d", "--quiet", "30h", "--id", "id,ts", "--time", "ts")
+}
+
+// every changes how often somebody looks at a source. A command is stored only where no period is needed, so a test that
+// is about looks and periods runs its commands before, or between.
+func (w *world) every(source, from, to string) {
+	w.Helper()
+	p := w.p("root/" + source + "/source.yaml")
+	b, err := os.ReadFile(p)
+	if err != nil || !strings.Contains(string(b), "every: "+from) {
+		w.Fatal(err, string(b))
+	}
+	w.write("root/"+source+"/source.yaml", strings.Replace(string(b), "every: "+from, "every: "+to, 1))
 }
 
 func (w *world) set(every string) {

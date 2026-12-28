@@ -26,6 +26,7 @@ type Came struct {
 	Nothing     bool      `json:"nothing,omitempty"` // somebody looked, and there was nothing
 	Run         *Run      `json:"run,omitempty"`
 	FailedRun   string    `json:"failed_command,omitempty"` // how the command failed whose refused output was handed over
+	TakenFrom   string    `json:"taken_from,omitempty"`     // file, or perhaps file: see Entry
 }
 
 // Arrivals gives what a source was handed, oldest first. An arrival that cannot be read is an error.
@@ -44,7 +45,7 @@ func (h *Home) Arrivals(name string) (out []Came, err error) {
 	for _, a := range all {
 		out = append(out, Came{Source: s.Name, Arrival: a.Arrival, Put: a.Put.In(s.Loc), Taken: a.Taken.In(s.Loc), By: a.By, Covers: a.Covers,
 			Handed: a.Handed, Kept: a.Kept, NewVersions: a.Versions, Failed: len(a.Failed), Partial: a.Partial, Marked: worded(a.Doubts),
-			Explained: s.explains(a.Arrival), Void: a.void, Nothing: a.Handed == 0 && len(a.Failed) == 0 && !a.Partial, Run: a.Run})
+			Explained: s.explains(a.Arrival), Void: a.void, Nothing: a.Handed == 0 && len(a.Failed) == 0 && !a.Partial, Run: a.Run, TakenFrom: a.dated()})
 	}
 	for i, a := range all {
 		if a.Run == nil {

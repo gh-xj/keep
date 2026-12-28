@@ -24,6 +24,7 @@ type textJSON struct {
 	Bare       []int     `json:"without_hash,omitempty"` // lines that name something without a hash
 	Refs       []refJSON `json:"refs"`
 	Error      string    `json:"error,omitempty"`
+	Quotes     int       `json:"quotes"` // citation lines with a quotation, which is not compared
 }
 
 type refJSON struct {
@@ -212,6 +213,9 @@ func (c *checkCmd) refs(g *cli) error {
 			if j.Older > 0 {
 				fmt.Fprintf(g.out, "; cited in an older version: %d", j.Older)
 			}
+			if j.Quotes > 0 {
+				fmt.Fprintf(g.out, "; %d lines quote what the original says; keep did not compare that", j.Quotes)
+			}
 			fmt.Fprintln(g.out)
 		}
 	}
@@ -247,6 +251,7 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 	j := textJSON{File: name, Refs: []refJSON{}}
 	var bare []store.Ref
 	cites := map[string]bool{} // SOURCE/NAME up to the first blank
+	quotes := map[int]bool{}   // lines
 	for _, r := range found {
 		if r.Shown {
 			j.Examples++
@@ -272,6 +277,9 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 			continue
 		}
 		j.References++
+		if was.Quotes {
+			quotes[was.Line] = true
+		}
 		cites[r.Source+"/"+r.Word] = true
 		x := refJSON{Line: r.Line, Source: r.Source, SHA256: r.Sum}
 		var err error
@@ -357,6 +365,7 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 	j.Bare = append(append(j.Bare, again...), hashes...)
 	slices.Sort(j.Bare)
 	j.Bare = slices.Compact(j.Bare)
+	j.Quotes = len(quotes)
 	return j
 }
 

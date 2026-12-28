@@ -110,7 +110,7 @@ func TestAKnownTokenInACommandOrANote(t *testing.T) { // INV-21
 		if strings.ContainsAny(tok, " =:") {
 			continue
 		}
-		for _, args := range [][]string{{"run", "work", "--name", "a.txt", "--", "printf", "ok%.0s", tok}, {"put", "work", "--note", "command=get " + tok, f}, {"put", "work", "--note", "command=curl -H 'Authorization: Bearer " + tok + "'", f}} {
+		for _, args := range [][]string{{"add", "--source", "work", ".", "--name", "a.txt", "--", "printf", "ok%.0s", tok}, {"put", "work", "--note", "command=get " + tok, f}, {"put", "work", "--note", "command=curl -H 'Authorization: Bearer " + tok + "'", f}} {
 			if out, e := w.keep(1, args...); strings.Contains(out+e, tok) {
 				t.Error(n, "was printed")
 			}
@@ -123,9 +123,9 @@ func TestMustSayWholeNumbers(t *testing.T) { // INV-30
 	w := newWorld(t)
 	w.papers()
 	for i, x := range [][2]string{{"1e10 rows", "10 rows"}, {"1e-10 rows", "10 rows"}, {"1E+6", "1"}, {"rows 1e-6", "rows 1"}, {"1’000 rows", "000 rows"}, {"1\u00a0000 rows", "000 rows"}, {"rows 1\u202f000", "rows 1"}, {"0x10 rows", "10 rows"}, {"-5 rows", "5 rows"}, {".5 rows", "5 rows"}, {"\"-5\"", "5"}, {"|-5|", "5"}, {"−5 rows", "5 rows"}, {"0b10 rows", "10 rows"}, {"0xAB10 rows", "10 rows"}} {
-		w.keep(3, "run", "work", "--name", fmt.Sprintf("a%d.txt", i), "--must-say", x[1], "--", "printf", "%s\n", x[0])
+		w.keep(3, "add", "--source", "work", ".", "--name", fmt.Sprintf("a%d.txt", i), "--must-say", x[1], "--", "printf", "%s\n", x[0])
 	}
 	for i, x := range [][2]string{{"range 3-5 rows", "5 rows"}, {"type10 rows", "10 rows"}, {"’5 rows’", "5 rows"}, {"the 5 end", "5"}} {
-		w.keep(0, "run", "work", "--name", fmt.Sprintf("b%d.txt", i), "--must-say", x[1], "--", "printf", "%s\n", x[0])
+		w.keep(0, "add", "--source", "work", ".", "--name", fmt.Sprintf("b%d.txt", i), "--must-say", x[1], "--", "printf", "%s\n", x[0])
 	}
 }

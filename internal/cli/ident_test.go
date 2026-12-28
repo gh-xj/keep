@@ -66,7 +66,7 @@ func TestALinkedWorkTreeHoldsNoOriginal(t *testing.T) { // INV-33
 			t.Error(string(b))
 		}
 		there(t, false, w.p("wt/.keep/arrivals"))
-		w.keep(0, "run", "--under", "trips:W-0040", "--", "echo", "x")
+		w.keep(0, "add", "trips:W-0040", "--", "echo", "x")
 		w.Chdir(w.p("wt"))
 		out, _ := w.keep(0, "declare", "--here")
 		w.has(out, "trips/.keep is on the list")

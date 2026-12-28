@@ -21,7 +21,7 @@ func TestAProjectThatIsNotHereWhole(t *testing.T) { // INV-35
 	ref, _ := w.keep(0, "put", f, "--under", ".", "--refs")
 	w.has(ref, "keep:inner/b.txt ")
 	os.Remove(w.p("outer/inner/.keep/config.yaml"))
-	for _, args := range [][]string{{"put", f, "--under", "page"}, {"put", f, "--under", "outer:W-1"}, {"run", "--under", "page", "--", "touch", w.p("ran")}} {
+	for _, args := range [][]string{{"put", f, "--under", "page"}, {"put", f, "--under", "outer:W-1"}, {"add", "page", "--", "touch", w.p("ran")}} {
 		_, e := w.keep(4, args...)
 		w.has(e, "outer/inner/.keep")
 		w.has(e, "has no config.yaml")
@@ -52,20 +52,25 @@ func TestWhatMovedIsNotStoredInItsOldFolder(t *testing.T) { // INV-36
 	for _, args := range [][]string{
 		{"put", "work", f, "--name", "house/W-1/o.html"},
 		{"put", "work", w.p("in/house")},
-		{"put", "work", f, "--under", "House/W-1"},
 		{"put", "work", f, "--under", "failed/house/W-1"},
 		{"put", "work", f, "--under", "house"},
 		{"put", "work", f, "--under", "house/W-1/../notes"},
-		{"run", "work", "--name", "house/W-1/r.txt", "--", "touch", w.p("ran")},
-		{"run", "work", "--under", "HOUSE", "--", "touch", w.p("ran")},
+		{"add", "--source", "work", ".", "--name", "house/W-1/r.txt", "--", "touch", w.p("ran")},
+		{"add", "--source", "work", "HOUSE", "--", "touch", w.p("ran")},
 	} {
 		_, e := w.keep(1, args...)
 		w.has(e, "has moved to the source house")
-		w.has(e, "--under house:")
+		if args[0] == "add" {
+			w.has(e, "keep add house:")
+		} else {
+			w.has(e, "--under house:")
+		}
 	}
 	there(t, false, w.p("ran"))
 	there(t, false, w.p("root/work/arrivals"))
 	w.keep(0, "put", "work", f, "--under", "house/W-1") // this one says whose it is, and goes there
+	out, _ := w.keep(0, "put", "work", f, "--under", "House/W-1", "--refs")
+	w.has(out, "keep:house/W-1/a.txt")
 	w.want(first(w.keep(0, "latest", "house")), "W-1/a.txt\n")
 	w.keep(0, "put", "work", f, "--under", "houses")
 	// a project that cannot be read may be the one that is meant, and holds up nothing else
@@ -119,8 +124,8 @@ func TestWhatStaysGoesNowhereElse(t *testing.T) { // INV-36
 		}
 	}
 	in := w.p("root/work/arrivals/000001/files/s.sh")
-	no("run", "--under", "trips:W-1", "--", "sh", in)
-	no("run", "--under", "trips:W-1", "--", "sh", script)
+	no("add", "trips:W-1", "--", "sh", in)
+	no("add", "trips:W-1", "--", "sh", script)
 	at := w.p("root/work/arrivals/000002/files/short.txt")
 	no("put", at, "--under", "trips:W-1")
 	if _, err := os.Stat(strings.ToUpper(at)); err == nil { // a disk that takes either case
@@ -131,7 +136,7 @@ func TestWhatStaysGoesNowhereElse(t *testing.T) { // INV-36
 	w.keep(0, "put", "chat", w.write("two/ann.jsonl", `{"id":"2","text":"the second of two messages, long enough"`+stamp))
 	all, _ := w.keep(0, "latest", "chat", "ann")
 	no("put", w.write("in/export.txt", "from the chat:\n"+all), "--under", "trips:W-1")
-	no("run", "--under", "trips:W-1", "--", "cat", w.p("in/export.txt"))
+	no("add", "trips:W-1", "--", "cat", w.p("in/export.txt"))
 	w.keep(0, "put", w.write("in/mine.jsonl", `{"id":"1","text":"a message of another kind, that is mine"`+stamp), "--under", "trips:W-1")
 }
 
@@ -141,10 +146,10 @@ func TestADeletedFolderForLargeFilesIsALoss(t *testing.T) { // INV-37
 	w.project("trips", "large: {over: 1MB, at: "+w.p("disk/large")+"}", "main", "a")
 	w.keep(0, "put", w.write("in/film.mov", strings.Repeat("0123456789", 100_001)), "--under", "trips:W-1")
 	w.keep(0, "check")
-	os.Rename(w.p("disk"), w.p("away")) // the whole disk is gone: nobody can tell
+	attach := w.detach("disk", "disk/large") // nobody can tell
 	out, _ := w.keep(0, "check")
 	w.has(out, "the disk is not attached")
-	os.Rename(w.p("away"), w.p("disk"))
+	attach()
 	w.keep(0, "check")
 	os.RemoveAll(w.p("disk/large"))
 	for _, args := range [][]string{{"check"}, {"check", "--full"}} {
@@ -210,10 +215,10 @@ func TestAProjectThatIsAwayHoldsUpNoOther(t *testing.T) { // INV-36
 	f := w.write("in/a.txt", "a\n")
 	w.keep(0, "put", f, "--under", "trips:W-1")
 	w.keep(0, "put", "work", f)
-	w.keep(0, "run", "--under", "trips:W-1", "--", "echo", "hello")
+	w.keep(0, "add", "trips:W-1", "--", "echo", "hello")
 	// a source that may be one that stays is asked before the command runs
 	w.edit("work", "stay: typo\n")
-	_, e := w.keep(4, "run", "--under", "trips:W-1", "--", "touch", w.p("ran"))
+	_, e := w.keep(4, "add", "trips:W-1", "--", "touch", w.p("ran"))
 	w.has(e, "work has to be asked first")
 	w.has(e, "Nothing was run")
 	there(t, false, w.p("ran"))

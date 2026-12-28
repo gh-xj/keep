@@ -4,6 +4,10 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -11,53 +15,219 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-type runCmd struct {
-	Source  string        `arg:"" optional:"" help:"A source of files. Inside a project that has a .keep it can be left out."`
-	Command []string      `arg:"" optional:"" passthrough:"" name:"command" help:"After --: the command and its arguments. No shell reads them."`
-	Name    string        `help:"What its standard output is to be called (default: a name made from the command, the same for the same command); its standard error, if any, is NAME.stderr."`
-	Under   string        `placeholder:"FOLDER" help:"Put them into this folder of the source."`
-	Covers  string        `help:"As for put: the period this covers, or none."`
-	Timeout time.Duration `default:"10m" help:"End the command, and what it started, after this long."`
-	MustSay []string      `sep:"none" placeholder:"TEXT" help:"What the output has to have in it, letter for letter and as whole words and numbers (5 is not in 5k, nor known in unknown); again for more. If it lacks one, the command counts as failed: exit 3, and no line to cite the output by."`
-	Note    []string      `sep:"none" placeholder:"KEY=VALUE" help:"As for put."`
-	By      string        `env:"KEEP_BY" help:"Who hands this over (default: $KEEP_BY)."`
-	Refs    bool          `help:"As for put: print the line by which to cite each file."`
-	JSON    bool          `help:"Answer with one JSON object."`
+type addCmd struct {
+	Folder string   `arg:"" optional:"" help:"Where it goes: the folder of a task, such as trips:W-0137 (a task is always said whole); . is no folder. Always the first word."`
+	Paths  []string `arg:"" optional:"" name:"file" help:"Files or folders, or - for standard input. Instead: -- COMMAND ARGS..., which is run, and what it printed is stored; no shell reads it."`
+
+	Source  string         `placeholder:"NAME" help:"A source of files that is not the project whose .keep is here."`
+	From    *string        `placeholder:"ADDRESS" help:"Where it came from; the same as --note from=ADDRESS."`
+	Note    []string       `sep:"none" placeholder:"KEY=VALUE" help:"As for put."`
+	Name    string         `help:"What the one file is to be called, or standard input, or what the command prints (default for that: a name made from the command, the same for the same command); its standard error, if any, is NAME.stderr."`
+	By      string         `env:"KEEP_BY" help:"Who hands this over (default: $KEEP_BY)."`
+	Taken   *string        `help:"Files: as for put."`
+	JSON    bool           `help:"Answer with one JSON object."`
+	DryRun  bool           `help:"Files: store nothing, only say what this would do and what each file would be called."`
+	MustSay []string       `sep:"none" placeholder:"TEXT" help:"Commands: what the output has to have in it, letter for letter and as whole words and numbers (5 is not in 5k, nor known in unknown); again for more. If it lacks one, the command counts as failed: exit 3, and no line to cite the output by."`
+	Timeout *time.Duration `help:"Commands: end the command, and what it started, after this long (default 10m)."`
+
+	Under   *string `hidden:""` // the rest are words of put, only to say what to do instead
+	Covers  *string `hidden:""`
+	Refs    bool    `hidden:""`
+	Nothing bool    `hidden:""`
 }
 
-func (c *runCmd) Run(g *cli) error {
-	command := c.Command
-	c.MustSay, command = c.raw(g.args, command)
-	at := len(g.args) - len(c.Command) - 1
-	if at > 0 && g.args[at] == c.Source && g.args[at-1] == "--" { // all that stands behind it is the command
-		command, c.Source = append([]string{c.Source}, command...), ""
-	} else if len(command) > 0 && command[0] == "--" {
-		command = command[1:]
-	} else if len(c.Command) > 0 && strings.HasPrefix(c.Command[0], "-") && c.Command[0] != "--" { // or it would be taken for the program
-		return store.ErrUsage{Text: "run has no " + c.Command[0] + "; its own switches are in keep run --help, and the command comes after --. Nothing was run"}
+// call writes a call of add, for a message.
+func call(folder string, words ...string) string {
+	out := "keep add " + folder
+	for _, w := range words {
+		out += " " + store.ShellWord(w)
 	}
+	return out
+}
+
+// at writes the folder of a suggested call: a task is said whole, and whose it is nobody can tell from here.
+func (c *addCmd) at(folder string) string {
+	if c.Source == "" && bareTask.MatchString(folder) {
+		return "PROJECT:" + folder
+	}
+	return store.ShellWord(folder)
+}
+
+// wrong says what was probably meant, when the words are not those of add.
+func (c *addCmd) wrong(g *cli) string {
+	words := c.Paths
+	if c.Folder != "" {
+		words = append([]string{c.Folder}, c.Paths...)
+	}
+	if g.dashed {
+		words = append(slices.Clone(words), "--")
+		words = append(words, g.command...)
+	}
+	line := call("PROJECT:TASK", words...)
+	switch {
+	case c.Under != nil:
+		if names, _ := g.home.Names(); c.Source == "" && slices.Contains(names, c.Folder) {
+			return "add has no --under, the folder is the first word: " + call(store.ShellWord(*c.Under), c.Paths...) + " --source " + c.Folder
+		}
+		return "add has no --under, the folder is the first word: " + call(c.at(*c.Under), words...)
+	case c.Covers != nil:
+		return "add has no --covers: a source that needs a period is for put, as in keep put SOURCE FILE --covers 2026-03"
+	case c.Refs:
+		return "add has no --refs: it always prints the line to cite each file by, so leave it out"
+	case c.Nothing:
+		return "add has no --nothing: to say that you looked and there was nothing: keep put SOURCE --nothing"
+	case g.dashed && len(g.command) == 0:
+		return "there is no command behind --: " + call("PROJECT:TASK", "page.html") + ", or keep add PROJECT:TASK -- COMMAND ARGS..."
+	case c.Folder == "" && len(words) == 0:
+		return "say the folder, then what to store: keep add PROJECT:TASK FILE..., or keep add PROJECT:TASK -- COMMAND ARGS..."
+	case c.Folder == "":
+		return "the folder comes first, and . is no folder: " + line
+	case !g.dashed && !taskLike.MatchString(c.Folder) && c.missing():
+		if _, err := exec.LookPath(c.Folder); err == nil {
+			return "the folder comes first, and a command after --: " + call("PROJECT:TASK", append([]string{"--"}, words...)...)
+		}
+	}
+	if info, err := os.Stat(c.Folder); c.Folder != "." && err == nil && !info.IsDir() || c.Folder == "-" || len(words) == 1 && !taskLike.MatchString(c.Folder) && filepath.Ext(c.Folder) != "" {
+		if len(c.Paths) > 0 && taskLike.MatchString(c.Paths[0]) {
+			return "the folder comes first: " + call(c.at(c.Paths[0]), append([]string{c.Folder}, c.Paths[1:]...)...)
+		}
+		return "the folder comes first, and . is no folder: " + line
+	}
+	names, _ := g.home.Names()
+	switch {
+	case c.Source == "" && slices.Contains(names, c.Folder):
+		rest := call("PROJECT:TASK", words[1:]...)
+		if len(words) == 1 {
+			rest = "keep add PROJECT:TASK FILE, or keep add PROJECT:TASK -- COMMAND ARGS..."
+		}
+		instead := "keep add FOLDER --source " + c.Folder
+		if s, err := g.home.Open(c.Folder); err == nil && filepath.Base(s.Folder) == ".keep" { // a project is named before its task
+			instead = "keep add " + c.Folder + ":TASK"
+		}
+		return c.Folder + " is a source, and the first word is a folder: " + strings.ReplaceAll(rest, "keep add PROJECT:TASK", instead)
+	case filepath.IsAbs(c.Folder) || strings.HasPrefix(filepath.Clean(c.Folder)+"/", "../"):
+		return "the first word is a folder inside the source, such as W-0137: " + call("PROJECT:TASK", c.Paths...)
+	case g.dashed && len(c.Paths) > 0:
+		return "files or a command, not both: " + call(c.at(c.Folder), c.Paths...) + ", and then " + call(c.at(c.Folder), append([]string{"--"}, g.command...)...)
+	case g.dashed:
+		if x := g.command[0]; len(g.command) == 1 && strings.ContainsRune(x, ' ') {
+			if _, err := os.Stat(x); err != nil {
+				return "no quotes around the whole command (for a pipe: -- sh -c '...'): keep add " + c.at(c.Folder) + " -- " + x
+			}
+		}
+	case len(c.Paths) == 0:
+		return "there is nothing to store: " + call(c.at(c.Folder), "page.html") + ", or keep add " + c.at(c.Folder) + " -- COMMAND ARGS..."
+	case len(c.Paths) > 1 && slices.Contains(c.Paths, "-"):
+		return "- is standard input and stands alone: " + call(c.at(c.Folder), "-") + " < page.html"
+	default:
+		x := c.Paths[0]
+		if _, err := os.Stat(x); err != nil && x != "-" {
+			program, _, spaced := strings.Cut(x, " ")
+			if _, err := exec.LookPath(program); err == nil {
+				if spaced && len(c.Paths) == 1 {
+					return "a command comes after --, without quotes around the whole of it (for a pipe: -- sh -c '...'): keep add " + c.at(c.Folder) + " -- " + x
+				}
+				return "there is no file " + x + "; a command comes after --: " + call(c.at(c.Folder), append([]string{"--"}, c.Paths...)...)
+			}
+		}
+	}
+	given := []string{}
+	if !g.dashed {
+		for flag, on := range map[string]bool{"--timeout": c.Timeout != nil, "--must-say": len(c.MustSay) > 0} {
+			if on {
+				given = append(given, flag)
+			}
+		}
+		slices.Sort(given)
+		if len(given) > 0 {
+			value := map[string]string{"--timeout": "10m", "--must-say": "TEXT"}[given[0]]
+			return given[0] + " is for a command, and there is none: keep add " + c.at(c.Folder) + " " + given[0] + " " + value + " -- COMMAND ARGS..."
+		}
+		return ""
+	}
+	switch {
+	case c.DryRun:
+		return "--dry-run is for files: what a command would print is not known without running it, so leave it out"
+	case c.Taken != nil:
+		return "--taken is for files: what a command prints is read when it runs, so leave it out"
+	}
+	return ""
+}
+
+var bareTask = regexp.MustCompile(`^[A-Z][A-Z0-9]{0,9}-[0-9]+(/|$)`)
+
+var taskLike = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*[:/])?[A-Z][A-Z0-9]{0,9}-[0-9]+(/|$)`)
+
+// missing says that one of the files is not there.
+func (c *addCmd) missing() bool {
+	return slices.ContainsFunc(c.Paths, func(p string) bool {
+		_, err := os.Stat(p)
+		return p != "-" && err != nil
+	})
+}
+
+func (c *addCmd) Run(g *cli) error {
 	here, err := g.home.WhereAmI()
-	if err == nil && len(command) == 0 {
-		err = store.ErrUsage{Text: "there is no command; keep run SOURCE --name page.txt -- COMMAND ARGS... Nothing was run"}
-	}
 	if err != nil {
 		return err
 	}
-	place, err := here.Place(c.Source, c.Under, true)
+	g.home.Adds = true
+	if text := c.wrong(g); text != "" {
+		return store.ErrUsage{Text: text + "; nothing was stored or run"}
+	}
+	place, err := here.Place(c.Source, c.Folder, true)
 	if err == nil && place.Source == "" {
 		names, _ := g.home.Names()
-		err = store.ErrUsage{Text: "which source? There is no .keep in this folder or above it, so say it: keep run SOURCE -- COMMAND ARGS... Nothing was run. Known: " + cmp.Or(strings.Join(names, ", "), "none yet")}
+		example := "keep add PROJECT:" + c.Folder + " ..."
+		if !taskLike.MatchString(c.Folder) {
+			example = "keep add " + c.at(c.Folder) + " ... --source NAME"
+		}
+		err = store.ErrUsage{Text: "which project? There is no .keep in this folder or above it, so say it: " + example + " Nothing was stored or run. Known: " + cmp.Or(strings.Join(names, ", "), "none yet")}
 	}
 	if err != nil {
 		return here.NoSource(err, true)
 	}
-	c.Source, c.Under = place.Source, place.Under
-	r, err := g.home.Run(c.Source, store.RunOptions{Command: command, Name: c.Name, Under: c.Under, Covers: c.Covers, Timeout: c.Timeout, Notes: c.Note, By: c.By, MustSay: c.MustSay})
-	g.leftover(err)
+	if place.Under == "." {
+		place.Under = ""
+	}
+	s, err := g.home.Open(place.Source)
+	if err != nil {
+		return here.NoSource(err, true)
+	}
+	if s.Kind == store.Rows {
+		return store.ErrUsage{Text: s.Name + " takes rows, and add is for files: keep put " + s.Name + " OBJECT.jsonl. Nothing was stored or run"}
+	}
+	if s.Every != "none" || s.Due != "" {
+		return store.ErrUsage{Text: s.Name + " needs the period that a file covers, so it is for put: keep put " + s.Name + " FILE --covers 2026-03. Nothing was stored or run"}
+	}
+	notes := c.Note
+	if c.From != nil {
+		notes = append(slices.Clone(notes), "from="+*c.From)
+	}
+	if !g.dashed {
+		p := &putCmd{Source: place.Source, Under: place.Under, Paths: c.Paths, Note: notes, Name: c.Name, By: c.By, Taken: c.Taken, JSON: c.JSON, DryRun: c.DryRun, Refs: true}
+		return p.store(g, here, place, nil, nil)
+	}
+	return c.command(g, here, place, notes)
+}
+
+// command runs what stands behind -- and stores what it printed.
+func (c *addCmd) command(g *cli, here *store.Here, place store.Goes, notes []string) error {
+	timeout := 10 * time.Minute
+	if c.Timeout != nil {
+		timeout = *c.Timeout
+	}
+	r, err := g.home.Run(place.Source, store.RunOptions{Command: g.command, Name: c.Name, Under: place.Under, Timeout: timeout, Notes: notes, By: c.By, MustSay: c.raw(g.args)})
+	noTask := ""
+	if r != nil {
+		g.folder(place)
+		noTask = g.noTask(r, place, false)
+	}
+	ran := err // what lies there of earlier runs is said last, so that it is not taken for part of this answer
+	g.last = func() { g.leftover(ran) }
 	if r == nil {
 		return here.NoSource(err, true)
 	}
-	g.folder(place)
 	if x := r.Run.Script; x != nil && x.Path != "" {
 		fmt.Fprintf(g.err, "%s: kept with it: %s, as it was before the run\n", r.Source, x.Path)
 	} else if x != nil {
@@ -93,11 +263,9 @@ func (c *runCmd) Run(g *cli) error {
 		fmt.Fprintf(g.err, "%s: it printed nothing at all, neither output nor an error; if you expected something, look again\n", r.Source)
 	}
 	lines := r.Refs
-	if !c.Refs {
-		if r.Refs = nil; len(lines) > few || r.Run.Failed() {
-			lines = nil
-		}
-	} else if r.Said.Blank && !r.Run.Failed() {
+	if r.Run.Failed() { // REF=$(keep add ...) is to get nothing from a command that failed
+		lines = nil
+	} else if r.Said.Blank {
 		fmt.Fprintf(g.err, "%s: no line to cite an empty output by: it looks the same when the word, the folder or the encoding was wrong. Let the same command also find something that must be there, and ask for it with --must-say\n", r.Source)
 	}
 	if r.Said.Zero && !r.Run.Failed() {
@@ -107,15 +275,13 @@ func (c *runCmd) Run(g *cli) error {
 	if r.Said.Lines == 1 {
 		size = strings.Replace(size, "lines", "line", 1)
 	}
+	defer g.commit(r)
+	defer g.unsaid(r)
 	if c.JSON {
-		return errors.Join(err, g.json(map[string]any{"source": r.Source, "arrival": r.Arrival, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "run": r.Run, "output": map[string]any{"lines": r.Said.Lines, "bytes": r.Said.Bytes}}))
+		return errors.Join(err, g.jsonThen(map[string]any{"source": r.Source, "arrival": r.Arrival, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "run": r.Run, "output": map[string]any{"lines": r.Said.Lines, "bytes": r.Said.Bytes}}, "to_commit", r.ToCommit, "no_task", noTask))
 	}
 	if !r.Run.Failed() { // that would read as if all were well
-		status := g.out
-		if c.Refs {
-			status = g.err
-		}
-		fmt.Fprintf(status, "%s: arrival %d: %d new files, %d already kept; it printed %s\n", r.Source, r.Arrival, r.Kept, r.Handed-r.Kept, size)
+		fmt.Fprintf(g.err, "%s: arrival %d: %d new files, %d already kept; it printed %s\n", r.Source, r.Arrival, r.Kept, r.Handed-r.Kept, size)
 	}
 	for _, l := range lines {
 		fmt.Fprintln(g.out, l)
@@ -141,23 +307,21 @@ func (g *cli) leftover(err error) {
 	fmt.Fprintf(g.err, "note: what earlier runs printed and could not be stored still lies there: %d: %s%s. It may be of another session, and the only copy: run.json in it has the command. Delete only what you left there yourself\n", len(dirs), strings.Join(some, ", "), more)
 }
 
-// raw gives the texts and the command as they were given. The library that reads the command line turns
+// raw gives the texts of --must-say as they were given. The library that reads the command line turns
 // bytes that are not UTF-8 into other ones.
-func (c *runCmd) raw(args, command []string) (mustSay, given []string) {
-	if len(command) > len(args) {
-		return c.MustSay, command
+func (c *addCmd) raw(args []string) (mustSay []string) {
+	if i := slices.Index(args, "--"); i >= 0 {
+		args = args[:i]
 	}
-	given = args[len(args)-len(command):]
-	own := args[:len(args)-len(command)]
-	for i, a := range own {
+	for i, a := range args {
 		if v, ok := strings.CutPrefix(a, "--must-say="); ok {
 			mustSay = append(mustSay, v)
-		} else if a == "--must-say" && i+1 < len(own) {
-			mustSay = append(mustSay, own[i+1])
+		} else if a == "--must-say" && i+1 < len(args) {
+			mustSay = append(mustSay, args[i+1])
 		}
 	}
 	if len(mustSay) != len(c.MustSay) {
-		mustSay = c.MustSay
+		return c.MustSay
 	}
-	return mustSay, given
+	return mustSay
 }

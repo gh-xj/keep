@@ -13,7 +13,7 @@ func TestRunMustSay(t *testing.T) { // INV-30
 	w.set("none")
 	run := func(want int, script string, more ...string) (string, string) {
 		w.Helper()
-		return w.keep(want, append(append([]string{"run", "bank", "--name", "a.txt", "--refs"}, more...), "--", "sh", "-c", script)...)
+		return w.keep(want, append(append([]string{"add", "--source", "bank", ".", "--name", "a.txt"}, more...), "--", "sh", "-c", script)...)
 	}
 	out, _ := run(0, "echo 'rows: 12 | done'", "--must-say", "rows: ", "--must-say", "done")
 	w.has(out, "keep:bank/a.txt sha256:")
@@ -51,7 +51,7 @@ func TestRunKeepsTheScript(t *testing.T) { // INV-30
 	defer os.Chdir(old)
 	script := w.write("find.sh", "echo one; echo gone > find.sh\n")
 	w.write("fees.db", "the data")
-	_, e := w.keep(0, "run", "bank", "--under", "q", "--name", "a.txt", "--", "bash", "-o", "pipefail", "-e", "find.sh", "fees.db")
+	_, e := w.keep(0, "add", "--source", "bank", "q", "--name", "a.txt", "--", "bash", "-o", "pipefail", "-e", "find.sh", "fees.db")
 	w.has(e, "q/a.txt.script/find.sh, as it was before the run")
 	r := w.record("bank", "000001")
 	s := r.Run.Script
@@ -77,7 +77,7 @@ func TestRunKeepsTheScript(t *testing.T) { // INV-30
 	w.has(out, "1 files in")
 	// the same script once more: no second copy; put gives it a name of its own
 	w.write("find.sh", was)
-	w.keep(0, "run", "bank", "--under", "q", "--name", "b.txt", "--", "bash", "find.sh")
+	w.keep(0, "add", "--source", "bank", "q", "--name", "b.txt", "--", "bash", "find.sh")
 	if got := w.record("bank", "000002").Run.Script.At; !strings.HasPrefix(got, "000001/") {
 		t.Fatalf("stored twice: %s", got)
 	}
@@ -85,7 +85,7 @@ func TestRunKeepsTheScript(t *testing.T) { // INV-30
 	out, _ = w.keep(0, "put", "bank", "--refs", script)
 	w.has(out, "keep:bank/find.sh sha256:")
 	// a failed run has it too, and a damaged one is seen
-	w.keep(3, "run", "bank", "--name", "c.txt", "--", "sh", w.write("bad.sh", "echo half; exit 1"))
+	w.keep(3, "add", "--source", "bank", ".", "--name", "c.txt", "--", "sh", w.write("bad.sh", "echo half; exit 1"))
 	w.keep(0, "latest", "bank", "c.txt.script/bad.sh")
 	w.keep(0, "check", "--full")
 	p := w.p("root/bank/arrivals/000004/files/c.txt.script/bad.sh")
@@ -117,7 +117,7 @@ func TestRunWhichIsTheScript(t *testing.T) {
 		{"python3.12 -c " + py, ""}, {"python3.12 -Im mod " + data, ""}, {"node -e 1 " + data, ""}, {"perl -ne print " + data, ""}, {"ruby -e 1 " + data, ""}, {"bash -lc true " + data, ""},
 		{"python3.12 - " + data, ""}, {"other " + data, ""}, {"cat " + data, ""}, {"uv pip list " + data, ""}, {"python3.12 none.py " + data, ""}, {"/bin/echo x", ""},
 	} {
-		out, e := w.keep(0, append([]string{"run", "bank", "--json", "--name", "n" + string(rune('a'+i)), "--"}, strings.Fields(c.line)...)...)
+		out, e := w.keep(0, append([]string{"add", "--source", "bank", ".", "--json", "--name", "n" + string(rune('a'+i)), "--"}, strings.Fields(c.line)...)...)
 		if got := strings.Contains(out, `"script"`); got != (c.want != "") || !strings.Contains(out, ".script/"+c.want) && got {
 			t.Errorf("%s: %s %s", c.line, out, e)
 		}
@@ -201,10 +201,10 @@ func TestANoteThatWillNotShow(t *testing.T) { // INV-21
 	w.papers()
 	a, b := w.write("a.txt", "one"), w.write("b.txt", "two")
 	w.keep(0, "put", "work", "--note", "model=whisper", a, b)
-	if _, e := w.keep(0, "put", "work", "--note", "model=whisper", a); strings.Contains(e, "note") {
+	if _, e := w.keep(0, "put", "work", "--note", "model=whisper", a); strings.Contains(e, "goes on") {
 		t.Fatal(e)
 	}
-	if _, e := w.keep(0, "put", "work", a); strings.Contains(e, "note") {
+	if _, e := w.keep(0, "put", "work", a); strings.Contains(e, "goes on") {
 		t.Fatal(e)
 	}
 	_, e := w.keep(0, "put", "work", "--note", "model=qwen", a)

@@ -76,7 +76,7 @@ func TestTwoThingsNeverGetOneMadeUpName(t *testing.T) { // INV-33
 	}
 	run := func(args ...string) string {
 		t.Helper()
-		out, _ := w.keep(0, append([]string{"run", "work", "--refs", "--"}, args...)...)
+		out, _ := w.keep(0, append([]string{"add", "--source", "work", ".", "--"}, args...)...)
 		return strings.Fields(out)[0]
 	}
 	w.write("d1/n.md", "one")
@@ -111,6 +111,6 @@ func TestMustSayAcceptsWhatItShows(t *testing.T) { // INV-30
 		{"2026-12-27", "2026-12-27T10:00:00Z", 0}, {"10:00:00", "10:00:00Z", 0}, {"PASS", "\x1b[32mPASS\x1b[0m", 0}, {"30c001c", "30c001cdeadbeef", 0}, {"known", `\u4e2dknown`, 0},
 		{"5", "5k", 3}, {"5", "5 MB", 0}, {"5", "5MB", 3}, {"error", "errors", 3}, {"known", "unknown", 3},
 	} {
-		w.keep(x.want, "run", "work", "--name", fmt.Sprintf("m%d.txt", i), "--must-say", x.say, "--", "printf", "%s\n", x.printed)
+		w.keep(x.want, "add", "--source", "work", ".", "--name", fmt.Sprintf("m%d.txt", i), "--must-say", x.say, "--", "printf", "%s\n", x.printed)
 	}
 }

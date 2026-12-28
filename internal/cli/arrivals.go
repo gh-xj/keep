@@ -33,7 +33,7 @@ func (c *lsCmd) arrivals(g *cli) error {
 		add(a.Void, "void")
 		add(a.Nothing, "nothing there")
 		add(a.Covers != "", "covers "+a.Covers)
-		add(!a.Taken.Equal(a.Put), "taken "+a.Taken.Format(store.Printed))
+		add(!a.Taken.Equal(a.Put), "taken "+a.Taken.Format(store.Printed)+map[string]string{"file": ", by the time of its files", "perhaps file": ", perhaps by the time of its files"}[a.TakenFrom])
 		add(a.Partial && !a.Run.Failed(), "partial")
 		add(a.Failed > 0, fmt.Sprintf("parts not read: %d", a.Failed))
 		for _, d := range a.Marked {

@@ -262,10 +262,10 @@ func TestANewVersionWithoutItsAddress(t *testing.T) {
 	w.keep(0, "put", "work", "--note", "from=https://example.org/p", w.write("p.txt", "1"))
 	_, e := w.keep(0, "put", "work", w.write("p.txt", "2"))
 	w.has(e, "the version before it has a note from, and this one has none: p.txt")
-	if _, e = w.keep(0, "put", "work", w.write("p.txt", "3")); strings.Contains(e, "note from") {
+	if _, e = w.keep(0, "put", "work", w.write("p.txt", "3")); strings.Contains(e, "the version before") {
 		t.Error(e)
 	}
-	if _, e = w.keep(0, "put", "work", "--note", "from=https://example.org/p", w.write("p.txt", "4")); strings.Contains(e, "note from") {
+	if _, e = w.keep(0, "put", "work", "--note", "from=https://example.org/p", w.write("p.txt", "4")); strings.Contains(e, "the version before") {
 		t.Error(e)
 	}
 }

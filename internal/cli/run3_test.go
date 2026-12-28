@@ -22,7 +22,7 @@ func TestDataIsNeverTheScript(t *testing.T) { // INV-30
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	run := func(command ...string) bool {
-		out, _ := w.keep(0, append([]string{"run", "bank", "--json", "--name", "o", "--"}, command...)...)
+		out, _ := w.keep(0, append([]string{"add", "--source", "bank", ".", "--json", "--name", "o", "--"}, command...)...)
 		return strings.Contains(out, `"script"`)
 	}
 	for _, c := range [][]string{
@@ -39,7 +39,7 @@ func TestDataIsNeverTheScript(t *testing.T) { // INV-30
 			t.Errorf("missed: %q", c)
 		}
 	}
-	for _, c := range []string{`"$0" run bank --name s -- bash /dev/stdin < "$1"`, `"$0" run bank --name s -- bash /dev/fd/0 < "$1"`} {
+	for _, c := range []string{`"$0" add --source bank . --name s -- bash /dev/stdin < "$1"`, `"$0" add --source bank . --name s -- bash /dev/fd/0 < "$1"`} {
 		p := program()
 		p.Args = []string{"sh", "-c", c, os.Args[0], code}
 		p.Path = "/bin/sh"
@@ -55,7 +55,7 @@ func TestDataIsNeverTheScript(t *testing.T) { // INV-30
 func TestMustSayInAnyBytes(t *testing.T) {
 	w := newWorld(t)
 	w.set("none")
-	w.keep(0, "run", "bank", "--name", "n", "--must-say", "caf\xe9", "--must-say=\xe9\n", "--", "printf", "%s\n", "caf\xe9")
+	w.keep(0, "add", "--source", "bank", ".", "--name", "n", "--must-say", "caf\xe9", "--must-say=\xe9\n", "--", "printf", "%s\n", "caf\xe9")
 	if got, _ := w.keep(0, "latest", "bank", "n"); got != "caf\xe9\n" {
 		t.Fatalf("%q", got)
 	}
@@ -114,7 +114,7 @@ func TestMoreOfWhichIsTheScript(t *testing.T) { // INV-30
 	for _, c := range []struct{ line, want string }{
 		{"node --env-file-if-exists " + env + " " + js, "x.js"}, {"node --unknown " + env + " " + js, ""}, {"uv run --script " + py, "x.py"}, {"uv run -s " + py, "x.py"}, {"uv run -w requests " + py, "x.py"}, {"node " + js, "x.js"},
 	} {
-		out, _ := w.keep(0, append([]string{"run", "bank", "--json", "--name", "n", "--"}, strings.Fields(c.line)...)...)
+		out, _ := w.keep(0, append([]string{"add", "--source", "bank", ".", "--json", "--name", "n", "--"}, strings.Fields(c.line)...)...)
 		if strings.Contains(out, "my.env\",\"origin") || strings.Contains(out, `"script"`) != (c.want != "") || !strings.Contains(out, "n.script/"+c.want) && c.want != "" {
 			t.Errorf("%s: %s", c.line, out)
 		}
@@ -124,7 +124,7 @@ func TestMoreOfWhichIsTheScript(t *testing.T) { // INV-30
 func TestSmallThingsOfTheSecondLook(t *testing.T) {
 	w := newWorld(t)
 	line, sum := w.kept()
-	w.keep(3, "run", "work", "--name", "q.txt", "--", "sh", "-c", "echo zz; exit 3")
+	w.keep(3, "add", "--source", "work", ".", "--name", "q.txt", "--", "sh", "-c", "echo zz; exit 3")
 	if _, e := w.keep(0, "put", "work", "--note", "a=2", w.write("q.txt", "zz\n")); strings.Contains(e, "goes on") { // the failed one gives way to this
 		t.Error(e)
 	}

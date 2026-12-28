@@ -25,7 +25,7 @@ import (
 	"unicode/utf8"
 )
 
-// keep run does not fetch: it knows no site, no login and no retry. It runs what the caller hands
+// keep add -- COMMAND does not fetch: it knows no site, no login and no retry. It runs what the caller hands
 // over, as `cmd | keep put SOURCE --name NAME -` would, and writes down what a pipe cannot tell.
 
 // Run says in record.json which command the files of this arrival are the output of, and how it ended.
@@ -106,7 +106,6 @@ type RunOptions struct {
 	Command []string
 	Name    string
 	Under   string
-	Covers  string
 	Timeout time.Duration
 	Notes   []string
 	By      string
@@ -354,9 +353,6 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 		if under != "." {
 			add("under", asWritten(under))
 		}
-		if o.Covers != "" {
-			add("covers", o.Covers)
-		}
 		add("taken", c.End.Format(time.RFC3339Nano)) // as if it had been stored at once: another one may be of the same second
 		if o.By != "" {
 			add("by", o.By)
@@ -401,7 +397,7 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 		}
 		c.files = append(c.files, input{from: f.from, path: f.path, piped: true})
 	}
-	r, err := h.Put(source, PutOptions{Under: o.Under, Covers: o.Covers, Notes: o.Notes, By: o.By, Partial: c.Failed(), run: c})
+	r, err := h.Put(source, PutOptions{Under: o.Under, Notes: o.Notes, By: o.By, Partial: c.Failed(), run: c})
 	if r == nil && err != nil {
 		return nil, lost(err)
 	}
@@ -430,7 +426,7 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 		return "", fmt.Errorf("nothing may be stored in %s (closed in %s): %s. Nothing was run", s.Name, s.yaml(), s.Closed)
 	}
 	if s.Kind == Rows {
-		return "", ErrUsage{"run is for files; a rows source takes <object>.jsonl files, with put"}
+		return "", ErrUsage{"add is for files; a rows source takes <object>.jsonl files, with put"}
 	}
 	if o.Name == "" && len(o.Command) > 0 {
 		o.Name = nameOfRun(o.Command)
@@ -446,7 +442,7 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 		return "", ErrUsage{"--name: keep passes over files called " + path.Base(name) + ". Nothing was run"}
 	}
 	if len(o.Command) == 0 {
-		return "", ErrUsage{"there is no command; keep run " + s.Name + " --name page.txt -- COMMAND ARGS..."}
+		return "", ErrUsage{"there is no command; keep add TASK --source " + s.Name + " -- COMMAND ARGS..."}
 	}
 	if slices.Contains(o.MustSay, "") {
 		return "", ErrUsage{"--must-say takes a text that has to be in the output; an empty one is in any. Nothing was run"}
@@ -462,18 +458,6 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 	}
 	if _, err := readNotes(o.Notes); err != nil {
 		return "", err
-	}
-	if o.Covers == "" && (s.Every != "none" || s.Due != "") {
-		return "", ErrUsage{"which period does this cover? Add --covers 2026-03 or --covers 2026-03-05..2026-03-31, or --covers none if it has no period. Missing months are found by it"}
-	}
-	if o.Covers != "" && o.Covers != "none" {
-		from, _, err := ParsePeriod(o.Covers, s.Loc)
-		if err != nil {
-			return "", ErrUsage{"--covers: " + err.Error()}
-		}
-		if from.After(h.Now()) {
-			return "", ErrUsage{"--covers: that period had not started when this was read"}
-		}
 	}
 	for _, d := range []string{s.Folder, s.arrivalsDir()} {
 		if err := syscall.Access(d, 2); err != nil && !errors.Is(err, fs.ErrNotExist) { // 2: to write
@@ -499,7 +483,7 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 			return "", fmt.Errorf("%w. Nothing was run", err)
 		}
 	}
-	if err := h.movedAway(s, []string{full}); err != nil {
+	if err := h.mayGo(s, []string{full}); err != nil {
 		return "", fmt.Errorf("%w. Nothing was run", err)
 	}
 	kept := filepath.Join(s.arrivalsDir(), number(0), "files", filepath.FromSlash(full))

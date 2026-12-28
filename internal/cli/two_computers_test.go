@@ -206,8 +206,8 @@ func TestWhatStaysHere(t *testing.T) { // INV-36
 	w.keep(0, "put", w.write("in/mine.txt", "of my own\n"), "--under", "trips:W-1")
 	w.keep(0, "put", "chat", w.write("in/empty.txt", ""), w.write("in/ok.txt", "ok\n")) // alike by chance
 	w.keep(0, "put", w.p("in/empty.txt"), w.p("in/ok.txt"), "--under", "trips:W-1")
-	w.keep(0, "run", "--under", "trips:W-1", "--", "echo", "ok")
-	_, e = w.keep(1, "run", "--under", "trips:W-1", "--", "cat", w.p("in/other.txt"))
+	w.keep(0, "add", "trips:W-1", "--", "echo", "ok")
+	_, e = w.keep(1, "add", "trips:W-1", "--", "cat", w.p("in/other.txt"))
 	w.has(e, "stays on this computer")
 }
 
@@ -299,7 +299,7 @@ func TestTooLargeForTheProject(t *testing.T) { // INV-37
 	if got, _ := w.keep(0, "latest", "trips", "W-2/film.mov"); len(got) != 1_000_010 {
 		t.Error(len(got))
 	}
-	os.Rename(w.p("disk"), w.p("away"))
+	w.detach("disk", "disk/trips")
 	out, _ = w.keep(0, "check")
 	w.has(out, "trips: not read: 1 files (the disk is not attached); the rest is ok")
 	_, e = w.keep(4, "check", "--refs-in", r)
@@ -310,7 +310,7 @@ func TestTooLargeForTheProject(t *testing.T) { // INV-37
 	out, _ = w.keep(1, "check")
 	w.has(out, "files that could not be read for more than 31 days: 1 (the disk is not attached)")
 	// the disk has another name now: the rules say where, not the link
-	os.Rename(w.p("away"), w.p("disk2"))
+	os.Rename(w.p("unplugged"), w.p("disk2"))
 	b, _ := os.ReadFile(w.p("trips/.keep/config.yaml"))
 	w.write("trips/.keep/config.yaml", strings.ReplaceAll(string(b), "/disk/", "/disk2/"))
 	w.keep(0, "check", "--refs-in", r)

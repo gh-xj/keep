@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,7 +21,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.6.1"
+var version = "0.6.2"
 
 const (
 	exitOK = iota
@@ -33,7 +34,7 @@ const (
 type cli struct {
 	Declare declareCmd `cmd:"" help:"Say once what a source is: who fetches it, how often, how long it may be silent."`
 	Put     putCmd     `cmd:"" help:"Store what came in, whole or not at all. Also to say that you looked and there was nothing."`
-	Run     runCmd     `cmd:"" help:"Run a command and store what it printed, with the command line and how it ended. A command that failed is stored too: exit 3."`
+	Add     addCmd     `cmd:"" help:"Store files, standard input or what a command printed into the folder of a task, and print the line to cite each by: keep add PROJECT:TASK FILE..., PROJECT:TASK - < FILE, PROJECT:TASK -- COMMAND ARGS.... A command that failed is stored too: exit 3."`
 	Latest  latestCmd  `cmd:"" help:"Give back what is kept: every row or file once, in its newest version, rows in order of time. With only a SOURCE, list what there is."`
 	Ls      lsCmd      `cmd:"" aliases:"list" help:"List the sources: last look, newest item, size, number of problems, and when that was checked. Quick; what changed since is checked now."`
 	Check   checkCmd   `cmd:"" help:"Look for holes, silence, and lost or changed files. Exits 1 when there is one, 4 when a source could not be looked at; one line each."`
@@ -45,7 +46,10 @@ type cli struct {
 	home     *store.Home
 	code     int
 	args     []string // as they were given
+	command  []string // of add: what stands behind --
+	dashed   bool     // add had a --
 	answered bool     // some JSON went out
+	last     func()   // what is said after everything else
 	asked    string   // SOURCE/NAME, where the source stood before a name
 }
 
@@ -116,10 +120,10 @@ func (c *declareCmd) Run(g *cli) error {
 }
 
 type putCmd struct {
-	Source  string   `arg:"" help:"Can be left out inside a project that has a .keep, for files that are there."`
+	Source  string   `arg:"" optional:"" help:"Can be left out inside a project that has a .keep, or with --under PROJECT:TASK, for files that are there, --list and --saw."`
 	Paths   []string `arg:"" optional:"" name:"path" help:"Files or folders. For rows: one OBJECT.jsonl per chat or account, or a folder of them."`
 	Covers  string   `help:"files: the period this covers, such as 2026-03 or 2026-03-05..2026-03-31, or none. Missing months are found by it. Not needed for a source declared with --every none."`
-	Taken   *string  `help:"When this was read at the source, if not now. For old exports. Without an offset it is a time in the zone of the source. file: when the newest of the files was last changed, for old files that nobody knows more about; each file also keeps its own time."`
+	Taken   *string  `help:"When this was read at the source, if not now. For old exports. Without an offset it is a time in the zone of the source. file: nobody knows, so each file goes by its own time, and every answer says that it is only that."`
 	Failed  []string `sep:"none" placeholder:"PART" help:"A part (a chat, a file) that could not be read this time; repeat for each. Needs no PATH if nothing else was read. It rings until the next put without it, which says that everything was read, also what this one missed."`
 	Partial bool     `help:"You did not look at everything, so this does not count as a look at the whole source."`
 	Nothing bool     `help:"You looked and there was nothing to hand over. With --covers PERIOD it stands for that period, in a source of files that declares quiet."`
@@ -145,6 +149,9 @@ func onlineOnly(err error) error {
 }
 
 func (c *putCmd) Run(g *cli) error {
+	if c.Source == "" && c.List == "" && c.Saw == "" {
+		return store.ErrUsage{Text: `expected "<source> [<path> ...]"`}
+	}
 	var saw, list []byte
 	if c.Saw == "-" && c.List == "-" || (c.Saw == "-" || c.List == "-") && slices.Contains(c.Paths, "-") {
 		return store.ErrUsage{Text: "only one of --saw, --list and PATH can be standard input, not both; write the others to a file"}
@@ -172,13 +179,23 @@ func (c *putCmd) Run(g *cli) error {
 	if err != nil {
 		return here.NoSource(err, false)
 	}
+	if place.Source == "" {
+		names, _ := g.home.Names()
+		return store.ErrUsage{Text: "which source? There is no .keep in this folder or above it, so say it: keep put SOURCE ..., or --under PROJECT:TASK. Nothing was stored. Known: " + cmp.Or(strings.Join(names, ", "), "none yet")}
+	}
 	c.Source, c.Under = place.Source, place.Under
+	return c.store(g, here, place, saw, list)
+}
+
+// store hands over what put, or add, has settled on, and says what came of it.
+func (c *putCmd) store(g *cli, here *store.Here, place store.Goes, saw, list []byte) error {
 	r, err := g.home.Put(c.Source, store.PutOptions{Paths: c.Paths, Covers: c.Covers, Taken: c.Taken, Failed: c.Failed, Partial: c.Partial, Nothing: c.Nothing,
 		Under: c.Under, Notes: c.Note, List: list, By: c.By, Saw: saw, Of: c.Of, Name: c.Name, In: os.Stdin, DryRun: c.DryRun})
 	if r == nil {
 		return onlineOnly(here.NoSource(err, false))
 	}
 	g.folder(place)
+	noTask := g.noTask(r, place, c.DryRun)
 	it, arrival := fmt.Sprintf("arrival %d", r.Arrival), any(r.Arrival)
 	if c.DryRun { // nothing that could be cited: it is not there. The names are for whoever asks for lines
 		if c.Refs && !c.JSON {
@@ -195,12 +212,25 @@ func (c *putCmd) Run(g *cli) error {
 		}
 		it, arrival, r.Refs = "dry run, nothing was stored", nil, nil
 	}
+	if !c.DryRun {
+		g.unsaid(r)
+	}
+	if len(r.Days) == 2 {
+		days := r.Days[0].Format(store.Printed)
+		if !r.Days[1].Equal(r.Days[0]) {
+			days = "each file by its own time, " + days + " to " + r.Days[1].Format(store.Printed)
+		}
+		fmt.Fprintf(g.err, "%s: note: taken: %s. That is only the time of the files; nobody said when they were read, and it says so from now on. You know it? --taken DAY\n", r.Source, days)
+	}
 	if n := len(r.NoFrom); n > 0 {
 		more := ""
 		if n > 1 {
 			more = fmt.Sprintf(" and %d more", n-1)
 		}
 		fmt.Fprintf(g.err, "%s: note: the version before it has a note from, and this one has none: %s%s. If it came from the same address, say so next time: --note from=ADDRESS\n", r.Source, r.NoFrom[0], more)
+	}
+	if len(r.Twice) > 0 {
+		fmt.Fprintf(g.err, "%s: note: the same bytes were handed over more than once under one name, and are kept once: %s\n", r.Source, strings.Join(r.Twice, ", "))
 	}
 	for _, d := range r.Doubts {
 		if c.DryRun {
@@ -236,7 +266,11 @@ func (c *putCmd) Run(g *cli) error {
 		if r.Covers != "" {
 			out["covers"], out["counts_up_to"] = r.Covers, r.Filled // null: check does not count it
 		}
-		return errors.Join(err, g.json(out))
+		if r.TakenFrom != "" {
+			out["taken_from"] = r.TakenFrom
+		}
+		g.commit(r)
+		return errors.Join(err, g.jsonThen(out, "to_commit", r.ToCommit, "no_task", noTask))
 	}
 	status := g.out
 	if c.Refs { // L=$(keep put ... --refs) is to hold the lines and nothing else
@@ -278,13 +312,25 @@ func (c *putCmd) Run(g *cli) error {
 	for _, l := range lines {
 		fmt.Fprintln(g.out, l)
 	}
+	g.commit(r)
 	return err
 }
 
-// folder says which folder was worked out, so that a wrong one is seen at once.
+// commit says what to add to git after something went into a project.
+func (g *cli) commit(r *store.Record) {
+	if r.ToCommit != "" {
+		fmt.Fprintf(g.err, "to commit: %s\n", r.ToCommit)
+	}
+}
+
+// folder says which folder was worked out, so that a wrong one is seen at once. add says it every time.
 func (g *cli) folder(p store.Goes) {
+	how := ""
 	if p.How != "" {
-		fmt.Fprintf(g.err, "%s: folder %s (%s)\n", p.Source, cmp.Or(p.Under, "none"), p.How)
+		how = " (" + p.How + ")"
+	}
+	if how != "" || len(g.args) > 0 && g.args[0] == "add" {
+		fmt.Fprintf(g.err, "%s: folder %s%s\n", p.Source, cmp.Or(p.Under, "none"), how)
 	}
 }
 
@@ -315,6 +361,9 @@ type latestCmd struct {
 }
 
 func (c *latestCmd) Run(g *cli) error {
+	if err := c.citation(g); err != nil {
+		return err
+	}
 	if strings.HasPrefix(c.Source, "keep:") {
 		ref, ok := store.ParseRef(strings.TrimSpace(c.Source + " " + c.Object))
 		given := strings.TrimSpace(c.Source + " " + c.Object)
@@ -328,7 +377,10 @@ func (c *latestCmd) Run(g *cli) error {
 		if text := store.WithoutHash(given); text != "" {
 			return store.ErrUsage{Text: text}
 		}
-		if !ok || c.To != "" || c.Since > 0 || c.Gone || c.Refs {
+		if ok && (c.To != "" || c.Refs) {
+			return tooMuch(given, ref.Name, c.To, c.Refs)
+		}
+		if !ok || c.Since > 0 || c.Gone {
 			return store.ErrUsage{Text: "a reference looks like 'keep:bank/a.pdf sha256:0123456789abcdef', in quotes, with nothing else; its bytes go to standard output"}
 		}
 		f := g.home.Finder()
@@ -402,6 +454,9 @@ func (c *latestCmd) Run(g *cli) error {
 			fmt.Fprintln(g.out, e.Name)
 		}
 	}
+	if !c.JSON {
+		g.dated(c.Source, &l)
+	}
 	if l.Warning != "" {
 		fmt.Fprintf(g.err, "%s: note: %s\n", c.Source, l.Warning)
 	}
@@ -428,6 +483,36 @@ func (c *latestCmd) Run(g *cli) error {
 		fmt.Fprintf(g.err, "%s: after arrival %d, up to arrival %d\n", c.Source, c.Since, l.Newest)
 	}
 	return nil
+}
+
+// dated says that nobody looked at a date: it is that of the file, which a copy may have changed.
+func (g *cli) dated(source string, l *store.Latest) {
+	for _, x := range []struct {
+		n     int
+		maybe string
+	}{{l.Dated, ""}, {l.Perhaps, "perhaps "}} {
+		switch {
+		case x.n == 1:
+			fmt.Fprintf(g.err, "%s: note: %s is %sonly the time of the file itself; nobody said when it was read\n", source, l.Day.Format(store.Printed), x.maybe)
+		case x.n > 1:
+			fmt.Fprintf(g.err, "%s: note: the date of %d of them is %sonly the time of the file itself; nobody said when they were read\n", source, x.n, x.maybe)
+		}
+	}
+}
+
+// tooMuch names the switch that a reference does not take, and writes the line that does what was meant.
+func tooMuch(ref, name, to string, refs bool) error {
+	line := "keep latest " + store.ShellWord(ref)
+	if refs {
+		return store.ErrUsage{Text: "--refs is too much with a reference, which is the line to cite by already; its bytes go to standard output: " + line}
+	}
+	file := filepath.Join(to, path.Base(name))
+	if _, err := os.Lstat(file); err == nil { // it is not to be written over
+		line += " > FILE (" + file + " is there already)"
+	} else {
+		line = "mkdir -p " + store.ShellWord(to) + " && " + line + " > " + store.ShellWord(file)
+	}
+	return store.ErrUsage{Text: "--to is too much with a reference; its bytes go to standard output: " + line}
 }
 
 func noScreen(size int64) error {
@@ -621,21 +706,43 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return exitProblem
 	}
-	ctx, err := p.Parse(args)
+	if args[0] == "run" {
+		text := "run is now add: keep add PROJECT:TASK -- COMMAND ARGS..., where the first word is always the folder (. for none) and --source NAME names a source that is not a project"
+		fmt.Fprintf(stderr, "keep: %s. Nothing was run\n", text)
+		g.cannot(args, text, nil)
+		return exitUsage
+	}
+	given := args
+	if i := slices.Index(args, "--"); i >= 0 && args[0] == "add" { // all behind it is the command, byte for byte
+		given, g.command, g.dashed = args[:i], args[i+1:], true
+	}
+	if args[0] == "latest" {
+		given = noBullet(args)
+	}
+	ctx, err := p.Parse(given)
 	if exited {
 		return code
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "keep: %s\n", err)
-		g.cannot(args, err.Error(), err)
+		say := err.Error()
+		if args[0] == "add" && !g.dashed && len(args) > 2 && !strings.HasPrefix(args[1], "-") { // most likely the switches of a command
+			say += "; a command comes after --: " + call((&addCmd{}).at(args[1]), append([]string{"--"}, args[2:]...)...)
+		}
+		fmt.Fprintf(stderr, "keep: %s\n", say)
+		g.cannot(args, say, err)
 		if slices.Contains([]string{"search", "find", "grep", "rg", "query"}, args[0]) {
 			fmt.Fprintln(stderr, "keep does not look inside what it holds. To search a source: keep latest SOURCE --to EMPTY-FOLDER, then: rg WORD EMPTY-FOLDER. keep latest SOURCE lists the names.")
 		}
 		if strings.HasPrefix(err.Error(), "unexpected argument") && ctx != nil {
-			fmt.Fprintln(stderr, "Commands: declare, put, run, latest, ls, check, diff. keep COMMAND --help says more.")
+			fmt.Fprintln(stderr, "Commands: declare, put, add, latest, ls, check, diff. keep COMMAND --help says more.")
 		}
 		return exitUsage
 	}
+	defer func() {
+		if g.last != nil {
+			g.last()
+		}
+	}()
 	if g.home, err = store.NewHome(); err == nil {
 		g.home.Program = "keep " + version
 		if now := os.Getenv("KEEP_NOW"); now != "" {
@@ -646,7 +753,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		text := err.Error()
 		var none store.ErrUndeclared
-		if c := ctx.Command(); errors.As(err, &none) && !strings.HasPrefix(c, "put") && !strings.HasPrefix(c, "run") {
+		if c := ctx.Command(); errors.As(err, &none) && !strings.HasPrefix(c, "put") && !strings.HasPrefix(c, "add") {
 			text = strings.Replace(text, none.Error(), none.Short(), 1) // how to declare one is no help to a reader
 			path := none.Name
 			if g.asked != "" {
@@ -672,4 +779,17 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 		return exitProblem
 	}
 	return g.code
+}
+
+func (g *cli) unsaid(r *store.Record) {
+	how := map[string]string{"from": "where it is from (--note from=ADDRESS)", "by": "who stored it (--by NAME, or KEEP_BY)"}
+	said := []string{}
+	for _, w := range r.Unsaid {
+		if w != "from" || len(r.NoFrom) == 0 { // that has its own note
+			said = append(said, how[w])
+		}
+	}
+	if len(said) > 0 {
+		fmt.Fprintf(g.err, "%s: note: not said: %s\n", r.Source, strings.Join(said, ", and "))
+	}
 }

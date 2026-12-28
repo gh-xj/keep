@@ -36,12 +36,12 @@ A project can carry its originals with it, in a folder `.keep`:
 ```sh
 cd ~/projects/trips
 keep declare trips --here --what "pages the plans rest on" --who me
-keep put page.html --under trips:W-0040 --note from=https://example.org/page
-keep run --under trips:W-0040 -- echo hello
+keep add trips:W-0040 page.html --from https://example.org/page
+keep add trips:W-0040 -- echo hello
 ```
 
 A task is said whole, `PROJECT:TASK`, from any folder; a number alone is refused, because every project has
-its own. The second command prints the line to cite, such as
+its own. The first `add` prints the line to cite, such as
 
     keep:trips/W-0040/page.html sha256:2c8b08da5ce60398
 
@@ -65,7 +65,7 @@ Fetching is not its work: whatever fetches hands the files over. What a command 
 the command line and how it ended, so that a failure is not taken for an answer:
 
 ```sh
-keep run evidence --name rows.csv --refs -- sqlite3 -csv my.db 'select * from fee'    # exit 3: it failed, and is kept
+keep add . --source evidence --name rows.csv -- sqlite3 -csv my.db 'select * from fee'   # exit 3: it failed, and is kept
 keep diff evidence rows.csv                                                          # what changed since the last time
 keep check --refs-in reports/                                                        # every citation in a folder of texts
 ```
@@ -75,15 +75,15 @@ keep check --refs-in reports/                                                   
 | | |
 | --- | --- |
 | `declare` | name a source: what it is, who brings it, how often |
-| `put` | hand over files or rows (JSON Lines); what is there already is not stored twice |
-| `run` | run a command you give it and store what it printed, with the command line and how it ended |
+| `put` | hand over files or rows (JSON Lines), with the period they cover, or say that there was nothing |
+| `add` | store files, standard input or what a command printed in the folder of a task, and print the lines to cite them by |
 | `latest` | get something back: a file, a row by its id, or whatever a cited line points to |
 | `diff` | what differs: two cited lines, or the newest version of a name and the one before it |
 | `ls` | one line per source; `--arrivals`: one line for each time something came |
 | `check` | what is missing, late, damaged or shrunk |
 
-`ls`, `check`, `latest`, `put` and `run` take `--json`. Exit codes: 0 fine, 1 refused or a problem (`diff`: they differ),
-2 not understood, 3 stored but marked (`run`: the command failed), 4 could not be done or looked up.
+`ls`, `check`, `latest`, `put` and `add` take `--json`. Exit codes: 0 fine, 1 refused or a problem (`diff`: they differ),
+2 not understood, 3 stored but marked (`add`: or the command failed), 4 could not be done or looked up.
 
 ## Why not one of these
 

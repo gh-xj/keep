@@ -13,15 +13,22 @@ import (
 // git worktree remove deletes a linked work tree with everything that git ignores in it, and git ignores the originals. So the
 // .keep of a project is always the one of its main checkout. Git writes down in plain files which one that is.
 
+// noKeep is the reason why a linked work tree has no .keep that lasts. sure says that there is none in the main checkout
+// either; otherwise nobody knows where that is.
+type noKeep struct {
+	error
+	sure bool
+}
+
 // lasting gives the .keep that stands for this one: itself, or in a linked work tree the one at the same place in the main checkout.
-func lasting(folder string) (string, error) {
+func (h *Home) lasting(folder string) (string, error) {
 	at := folder
 	for range 8 { // the main checkout can lie in a linked work tree of another repository
 		real, err := filepath.EvalSymlinks(at)
 		if err != nil {
 			real = filepath.Join(resolved(filepath.Dir(at)), filepath.Base(at))
 		}
-		top, main, err := linked(real)
+		top, main, err := h.linked(real)
 		if err != nil {
 			return "", err
 		}
@@ -30,7 +37,11 @@ func lasting(folder string) (string, error) {
 				return folder, nil
 			}
 			if _, err := os.Stat(declarationOf(at)); notThere(err) {
-				return "", fmt.Errorf("this is a linked git work tree, which git worktree remove deletes with the originals in it, and its main checkout has no %s: merge or check out there what has it, or declare it there (cd %s && keep declare NAME --here --what WHAT --who WHO)", declarationOf(at), ShellWord(filepath.Dir(at)))
+				err := fmt.Errorf("this is a linked git work tree, which git worktree remove deletes with the originals in it, and its main checkout has no %s: merge or check out there what has it, or declare it there (cd %s && keep declare NAME --here --what WHAT --who WHO)", declarationOf(at), ShellWord(filepath.Dir(at)))
+				if _, none := os.Lstat(at); notThere(none) {
+					err = noKeep{err, true}
+				}
+				return "", err
 			}
 			return at, nil
 		}
@@ -44,8 +55,8 @@ func lasting(folder string) (string, error) {
 }
 
 // standsAt is for comparing two folders.
-func standsAt(folder string) string {
-	if l, err := lasting(folder); err == nil && isProject(folder) {
+func (h *Home) standsAt(folder string) string {
+	if l, err := h.lasting(folder); err == nil && isProject(folder) {
 		folder = l
 	}
 	return resolved(folder)
@@ -57,7 +68,7 @@ func notThere(err error) bool {
 
 // linked gives the linked work tree that a path is in, and its main checkout. Whatever else is on the way up, such as a
 // submodule, goes with the work tree it is in.
-func linked(p string) (top, main string, err error) {
+func (h *Home) linked(p string) (top, main string, err error) {
 	for d := p; ; d = filepath.Dir(d) {
 		if i, err := os.Stat(filepath.Join(d, ".git")); err == nil && i.Mode().IsRegular() {
 			common, err := commonDir(d)
@@ -65,7 +76,7 @@ func linked(p string) (top, main string, err error) {
 				return "", "", err
 			}
 			if common != "" {
-				main, err := mainCheckout(common)
+				main, err := h.mainCheckout(common)
 				return d, main, err
 			}
 		}
@@ -104,10 +115,12 @@ func commonDir(top string) (string, error) {
 	if dir != filepath.Join(top, ".git") && (gone == nil && notThere(err) || filepath.Base(filepath.Dir(dir)) != "worktrees") {
 		return "", nil
 	}
-	return "", fmt.Errorf("%s is a git work tree whose repository cannot be read, so its main checkout is not known: git worktree repair, in the main checkout, mends that", top)
+	return "", noKeep{fmt.Errorf("%s is a git work tree whose repository cannot be read, so its main checkout is not known: git worktree repair, in the main checkout, mends that", top), false}
 }
 
-func mainCheckout(common string) (string, error) {
+// mainCheckout finds it in the settings of the repository. A repository that lies apart from its checkout (git init
+// --separate-git-dir) does not say where that is, but the project that was declared there does.
+func (h *Home) mainCheckout(common string) (string, error) {
 	bare, tree := false, ""
 	for _, f := range []string{"config", "config.worktree"} {
 		b, _ := os.ReadFile(filepath.Join(common, f))
@@ -129,10 +142,20 @@ func mainCheckout(common string) (string, error) {
 	}
 	switch {
 	case bare:
+		return "", noKeep{fmt.Errorf("this is a linked git work tree, which git worktree remove deletes with the originals in it, and %s has no main checkout: store from a clone of its own, or name a source outside of the project", common), true}
 	case tree != "":
 		return wholePath(tree, common), nil
-	case filepath.Base(common) == ".git":
+	}
+	folders, _, _ := h.list() // not h.folders, which asks where we are
+	for _, f := range folders {
+		for d := resolved(f); isProject(f) && filepath.Dir(d) != d; d = filepath.Dir(d) {
+			if resolved(gitDir(d)) == resolved(common) {
+				return d, nil
+			}
+		}
+	}
+	if filepath.Base(common) == ".git" {
 		return filepath.Dir(common), nil
 	}
-	return "", fmt.Errorf("this is a linked git work tree, which git worktree remove deletes with the originals in it, and %s has no main checkout: store from a clone of its own, or name a source outside of the project", common)
+	return "", noKeep{fmt.Errorf("this is a linked git work tree, which git worktree remove deletes with the originals in it, and its repository %s lies apart and does not say where the main checkout is: declare the project there once (keep declare --here), and it is found by the list", common), false}
 }

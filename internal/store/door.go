@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -98,7 +99,7 @@ func looksMade(v string) bool {
 
 // workTree gives the git work tree a folder is in, or "".
 func workTree(folder string) string {
-	for d := folder; ; d = filepath.Dir(d) {
+	for d := resolved(folder); ; d = filepath.Dir(d) { // git sees the folder a link leads to
 		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
 			return d
 		}
@@ -114,6 +115,13 @@ func inPlainGit(folder string, paths []string) (int, error) {
 	top := workTree(folder)
 	if top == "" || len(paths) == 0 {
 		return 0, nil
+	}
+	real := resolved(folder) // and takes no path that goes through a link
+	paths = slices.Clone(paths)
+	for i, p := range paths {
+		if rest, ok := strings.CutPrefix(p, folder); ok {
+			paths[i] = real + rest
+		}
 	}
 	in := []byte(strings.Join(paths, "\x00") + "\x00")
 	git := func(okCodes string, args ...string) ([]string, error) {

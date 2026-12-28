@@ -51,7 +51,7 @@ func TestHandedOverInTheSameSecond(t *testing.T) { // INV-30
 	w.papers()
 	f := w.write("said.txt", "said\nnewer\n")
 	w.clock("2026-12-26T20:00:00.2Z")
-	w.keep(0, "run", "work", "--name", "r.txt", "--", "echo", "older")
+	w.keep(0, "add", "--source", "work", ".", "--name", "r.txt", "--", "echo", "older")
 	w.clock("2026-12-26T20:00:00.7Z")
 	out, _ := w.unstored("work", "--json", "--name", "r.txt", "--", "cat", f)
 	w.clock("2026-12-26T20:00:05Z")
@@ -69,7 +69,7 @@ func TestHandedOverAfterALongRun(t *testing.T) { // INV-30
 	f := w.write("said.txt", "said\nnewer\n")
 	keep := program().Path
 	begun := time.Now()
-	out, _ := w.keep(1, "run", "work", "--json", "--name", "r.txt", "--", "sh", "-c", `KEEP_AS_PROGRAM=1 "$1" run work --name r.txt -- echo older >&2; cat "$2"; chmod 500 "$3"`, "sh", keep, f, w.p("root/work"))
+	out, _ := w.keep(1, "add", "--source", "work", ".", "--json", "--name", "r.txt", "--", "sh", "-c", `KEEP_AS_PROGRAM=1 "$1" add --source work . --name r.txt -- echo older >&2; cat "$2"; chmod 500 "$3"`, "sh", keep, f, w.p("root/work"))
 	_ = os.Chmod(w.p("root/work"), 0o700)
 	if out == "" || time.Since(begun) > time.Minute {
 		t.Fatal(out)
@@ -92,12 +92,12 @@ func TestMustSayANumber(t *testing.T) { // INV-30
 		{"rows: 69.5", "rows: 69", 3}, {"1.0 rows", "0 rows", 3}, {"rows: 1,000", "rows: 1", 3}, {"rows: 1, 2", "rows: 1", 0}, {"rows: 1_000", "rows: 1", 3}, {"1'000 rows", "000 rows", 3}, {"rows: 1e6", "rows: 1", 3}, {"rows: 1 each", "rows: 1", 0}, {"1,000 rows", "000 rows", 3}, {"a10 rows", "rows", 0},
 		{"on 2026-12-26", "2026", 0}, {fill + "10 rows", "0 rows", 3}, {fill + "x 0 rows", "0 rows", 0}, {fill + "\nrows: 690", "rows: 69", 3}, {fill[2:] + "\nrows: 69\n", "rows: 69", 0},
 	} {
-		w.keep(c.want, "run", "work", "--name", "n.txt", "--must-say", c.must, "--", "cat", w.write("n", c.say))
+		w.keep(c.want, "add", "--source", "work", ".", "--name", "n.txt", "--must-say", c.must, "--", "cat", w.write("n", c.say))
 	}
 	for i := range 24 { // wherever the block ends
 		at := "." + strings.Repeat("x", 1<<16-13+i)
-		w.keep(3, "run", "work", "--name", "n.txt", "--must-say", "0 rows", "--", "cat", w.write("n", at+" 10 rows"))
-		w.keep(0, "run", "work", "--name", "n.txt", "--must-say", "0 rows", "--must-say", ".", "--", "cat", w.write("n", at+" 0 rows"))
+		w.keep(3, "add", "--source", "work", ".", "--name", "n.txt", "--must-say", "0 rows", "--", "cat", w.write("n", at+" 10 rows"))
+		w.keep(0, "add", "--source", "work", ".", "--name", "n.txt", "--must-say", "0 rows", "--must-say", ".", "--", "cat", w.write("n", at+" 0 rows"))
 	}
 }
 
@@ -107,8 +107,8 @@ func TestHandedOverItKeepsItsCommand(t *testing.T) { // INV-30
 	w.papers()
 	f := w.write("said.txt", "said\nhalf\n")
 	s := w.write("get it.sh", "cat \"$1\"\nchmod 500 \"$2\"\nexit 3\n")
-	w.keep(0, "run", "work", "--name", "a/rep.txt", "--", "echo", "good")
-	out, _ := w.keep(1, "run", "work", "--json", "--name", "a/rep.txt", "--", "sh", s, f, w.p("root/work"))
+	w.keep(0, "add", "--source", "work", ".", "--name", "a/rep.txt", "--", "echo", "good")
+	out, _ := w.keep(1, "add", "--source", "work", ".", "--json", "--name", "a/rep.txt", "--", "sh", s, f, w.p("root/work"))
 	_ = os.Chmod(w.p("root/work"), 0o700)
 	pasted(t, sayRan(t, out).Put)
 	ref, e := w.keep(0, "latest", "work", "failed/a/rep.txt", "--refs")
@@ -137,7 +137,7 @@ func TestHandedOverItKeepsItsCommand(t *testing.T) { // INV-30
 	w.has(e, "failed since")
 	w.has(e, "failed/a/rep.txt")
 	w.clock("2026-12-27T20:00:00Z")
-	w.keep(0, "run", "work", "--name", "a/rep.txt", "--", "echo", "mended")
+	w.keep(0, "add", "--source", "work", ".", "--name", "a/rep.txt", "--", "echo", "mended")
 	if _, e = w.keep(0, "latest", "work", "a/rep.txt"); strings.Contains(e, "failed") {
 		t.Error(e)
 	}
@@ -148,14 +148,14 @@ func TestNothingPrintedIsNotCited(t *testing.T) { // INV-30
 	w := newWorld(t)
 	w.papers()
 	for _, script := range []string{"true", "echo"} {
-		out, e := w.keep(0, "run", "work", "--name", "none.txt", "--refs", "--", "sh", "-c", script)
+		out, e := w.keep(0, "add", "--source", "work", ".", "--name", "none.txt", "--", "sh", "-c", script)
 		if strings.Contains(out, "keep:") {
 			t.Error(out)
 		}
 		w.has(e, "no line to cite")
 		w.has(e, "--must-say")
 	}
-	if _, e := w.keep(0, "run", "work", "--name", "some.txt", "--refs", "--", "echo", "x"); strings.Contains(e, "no line to cite") {
+	if _, e := w.keep(0, "add", "--source", "work", ".", "--name", "some.txt", "--", "echo", "x"); strings.Contains(e, "no line to cite") {
 		t.Error(e)
 	}
 }
@@ -174,7 +174,7 @@ func TestTheRefusalSaysWhatIsLeft(t *testing.T) { // INV-30
 	}
 	_, e = w.unstored("work", "--name", "r.txt", "--", "sh", "-c", `cat "$1"; exit 1`, "sh", f)
 	w.has(e, "does not take the place of a good one")
-	_, e = w.keep(0, "run", "work", "--name", "fine.txt", "--", "echo", "fine") // two of them are left
+	_, e = w.keep(0, "add", "--source", "work", ".", "--name", "fine.txt", "--", "echo", "fine") // two of them are left
 	w.has(e, "still lie")
 	w.has(e, "2")
 	if err := os.RemoveAll(w.p("tmp")); err != nil {
@@ -183,7 +183,7 @@ func TestTheRefusalSaysWhatIsLeft(t *testing.T) { // INV-30
 	if err := os.Mkdir(w.p("tmp"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, e = w.keep(0, "run", "work", "--name", "fine.txt", "--", "echo", "fine"); strings.Contains(e, "still lie") {
+	if _, e = w.keep(0, "add", "--source", "work", ".", "--name", "fine.txt", "--", "echo", "fine"); strings.Contains(e, "still lie") {
 		t.Error(e)
 	}
 }
@@ -192,7 +192,7 @@ func TestANameAfterALineBreakInAWord(t *testing.T) { // INV-17
 	w := newWorld(t)
 	w.papers()
 	for _, field := range []string{"password", "token", "api_key"} {
-		_, e := w.keep(1, "run", "work", "--name", "r.txt", "--", "printf", `x\n`+field+": "+madeUp+`\n`)
+		_, e := w.keep(1, "add", "--source", "work", ".", "--name", "r.txt", "--", "printf", `x\n`+field+": "+madeUp+`\n`)
 		w.has(e, `"`+field+`"`)
 	}
 }
@@ -384,8 +384,8 @@ func TestCitingNothingNamesTheHiddenFirst(t *testing.T) { // INV-20
 func TestCitingAnEmptyFile(t *testing.T) { // INV-20
 	w := newWorld(t)
 	w.papers()
-	w.keep(0, "run", "work", "--name", "a.txt", "--", "true")
-	w.keep(0, "run", "work", "--name", "b.txt", "--", "true")
+	w.keep(0, "add", "--source", "work", ".", "--name", "a.txt", "--", "true")
+	w.keep(0, "add", "--source", "work", ".", "--name", "b.txt", "--", "true")
 	sum := hash256("")[:16]
 	w.write("d/x.md", "keep:work/b.txt sha256:"+sum+"\n")
 	for _, ask := range []string{"keep:work/a.txt", "keep:work/a.txt sha256:" + sum} {
@@ -487,7 +487,7 @@ func TestTheRefusalDoesNotRepeatTheCommand(t *testing.T) { // INV-17
 	w.keep(0, "put", "work", p)
 	out, _ = w.keep(0, "latest", "work", "a.txt", "--json")
 	w.has(out, "keep-2026/0/scans/a.txt")
-	if _, e = w.keep(0, "run", "work", "--name", "f.txt", "--", "echo", "f"); strings.Contains(e, "keep-2026") {
+	if _, e = w.keep(0, "add", "--source", "work", ".", "--name", "f.txt", "--", "echo", "f"); strings.Contains(e, "keep-2026") {
 		t.Error(e)
 	}
 }

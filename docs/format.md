@@ -84,28 +84,37 @@ source outside of a project. The fields of `source.yaml` for files (`every`, `du
 
 **A new computer.** The `.keep` that one stands in counts also when the list does not have it:
 `check`, `latest` and `ls` work there, and `--under NAME:TASK` finds it. The first `put` or
-`run` that stores puts it on the list, as `keep declare --here` does. A refusal and
+`add` that stores puts it on the list, as `keep declare --here` does. A refusal and
 `--dry-run` write nothing. No two sources of one computer have one name.
 
 **git work trees.** `git worktree remove` deletes what git ignores, and git ignores the
 originals. So the `.keep` of a project is the one of its main checkout: in a linked work tree
-`put`, `run` and `declare` use that one. When the main checkout has no such `config.yaml`, or
+`put`, `add` and `declare` use that one. When the main checkout has no such `config.yaml`, or
 there is no main checkout (a bare repository), or git's files cannot say which it is, nothing
 is stored or declared. A submodule has its own.
+A repository that lies apart from its checkout (`git init --separate-git-dir`) does not say where that is:
+declare the project once in the main checkout, and work trees find it by the list.
 
 A folder `.keep` without `config.yaml` has not come here whole, or lost it. From inside, `put`
-and `run` refuse (exit 4), or what belongs to that project would go to another one; `check`
+and `add` refuse (exit 4), or what belongs to that project would go to another one; `check`
 reports it.
 
 **Where something goes.** A task is always said whole, `--under PROJECT:TASK` (or
 `PROJECT/TASK`), from any folder. Every project counts its own tasks, so a number alone
 (`W-0040`, `failed/W-0040`) with no source named is never stored: exit 2, and the answer
-has the lines to copy, the project of the current folder marked `(here)`. A source that is
+has the lines to copy, the project of the current folder marked `(here)`. What stands before a
+colon is always the name of a project, whatever its capitals and the spaces around it, and one
+that is not there is refused; before a slash it is one when there is such a project, or a task
+follows. A source that is
 named says whose it is: `keep put trips FILE --under W-0040`. With no number to say, the
 nearest `.keep` above the current folder, links followed, gives the source: `--under firms` is
 a folder of it, and `--under .` is no folder. With no `--under` at all, files are not put into
 a project. Nothing is worked out from a branch, a path or what another project holds. A new
 folder is said, so that a wrong number shows.
+
+`keep add` takes the folder as its first word, said the same way: `keep add trips:W-0040 FILE`, and
+`.` is no folder. A source that is not the project here is named with `--source`. It says the folder
+every time. It takes no `--covers`, so a source with periods or with rows takes `put`.
 
 **was.** After a folder of a source has moved into a project (`was: [notes/trips]`),
 `keep put notes --under trips/TASK` stores into the project and says so. Anything else that
@@ -127,11 +136,15 @@ refused in a project: one number cannot say what is new of several.
 **Several computers.** Each arrival comes after all that had been seen when it was stored: the
 earlier ones of its own computer, and what its `after` names, with everything before that. Only
 where neither computer saw the other does the clock decide, then the number; there two clocks
-that differ can decide which version is current by as much as they differ. As everywhere, an
+that differ can decide which version is current by as much as they differ. Records without `after`, from
+before 0.6.0, are put in order by the clock alone: if one was wrong, an older version can show as the
+newest, and `check` does not see it; void the arrival with the wrong clock. As everywhere, an
 arrival with `--taken` goes where its time puts it.
 What another computer stored may be here only in part. For 24 hours it is passed over: `check`
 says `not here whole yet: N arrivals of another computer`, and a citation that needs one
-cannot be checked now (exit 4). After that what is missing is lost, and `check` rings. What was moved in
+cannot be checked now (exit 4). After that what is missing is lost, and `check` rings. The same goes for a
+number that `after` in another record names, counted from when that record came. A lost number is never
+given again. What was moved in
 (1000) is lost at once. When no arrival is here whole, as after `git clone`, `check` exits 4. What is
 missing or damaged of another computer blocks nothing: `latest` and `diff` answer, and say that
 something newer may have been stored there. What this computer stored itself is lost at once,
@@ -157,6 +170,11 @@ file and stores nothing. A folder `at` that was deleted from a disk that is ther
 not "not read".
 
 ## Not read
+
+Only below `/Volumes/` can a disk be away. If the folder `at` is missing anywhere else, its files are lost,
+and `check` rings; so it does on Linux while a disk under `/mnt` is not mounted. Files stored outside, and no
+`large:` line any more, are a problem too, unless the list of this computer says `large: none`. git must not
+hold the files in `at` either.
 
 A file is **not read** when the disk of its large files is not attached, when those are on a
 disk of another computer (`large: none`), or when it is only in the cloud (macOS says so of a
@@ -221,13 +239,13 @@ An unknown field is an error, and so are a second `---` document and a line for 
 arrival that does not exist. `kind` cannot change; declare a new source. A `logins`
 line, which 0.5 knew, is an unknown field now: delete it.
 
-With `stays: here`, a `put` or `run` into any project is refused for a file that lies in this
+With `stays: here`, a `put` or `add` into any project is refused for a file that lies in this
 source's folder, and for one of 64 bytes or more with the same bytes as a file kept in it. With
 `stays: only-here` the same, and it is to go into no second copy either: `keep` makes none, and
 `ls --json` says it in `stays` for whatever does. When any source outside
 of projects cannot be read, nothing goes into a project.
 
-The script of a `run` is asked like a file. For a rows source each line of what is handed over
+The script of a command is asked like a file. For a rows source each line of what is handed over
 that is a whole row is compared too, with the rows kept there.
 
 **What this does not catch.** Whole files and whole lines are compared. Text that was changed on
@@ -238,7 +256,8 @@ there.
 
 `arrival`, `source`, `put` (when it was stored), `taken` (when the data was
 read at the source; earlier than `put` for a backfill; `--taken` with only a day
-means the end of it, and `--taken file` the time of the newest file handed over), `declared` (the
+means the end of it, and `--taken file` the time of the newest file handed over), `taken_from` (`file` with `--taken file`: nobody
+said when it was read, and each file goes by its own `modified`, also where versions are put in order), `declared` (the
 declaration in force), `covers` (files: the period this claims), `nothing`
 (`put --nothing` was said; `check` counts it only where `declared` has `quiet`), `failed`
 (parts the collector could not read), `partial` (it did not look at everything;
@@ -250,7 +269,8 @@ in, says so), `folders` (files: the folders handed over, also empty ones),
 `set` (files: `path`, `modified`, `at`, `sha256`, `bytes`,
 `shrunk`), `sums` (hash of `SHA256SUMS`),
 `previous` (hash of the record before it), `after` (in a project: the number of the newest
-arrival of each other computer that was here whole). A member of `set` in a project can have `outside`
+arrival of each other computer that was here whole). Before 0.6.2 `--taken file` left no `taken_from`; where
+`taken` is the very time of one of the files, `latest` says `perhaps file`. A member of `set` in a project can have `outside`
 (too large, see above) and `was`, the `SOURCE/NAME` it was cited by before it moved in: a
 citation of that name is opened here, also on a computer that never had that source.
 
@@ -260,7 +280,7 @@ and is read the same.
 
 `format` says how to read a record: 1, and 2 in a project, whose numbers have a computer in
 them. A record with a higher one is from a newer `keep` and nothing in it is guessed at:
-`check` says `newer-format` and exits 4, and `latest`, `diff`, `put` and `run` on that source
+`check` says `newer-format` and exits 4, and `latest`, `diff`, `put` and `add` on that source
 exit 4. References to other arrivals still open.
 
 Since 0.3.0 it also says where things came from, because nobody can find that out
@@ -282,7 +302,7 @@ how many names were `seen`.
 
 ## A command's output
 
-`keep run` stores what a command printed: its standard output as the name given, its
+`keep add FOLDER -- COMMAND ARGS...` stores what a command printed: its standard output as the name given, its
 standard error as that name with `.stderr`, only when it is not empty (so `latest` of
 `NAME.stderr` gives the last one there was, which may be older than `NAME`). `record.json`
 then has `run`: `command` (the program and its arguments, as they were; no shell or
@@ -467,7 +487,7 @@ copy is gone.
   hand it over as `failed`. What must ring alone is a source of its own.
 - `every` is about now: a long time without a look rings until the next look. What
   the source dropped meanwhile shows only as a hole.
-- An arrival in which every file is empty is refused, but for that of `run`, which
+- An arrival in which every file is empty is refused, but for that of a command, which
   has how the command ended: a broken collector looks
   like that. A look that found nothing is said with `--nothing`.
 - A source that has ended gets `every: none` and, for rows, `quiet: none`, with
@@ -539,7 +559,7 @@ last moment; without `to` it still goes on), `arrival` and `count`:
 | `last-behind` | `.last` or `.last-NNNN` is gone or behind; the next put writes it again |
 | `gone` | the folder or its declaration is gone |
 | `not-attached` | the disk it is on is not attached |
-| `not-listed` | it is not in the list of sources, so nobody checks it; also a `.keep` found below `look-in` |
+| `not-listed` | it is not in the list of sources, so nobody checks it; also a `.keep` found below `look-in`, and arrivals in the `.keep` of a linked git work tree there, which `git worktree remove` would delete |
 | `no-source` | no source is called that |
 | `bad-declaration` | `source.yaml`, `config.yaml` or the list cannot be used as it is |
 | `kind-changed` | `kind` was changed, which is never right |
@@ -590,23 +610,28 @@ went well printed them, or `explained` names the failed arrival.
 `ls SOURCE --arrivals --json` prints one object per arrival, oldest first: `source`,
 `arrival`, `put`, `taken`, `handed`, `kept`, `new_versions`, and only where there is
 something to say `by`, `covers`, `failed` (how many parts), `partial`, `marked`,
-`explained`, `void`, `nothing`,
+`explained`, `void`, `nothing`, `taken_from` (`file` or `perhaps file`, as with `latest`),
 `run` (how the command ended, without its command line and folder). No name of a file.
+
+`put` and `add` with `--json` also have, where there is something to say, `taken_from` (`file`), and at the end
+`to_commit` (the line that adds to git what is new in the project) and `no_task` (the task, when the tracker of
+the project, `.work/items/`, has none like that). `check --refs-in --json` ends with `quotes`: how many lines
+quote the original, which `keep` does not compare.
 
 Exit codes, of every command:
 
 - 0: fine. For `ls` also when there are problems: it lists, `check` judges.
-- 1: `check`: every source was looked at, and there is a problem. `put`, `run`: refused,
+- 1: `check`: every source was looked at, and there is a problem. `put`, `add`: refused,
   nothing was stored. `latest`: do not use what you got. `diff`: the two were
   compared and differ.
 - 2: the call was not understood; nothing was done.
-- 3: `put`: stored whole, but marked. `run`: stored, but look at it: the command failed,
+- 3: `put`: stored whole, but marked. `add`: stored, but look at it: the command failed,
   or the arrival is marked.
 - 4: it could not be done or looked up at all: no such source, object, row, folder or
   hash, no source declared yet, no `--saw` yet for `--gone`, only one version, seen once, or a
   damaged file for `diff`, or the list, a
   declaration, a folder, a disk or a text to check that cannot be read.
-  `put` stored nothing, and what was handed over is not the reason; `run` also when the
+  `put` stored nothing, and what was handed over is not the reason; `add` also when the
   command could not be started. `check` gives it
   when one source or more could not be looked at; it still looked at the others and
   names every problem. A disk that is not attached is such a source: a 1 would say

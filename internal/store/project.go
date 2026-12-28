@@ -272,6 +272,11 @@ func (s *Source) tops(all []*arrival) map[int]int {
 	for _, a := range all {
 		n := s.computer(a.Arrival)
 		out[n] = max(out[n], a.Arrival)
+		for _, seen := range a.After { // it was there when this was stored
+			if c := s.computer(seen); c > 0 && c <= 9999 {
+				out[c] = max(out[c], seen)
+			}
+		}
 	}
 	return out
 }
@@ -420,6 +425,8 @@ func (h *Home) enter(s *Source) {
 		s.own, s.id, _ = h.computer()
 		if _, _, large, err := h.whole(); err == nil && s.Large != nil {
 			s.Large.At = cmp.Or(large[s.Name], s.Large.At, elsewhere)
+		} else if err == nil {
+			s.apart = large[s.Name] == elsewhere
 		}
 	}
 }
@@ -459,6 +466,12 @@ A line such as ` + "`keep:%s/FOLDER/page.html sha256:0123456789abcdef`" + ` in a
 - ` + "`arrivals/NUMBER/record.json`" + `: when, by whom, from where, and which command printed it
 - ` + "`arrivals/NUMBER/SHA256SUMS`" + `: ` + "`cd arrivals/NUMBER && shasum -a 256 -c SHA256SUMS`" + ` proves that they are whole
 
+A NUMBER that begins with 1000 is of no computer: that arrival was moved in from another source.
+To find what one task rests on: ` + "`keep latest %s W-0130/`" + `. Without the program: ` + "`ls -d arrivals/*/files/W-0130`" + `;
+a file whose bytes were here already is not there twice, but ` + "`grep -l W-0130/ arrivals/*/record.json`" + ` finds it.
+` + "`.lock`" + ` lets one hand-over wait for another, and ` + "`.last-*`" + ` note the newest arrival of each computer by its four digits, so
+that a deleted one is missed; git ignores both, leave them.
+
 Git holds the rules and the hashes, not the originals. Change and delete nothing below ` + "`arrivals/`" + `.
 ` + "`git clean -x`" + ` would delete the originals, because git ignores them.
 With the program (https://github.com/gh-xj/keep): ` + "`keep latest %s`" + ` lists what there is, ` + "`keep check %s`" + ` says what is missing.
@@ -467,7 +480,7 @@ With the program (https://github.com/gh-xj/keep): ` + "`keep latest %s`" + ` lis
 // furnish writes what a project folder needs besides its rules: what git may hold, and what this is.
 func (h *Home) furnish(s *Source) error {
 	h.enter(s)
-	for name, text := range map[string]string{".gitignore": gitRules, "README.md": fmt.Sprintf(projectReadme, s.Name, s.Name, s.Name)} {
+	for name, text := range map[string]string{".gitignore": gitRules, "README.md": fmt.Sprintf(projectReadme, s.Name, s.Name, s.Name, s.Name)} {
 		p := filepath.Join(s.Folder, name)
 		if b, err := os.ReadFile(p); err == nil && (name != ".gitignore" || string(b) == text) {
 			continue
@@ -496,7 +509,10 @@ type Loose struct {
 	Folder string
 	Name   string
 	Err    error
+	Stray  int // arrivals in the .keep of a linked work tree, where git worktree remove deletes them
 }
+
+var literal = strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?", "[", "\\[") // a path inside a pattern
 
 // loose looks for every .keep below the folders of look-in that the list does not have.
 func (h *Home) loose() (out []Loose) {
@@ -506,7 +522,7 @@ func (h *Home) loose() (out []Loose) {
 	}
 	in := map[string]bool{}
 	for _, f := range m {
-		in[standsAt(f)] = true
+		in[h.standsAt(f)] = true
 	}
 	for _, top := range below {
 		_ = filepath.WalkDir(resolved(top), func(p string, d fs.DirEntry, err error) error {
@@ -522,16 +538,18 @@ func (h *Home) loose() (out []Loose) {
 				return fs.SkipDir
 			case projectFolder:
 				_, err := os.Stat(filepath.Join(p, projectFile))
-				if notThere(err) && !in[resolved(p)] {
-					if top, _, err := linked(resolved(p)); err == nil && top == "" {
-						out = append(out, Loose{Folder: p, Err: fmt.Errorf("%s %w", p, errHalf)})
+				x := Loose{Folder: p, Name: filepath.Base(filepath.Dir(p))}
+				if top, _, bad := h.linked(p); bad != nil || top != "" { // only the one of the main checkout counts, but an earlier build stored here
+					records, _ := filepath.Glob(filepath.Join(literal.Replace(p), "arrivals", "*", "record.json"))
+					if x.Stray = len(records); x.Stray > 0 {
+						out = append(out, x)
 					}
+					return fs.SkipDir
+				}
+				if notThere(err) && !in[resolved(p)] {
+					out = append(out, Loose{Folder: p, Err: fmt.Errorf("%s %w", p, errHalf)})
 				}
 				if err == nil && !in[resolved(p)] {
-					if l, err := lasting(p); err != nil || l != p { // of a linked work tree: only the one of the main checkout counts
-						return fs.SkipDir
-					}
-					x := Loose{Folder: p, Name: filepath.Base(filepath.Dir(p))}
 					if s, err := readSource(p); err == nil {
 						x.Name = s.Name
 					}
@@ -715,10 +733,13 @@ func (s *Source) kept(at string) string {
 // away gives the reason why a kept file cannot be read now although it is not lost, or "".
 func (s *Source) away(at string) string {
 	if s.outside[at] {
+		if s.Large == nil && !s.apart {
+			return "no large: line says where"
+		}
 		if s.Large == nil || s.Large.At == elsewhere {
 			return "on a disk of another computer"
 		}
-		if _, err := os.Stat(s.Large.At); err != nil && (attached(s.Large.At) != nil || !s.deleted(err)) {
+		if _, err := os.Stat(s.Large.At); err != nil && (attached(s.Large.At) != nil || !notThere(err)) {
 			return "the disk is not attached"
 		}
 	}
@@ -726,15 +747,6 @@ func (s *Source) away(at string) string {
 		return "only in the cloud"
 	}
 	return ""
-}
-
-// deleted says that the folder for large files is missing on a disk that is there: then they are lost.
-func (s *Source) deleted(err error) bool {
-	if !notThere(err) {
-		return false
-	}
-	_, up := os.Stat(filepath.Dir(s.Large.At))
-	return up == nil || strings.HasPrefix(s.Large.At, "/Volumes/")
 }
 
 // relink makes the links to large files again, where the rules say they are.

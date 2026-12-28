@@ -9,7 +9,7 @@ says ok about damaged data; a login that is printed or written into a record.
 
 **`keep` does not look for logins in what it stores.** A private key, a cookie or a token that is
 handed over is stored like anything else, in plain text, and nothing is said. Run a scanner over the folder of `keep` from time to time, and before you copy it
-anywhere: [gitleaks](https://github.com/gitleaks/gitleaks) is one (`gitleaks dir FOLDER`). Only what `keep` writes down itself is looked at first: the command line of `run`, `--must-say` and `--note` (INV-17).
+anywhere: [gitleaks](https://github.com/gitleaks/gitleaks) is one (`gitleaks dir FOLDER`). Only what `keep` writes down itself is looked at first: the command line that `add` runs, `--must-say` and `--note` (INV-17).
 
 Known limits, not vulnerabilities: data is stored in plain text; the look at a command line does not know every form of a login; whoever can write to the folder can change the data and
 its hashes together. When what a command printed cannot be stored, it stays in a folder for this user only (0700, files 0600)

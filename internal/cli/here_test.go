@@ -64,10 +64,14 @@ func TestWhoseTaskItIsHasToBeSaid(t *testing.T) { // INV-33
 	// a number alone: never stored, wherever one stands and whatever there is already
 	w.Chdir(w.p("trips/a"))
 	for _, u := range []string{"W-0137", "W-0137/more", "W-0040", "W-9", "failed/W-9"} {
-		for _, args := range [][]string{{"put", f, "--under", u}, {"run", "--under", u, "--", "sh", "-c", "echo x; touch " + w.p("ran")}} {
+		for _, args := range [][]string{{"put", f, "--under", u}, {"add", u, "--", "sh", "-c", "echo x; touch " + w.p("ran")}} {
 			_, e := w.keep(2, args...)
-			w.has(e, "whose is "+strings.TrimPrefix(u, "failed/")+"? Every project has its own numbers, so say it whole: --under ")
-			w.has(e, "--under trips:"+strings.TrimPrefix(u, "failed/")+" (here)")
+			whole, begins := "--under ", "--under " // add writes the lines in its own words
+			if args[0] == "add" {
+				whole, begins = "", "keep add "
+			}
+			w.has(e, "whose is "+strings.TrimPrefix(u, "failed/")+"? Every project has its own numbers, so say it whole: "+begins)
+			w.has(e, whole+"trips:"+strings.TrimPrefix(u, "failed/")+" (here)")
 			w.has(e, "Nothing was stored")
 		}
 	}
@@ -95,7 +99,7 @@ func TestWhoseTaskItIsHasToBeSaid(t *testing.T) { // INV-33
 	w.keep(4, "put", f)
 	_, e = w.keep(2, "put", f, "--under", "W-0137") // in no project the answer has the lines too
 	w.has(e, "whose is W-0137? Every project has its own numbers, so say it whole: --under house:W-0137, --under trips:W-0137.")
-	_, e = w.keep(2, "run", "--", "echo", "hello")
+	_, e = w.keep(2, "add", "notes", "--", "echo", "hello")
 	w.has(e, "There is no .keep in this folder or above it")
 	w.Chdir(w.dir)
 	w.keep(0, "check")
@@ -166,7 +170,7 @@ func TestWhatMovedIntoAProject(t *testing.T) { // INV-33
 	out, e := w.keep(0, "put", "work", f, "--under", "house/W-0137", "--refs")
 	w.has(out, "keep:house/W-0137/page.txt sha256:")
 	w.has(e, "house in work has moved to the source house")
-	out, _ = w.keep(0, "run", "work", "--under", "house:W-0137", "--refs", "--", "echo", "x")
+	out, _ = w.keep(0, "add", "--source", "work", "house:W-0137", "--", "echo", "x")
 	w.has(out, "keep:house/W-0137/")
 	out, _ = w.keep(0, "put", "work", f, "--under", "houses/W-0137", "--refs")
 	w.has(out, "keep:work/houses/W-0137/page.txt")
@@ -233,7 +237,7 @@ func TestWhatHasNoNameGetsOne(t *testing.T) { // INV-33
 	}
 	run := func(args ...string) string {
 		t.Helper()
-		out, _ := w.keep(0, append([]string{"run", "work", "--refs", "--"}, args...)...)
+		out, _ := w.keep(0, append([]string{"add", "--source", "work", ".", "--"}, args...)...)
 		return strings.Fields(out)[0]
 	}
 	a, b, c := run("echo", "c", "d"), run("echo", "c", "d"), run("echo", "-n", "c", "d")
@@ -247,17 +251,19 @@ func TestTheLineToCiteIsThereAtOnce(t *testing.T) { // INV-33
 	w.papers()
 	out, _ := w.keep(0, "put", "work", w.write("in/a.txt", "one\n"))
 	w.has(out, "work: arrival 1: 1 new files, 0 already kept\nkeep:work/a.txt sha256:")
-	out, _ = w.keep(0, "run", "work", "--name", "n.txt", "--", "echo", "x")
-	w.has(out, "\nkeep:work/n.txt sha256:")
+	out, _ = w.keep(0, "add", "--source", "work", ".", "--name", "n.txt", "--", "echo", "x")
+	if !strings.HasPrefix(out, "keep:work/n.txt sha256:") || strings.Count(out, "\n") != 1 {
+		t.Error(out)
+	}
 	for _, n := range []string{"1", "2", "3", "4"} {
 		w.write("many/"+n, n)
 	}
-	for _, args := range [][]string{{"put", "work", w.p("many")}, {"put", "work", "--json", w.p("in/a.txt")}, {"put", "work", "--dry-run", w.p("in/a.txt")}, {"run", "work", "--name", "e.txt", "--", "true"}} {
+	for _, args := range [][]string{{"put", "work", w.p("many")}, {"put", "work", "--json", w.p("in/a.txt")}, {"put", "work", "--dry-run", w.p("in/a.txt")}, {"add", "--source", "work", ".", "--name", "e.txt", "--", "true"}} {
 		if out, _ := w.keep(0, args...); strings.Contains(out, "keep:work/") {
 			t.Error(args, out)
 		}
 	}
-	if out, _ := w.keep(3, "run", "work", "--name", "f.txt", "--", "sh", "-c", "echo x; exit 4"); strings.Contains(out, "keep:work/") {
+	if out, _ := w.keep(3, "add", "--source", "work", ".", "--name", "f.txt", "--", "sh", "-c", "echo x; exit 4"); strings.Contains(out, "keep:work/") {
 		t.Error(out)
 	}
 }
@@ -267,15 +273,15 @@ func TestRunInAProject(t *testing.T) { // INV-33
 	w.papers()
 	w.project("trips", "", "main", "a")
 	w.keep(0, "declare", "echo", "--kind", "files", "--what", "x", "--who", "me", "--every", "none") // what stands behind -- is the command, also when a source is called so
-	for _, line := range [][]string{{"run", "--under", "trips/W-7", "--", "echo", "hello"}, {"run", "--under=trips:W-7", "--refs", "--", "pwd"}, {"run", "--under", "trips/W-7", "--", "echo", "-n", "--", "--json"}} {
+	for _, line := range [][]string{{"add", "trips/W-7", "--", "echo", "hello"}, {"add", "trips:W-7", "--", "pwd"}, {"add", "trips/W-7", "--", "echo", "-n", "--", "--json"}} {
 		out, _ := w.keep(0, line...)
 		w.has(out, "keep:trips/W-7/"+line[slices.Index(line, "--")+1]+"-")
 	}
-	w.keep(0, "run", "work", "--under", "trips/W-7", "--", "echo", "named")
+	w.keep(0, "add", "--source", "work", "trips/W-7", "--", "echo", "named")
 	w.write("W-9/x", "")
-	_, e := w.keep(2, "run", "--", "echo", "which folder")
-	w.has(e, "which folder?")
-	for _, line := range [][]string{{"run"}, {"run", "--"}, {"run", "work"}, {"run", "work", "--"}, {"run", "--name", "x"}} {
+	_, e := w.keep(2, "add", "--", "echo", "which folder") // add never works the folder out
+	w.has(e, "the folder comes first")
+	for _, line := range [][]string{{"add"}, {"add", "--"}, {"add", "work"}, {"add", "--source", "work", ".", "--"}, {"add", "--name", "x"}} {
 		_, e = w.keep(2, line...)
 		w.has(e, "-- COMMAND")
 	}
@@ -287,8 +293,8 @@ func TestRunInAProject(t *testing.T) { // INV-33
 			t.Error(e)
 		}
 	}
-	_, e = w.keep(4, "run", "printf", "hello") // no --
-	short(e, "keep run --under PROJECT:TASK -- COMMAND")
+	_, e = w.keep(2, "add", "printf", "hello") // no folder and no --
+	short(e, "keep add PROJECT:TASK -- printf hello")
 	_, e = w.keep(4, "put", "a.html", "--under", "trips/W-7")
 	short(e, "there is no file a.html here")
 	short(e, "The source of this folder is trips")
@@ -301,14 +307,14 @@ func TestRunInAProject(t *testing.T) { // INV-33
 	_, e = w.keep(4, "put", "b.html")
 	short(e, "keep put SOURCE b.html")
 	w.keep(0, "put", f, "--under", "trips/W-7") // the name says it, from anywhere
-	_, e = w.keep(2, "run", "--", "echo", "hello")
-	short(e, "keep run SOURCE -- COMMAND")
+	_, e = w.keep(2, "add", "T", "--", "echo", "hello")
+	short(e, "keep add T ... --source NAME")
 	short(e, "Known: echo, trips, work")
 	_, e = w.keep(4, "put", "news", f) // this could be a source
 	w.has(e, "keep declare news")
 	w.Chdir(w.p("trips"))
 	w.write("trips/.keep/config.yaml", "name: trips\nwho: me\n")
-	_, e = w.keep(4, "run", "--", "echo", "hello")
+	_, e = w.keep(4, "add", "T", "--", "echo", "hello")
 	short(e, "config.yaml: what is missing")
 }
 
@@ -321,7 +327,7 @@ func TestAnyFolderBehindTheNameOfAProject(t *testing.T) { // INV-33
 	for _, at := range []string{"trips/a", "life", "in"} {
 		w.Chdir(w.p(at))
 		for under, want := range map[string]string{"life:model-y": "life/model-y", "life/model-y": "life/model-y", "life:model-y/seats": "life/model-y/seats", "trips:W-1": "trips/W-1"} {
-			for _, args := range [][]string{{"put", f, "--under", under, "--refs"}, {"run", "--under", under, "--name", "page.txt", "--refs", "--", "cat", f}} {
+			for _, args := range [][]string{{"put", f, "--under", under, "--refs"}, {"add", under, "--name", "page.txt", "--", "cat", f}, {"add", under, f}} {
 				out, _ := w.keep(0, args...)
 				w.has(out, "keep:"+want+"/page.txt sha256:")
 			}
@@ -337,5 +343,38 @@ func TestAnyFolderBehindTheNameOfAProject(t *testing.T) { // INV-33
 	for under, want := range map[string]string{"model-y": "work/model-y", "life/model-y": "work/life/model-y", "a:b": "work/a:b"} {
 		out, _ := w.keep(0, "put", "work", f, "--under", under, "--refs")
 		w.has(out, "keep:"+want+"/page.txt sha256:")
+	}
+}
+
+func TestTheNameOfAProjectAsPeopleWriteIt(t *testing.T) { // INV-33
+	w := newWorld(t)
+	w.papers()
+	w.project("health", "", "main", "a")
+	w.project("trips", "", "main", "a")
+	f := w.write("in/page.txt", "one\n")
+	for _, at := range []string{"trips/a", "health", "in"} {
+		w.Chdir(w.p(at))
+		for under, want := range map[string]string{"Health:W-0009": "W-0009", "Health:lab": "lab", "HEALTH:lab": "lab", "health: lab": "lab", "Health : lab/x ": "lab/x", "health: W-0009": "W-0009", "Health/W-0009": "W-0009", "Health/lab": "lab"} {
+			for _, args := range [][]string{{"put", f, "--under", under, "--refs"}, {"add", under, f}, {"add", under, "--name", "page.txt", "--", "cat", f}} {
+				out, _ := w.keep(0, args...)
+				w.has(out, "keep:health/"+want+"/page.txt sha256:")
+			}
+		}
+		for _, under := range []string{"Helth:W-0009", "Helth:lab", "other: lab", "Other/W-0009", "my notes: lab", "10:30 call"} {
+			for _, args := range [][]string{{"put", f, "--under", under}, {"add", under, f}} {
+				_, e := w.keep(2, args...)
+				w.has(e, "No project here is called ")
+				w.has(e, "Known: ")
+			}
+		}
+		_, e := w.keep(2, "put", f, "--under", "Health: ")
+		w.has(e, "which folder of health?")
+	}
+	// a source that was named keeps its folders, also those with a colon from before
+	for _, under := range []string{"Old:papers", "old: papers"} {
+		ref, _ := w.keep(0, "put", "work", f, "--under", under, "--refs")
+		w.has(ref, "keep:work/"+under+"/page.txt sha256:")
+		w.want(first(w.keep(0, "latest", strings.TrimSpace(ref))), "one\n")
+		w.want(first(w.keep(0, "latest", "work", under+"/page.txt")), "one\n")
 	}
 }

@@ -73,6 +73,10 @@ func (h *Home) each(names []string, atOnce int, look func(name string) *Report) 
 			if l.Err != nil {
 				r.Blind = true
 				r.add(Unreadable, "nobody can say whether there is a .keep in %s: %s", l.Folder, oneLine(l.Err))
+			} else if l.Stray > 0 {
+				p := r.add(NotListed, "%s is in a linked git work tree and holds arrivals, which nobody checks and git worktree remove deletes: %d", l.Folder, l.Stray)
+				p.Count = l.Stray
+				r.Hints = append(r.Hints, "before that work tree is removed, store the files in "+filepath.Join(l.Folder, "arrivals")+"/*/files again, now into the project; then delete that arrivals folder")
 			} else {
 				r.add(NotListed, "%s is not in the list of sources, so nobody checks it", l.Folder)
 				r.Hints = append(r.Hints, "to put it there: cd "+ShellWord(filepath.Dir(l.Folder))+" && keep declare --here")
@@ -131,7 +135,7 @@ func (h *Home) check(name string, full bool) *Report {
 	h.checkFiles(s, r, all, full)
 	if r.Coming > 0 && !slices.ContainsFunc(all, (*arrival).whole) { // as after git clone, or git clean
 		r.Blind = true
-		r.add(Unreadable, "none of its originals is here, only the names of %d arrivals. Is it still being synced? Then wait. git does not bring them: get arrivals/ from a copy", r.Coming)
+		r.add(Unreadable, "not one of its %d arrivals is here whole. Is it still being synced? Then wait. git does not bring them: get arrivals/ from a copy", r.Coming)
 		return r
 	}
 	if r.Blind {
@@ -260,6 +264,18 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 			}
 		}
 	}
+	unsaid := map[string]bool{} // large files of which no rule says where they are
+	for _, a := range all {
+		for _, m := range a.Set {
+			if m.Outside && !a.void && s.Large == nil && !s.apart {
+				unsaid[m.At] = true
+			}
+		}
+	}
+	if n := len(unsaid); n > 0 {
+		r.add(BadDeclaration, "files were stored outside of the project: %d, and there is no large: line in %s that says where", n, filepath.Base(s.yaml())).Count = n
+		r.Hints = append(r.Hints, "put the large: line back into "+s.yaml()+"; on a computer that does not have them, say large: none in the list of sources")
+	}
 	if links > 0 {
 		r.note("links to large files that lead elsewhere than the rules say: %d; keep declare --here, in %s, makes them again", links, filepath.Dir(s.Folder))
 	}
@@ -319,6 +335,18 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 		if r.add(PlainInGit, "git would hold its files in plain text"); s.project {
 			r.Hints = append(r.Hints, s.outOfGit())
 		}
+	}
+	var far []string
+	if s.Outside() != "" {
+		for at := range s.outside {
+			far = append(far, s.kept(at))
+		}
+	}
+	if n, err := inPlainGit(s.Outside(), far); err != nil {
+		r.add(GitUnknown, "%s", err)
+	} else if n > 0 {
+		r.add(PlainInGit, "git would hold its large files in plain text")
+		r.Hints = append(r.Hints, s.largeOutOfGit())
 	}
 }
 

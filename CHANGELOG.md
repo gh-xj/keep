@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.6.2 — 2026-12-28
+
+- **`add` replaces `run`**, and also takes files and standard input: `keep add PROJECT:TASK FILE...`, `... -`,
+  `... -- COMMAND ARGS`. The first word is always the folder, `.` for none; `--source NAME` names a source that
+  is no project. Standard output holds only the lines to cite, and a failed command prints none (exit 3).
+  `keep run` runs nothing and says so. Write an old line anew:
+  `keep run --under trips:W-0040 -- CMD` is `keep add trips:W-0040 -- CMD`;
+  `keep run notes --under fees -- CMD` is `keep add fees --source notes -- CMD`;
+  `keep run notes -- CMD` is `keep add . --source notes -- CMD`.
+  Leave `--refs` out. There is no `--covers`: a source with periods takes `put`.
+- **A date that nobody looked at says so.** `--taken file` is recorded as `taken_from: file`; each file goes by
+  its own time, not by the newest of all; the answer, `latest` and `ls --arrivals` say that it is only the time
+  of the file. For what was stored before, `latest` says "perhaps" where the times are the same. Rows, and
+  files with `--covers`, are refused when they are from different days.
+- `Health:W-0009`, `Health/lab` and `health: lab` go into the project `health` too. Any name before a colon is
+  that of a project, and one that is not there is refused; before, it became a folder where one stood.
+- A task number alone is asked for in every spelling (`w-0040`, `W-0040-doors`), and also when `--name` or a
+  folder handed over brings it.
+- What is kept by hand and does not say where it is from, or who stored it, is stored, and a note says so.
+- Work trees: originals that an earlier build left in a linked git work tree are a problem in `check`; nothing
+  goes from a work tree into the project around it; repositories made with `--separate-git-dir` work.
+- `check` rings when a record names an arrival of another computer that is not here.
+- Large files: `outside` in a record and no `large:` anywhere is a problem; outside `/Volumes`, a missing folder
+  for large files is a loss; one that git would hold in plain text is refused. git is seen through a link.
+- After storing into a project, `put` and `add` give the line that adds to git what is new there
+  (`to commit: git add -- ...`, `to_commit` with `--json`).
+- A task that the tracker of the project (`.work/items/`) does not have is stored, and a note says so
+  (`no_task` with `--json`).
+- `latest` finds the citation in a line pasted whole from a note. `put --under PROJECT:TASK` with `--list` or
+  `--saw` needs no source beside it.
+- Two files of one name in one call are one when their bytes are the same, and the answer says so.
+- `check --refs-in` says how many lines quote the original, because it does not compare the words.
+- A switch that a citation does not take is named, with the line that works. What earlier runs left behind is
+  said last. A new `.keep/README.md` says what 1000, `.lock` and `.last-*` are, and how to find a task without
+  the program.
+- An old citation of a file that has moved says when there is a newer version.
+
 ## 0.6.1 — 2026-12-28
 
 - **Originals of a project that are gone are lost, not on their way.** After `git clean -x`, or in a fresh

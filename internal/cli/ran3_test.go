@@ -16,7 +16,7 @@ func TestAFailedAnswerIsNotTheNewestVersion(t *testing.T) { // INV-30
 	w := newWorld(t)
 	w.papers()
 	f := w.write("said.txt", "said\nERROR 500 half a page\n")
-	w.keep(0, "run", "work", "--name", "sub/rep.txt", "--", "echo", "total 42")
+	w.keep(0, "add", "--source", "work", ".", "--name", "sub/rep.txt", "--", "echo", "total 42")
 	out, _ := w.unstored("work", "--json", "--name", "sub/rep.txt", "--", "sh", "-c", `cat "$1"; exit 3`, "sh", f)
 	j := sayRan(t, out)
 	pasted(t, j.Put)
@@ -31,13 +31,14 @@ func TestAFailedAnswerIsNotTheNewestVersion(t *testing.T) { // INV-30
 // What was read in the middle of a month does not show all of it, whenever it is handed over.
 func TestHandedOverLaterItIsAsOldAsItWas(t *testing.T) { // INV-30
 	w := newWorld(t)
-	w.set("31d")
+	w.set("none")
 	f := w.write("said.txt", "said\n")
-	out, _ := w.unstored("bank", "--json", "--name", "dec.txt", "--covers", "2026-12", "--", "cat", f)
+	out, _ := w.unstored("bank", "--json", "--name", "dec.txt", "--", "cat", f)
 	j := sayRan(t, out)
 	w.has(j.Put, "--taken=2026-12-2")
 	t.Setenv("KEEP_NOW", "2027-02-02T10:00:00Z")
-	pasted(t, j.Put)
+	w.every("bank", "none", "31d")
+	pasted(t, strings.Replace(j.Put, "keep put bank", "keep put bank --covers 2026-12", 1))
 	w.keep(0, "put", "bank", "--covers", "2027-01", w.write("jan.txt", "january"))
 	out, _ = w.keep(1, "check", "bank")
 	w.has(out, "no data from 2026-12-2")
@@ -47,7 +48,7 @@ func TestTheCommandToHandOverCanBePasted(t *testing.T) { // INV-30
 	w := newWorld(t)
 	w.papers()
 	f := w.write("said.txt", "said\n")
-	out, _ := w.unstored("work", "--json", "--name", "r.txt", "--under=-x", "--by=-me", "--", "cat", f)
+	out, _ := w.unstored("work", "--json", "--name", "r.txt", "--under=./-x", "--by=-me", "--", "cat", f)
 	pasted(t, sayRan(t, out).Put)
 	w.keep(0, "latest", "work", "--", "-x/r.txt")
 
@@ -67,7 +68,7 @@ func TestTheCommandToHandOverCanBePasted(t *testing.T) { // INV-30
 	if _, err := os.Stat(j.Output); err == nil {
 		t.Error("it was not deleted")
 	}
-	_, e := w.keep(2, "run", "work", "--name", ".DS_Store", "--", "touch", w.p("it-ran")) // put would pass it over
+	_, e := w.keep(2, "add", "--source", "work", ".", "--name", ".DS_Store", "--", "touch", w.p("it-ran")) // put would pass it over
 	w.has(e, "Nothing was run")
 }
 
@@ -116,7 +117,7 @@ func TestQuitting(t *testing.T) { // INV-30
 	}
 	for i, script := range []string{`echo precious; touch "$1"`, `touch "$1"`} {
 		ran := w.p("ran" + string(rune('0'+i)))
-		c := exec.Command(program().Path, "run", "work", "--name", "l.txt", "--", "sh", "-c", script, "sh", ran)
+		c := exec.Command(program().Path, "add", "--source", "work", ".", "--name", "l.txt", "--", "sh", "-c", script, "sh", ran)
 		c.Env = program().Env
 		var said strings.Builder
 		c.Stderr = &said

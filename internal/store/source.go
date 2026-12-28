@@ -73,6 +73,7 @@ type Source struct {
 	own     int             // the number of this computer
 	others  map[int]last    // the same as lastNumber and lastSum, for the other computers
 	id      string          // of this computer, which tells two that have one number apart
+	apart   bool            // the list says large: none, and the rules say no large at all
 	outside map[string]bool // places, such as 000012/files/a.mov, whose bytes are where large says, filled by load
 	coming  map[int]bool    // arrivals of other computers that are not here whole yet, filled by load and missing
 	at      time.Time       // now
@@ -214,6 +215,8 @@ type Home struct {
 	Now   func() time.Time
 
 	Program string // name and version, written into each arrival
+	Adds    bool   // add asks: what is said back is in its words, and a new folder is said for every source
+	byPlace *Here  // the project was found only by where one stands
 }
 
 func NewHome() (*Home, error) {
@@ -424,7 +427,7 @@ func (h *Home) Open(name string) (s *Source, err error) {
 		return nil, ErrUndeclared{Name: name, Known: known, Meant: alike(name, names)}
 	}
 	if isProject(folder) {
-		if folder, err = lasting(folder); err != nil {
+		if folder, err = h.lasting(folder); err != nil {
 			return nil, err
 		}
 	}
@@ -438,7 +441,7 @@ func (h *Home) Open(name string) (s *Source, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if near, _ := h.nearest(); near != nil && near.Name == name && resolved(near.Folder) != standsAt(folder) {
+	if near, _ := h.nearest(); near != nil && near.Name == name && resolved(near.Folder) != h.standsAt(folder) {
 		return nil, fmt.Errorf("two sources are called %s: %s, and %s in %s. Give one of them another name", name, near.Folder, folder, h.List)
 	}
 	if s.Name != name {
@@ -461,7 +464,7 @@ func (h *Home) Declare(s *Source) error {
 		return err
 	}
 	if isProject(folder) {
-		if folder, err = lasting(folder); err != nil {
+		if folder, err = h.lasting(folder); err != nil {
 			return fmt.Errorf("%w. Nothing was declared", err)
 		}
 	}
@@ -491,7 +494,7 @@ func (h *Home) Declare(s *Source) error {
 		return err
 	}
 	if at, ok := m[s.Name]; ok {
-		if s.project && standsAt(at) == resolved(folder) {
+		if s.project && h.standsAt(at) == resolved(folder) {
 			if _, err := os.Stat(s.yaml()); err == nil {
 				return errors.Join(h.furnish(s), ErrBack)
 			}
@@ -576,7 +579,7 @@ func (h *Home) unlisted() (names []string) {
 	}
 	in := map[string]bool{}
 	for _, f := range m {
-		in[standsAt(f)] = true
+		in[h.standsAt(f)] = true
 	}
 	found, _ := filepath.Glob(filepath.Join(h.Root, "*", sourceFile))
 	more, _ := filepath.Glob(filepath.Join(h.Root, "*", projectFile))

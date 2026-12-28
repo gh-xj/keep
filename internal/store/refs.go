@@ -30,6 +30,8 @@ type Ref struct {
 	Loose bool // in a text: keep NAME/..., which is a reference only if a source is called that
 	Shown bool // in a text: only shows how to write one: keep:notes/a.md sha256:<hash>
 
+	Quotes bool // in a text: words of the original stand behind it, after says
+
 	at, end int // where in the line
 }
 
@@ -52,6 +54,7 @@ var (
 	blankName   = regexp.MustCompile(`(^|/)(\.\.\.|…)($|/)|(^|[/#])<[A-Za-z _-]+>($|[/#])`)                    // keep:notes/... and <name>
 	loosely     = regexp.MustCompile(`(?i)\bkeep(?:[ \t]*[:：∶﹕][ \t/]*|[ \t]+)([\pL\pN][\pL\pN-]*)([/／\\]?)`)  // Keep:, keep：, keep: work/..., keep work/...
 	hashLeft    = regexp.MustCompile(`(?i)sha[-_ ]?256[^0-9A-Za-z]{0,3}([0-9a-f]{12,24})\b`)                   // of about the length of a reference, and not of a whole hash
+	quoted      = regexp.MustCompile(`(?i)^[\x60*_)\]>.,;，。\s\x{a0}]*says\s*[:："'“‘「『]`)                       // the form in which the words relied on are written
 	noPlace     = regexp.MustCompile(`^(?:NAME|FILE|PATH|OBJECT(?:#ID)?)$`)                                    // what a manual writes
 	placeholder = regexp.MustCompile(`^\s*(?:[<\[{(*$]|(?:HASH|HEX|SHA(?:256)?|DIGEST|SUM|[xX]{3,}|N+)\b)`)
 	word        = regexp.MustCompile("^(?:[（]?[^\\s`\"'|<>*…，。、；：（）]+[）]?)+")
@@ -80,7 +83,7 @@ func RefsIn(f io.Reader) (out []Ref, err error) {
 						first++
 					}
 				}
-				r.Line = first
+				r.Line, r.Quotes = first, quoted.MatchString(text[r.end:])
 				for i := range r.Longer {
 					r.Longer[i].Line = first
 				}
@@ -348,6 +351,20 @@ func (f *Finder) shelf(name string) (*shelf, error) {
 // Look says more about a reference to a file whose bytes are there: false when the source it names
 // has them under that name only in a void arrival; newer when that name has other bytes by now.
 func (f *Finder) Look(r Ref) (e *Entry, named, newer bool) {
+	x, went := f.went(r)
+	if went && f.moved[r.key()].Went {
+		return f.Look(x) // what is known of it is known there
+	}
+	e, named, newer = f.look(r)
+	if went { // it moved on while the old source still has it
+		_, _, after := f.look(x)
+		newer = newer || after
+	}
+	return e, named, newer
+}
+
+// look is Look in the source that the reference names.
+func (f *Finder) look(r Ref) (e *Entry, named, newer bool) {
 	s, err := f.shelf(r.Source)
 	if err != nil || f.moved[r.key()] != (Moved{}) {
 		return nil, true, false

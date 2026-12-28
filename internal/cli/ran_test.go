@@ -27,7 +27,7 @@ func TestWhatARunPrintedIsNotLost(t *testing.T) { // INV-30
 		}
 		return j.Output, j.Error, e
 	}
-	dir, text, _ := run(`echo ran >> "$2"; cat "$1"; echo oops >&2; exit 7`, "--under", "a b", "--refs")
+	dir, text, _ := run(`echo ran >> "$2"; cat "$1"; echo oops >&2; exit 7`, "--under", "a b")
 	for _, want := range []string{"the command did run", "exit 7", "Nothing was stored", "do not run the command again", "keep put work --under='failed/a b' --taken=2026-12-2", " --partial --note='failed-command=exit 7' " + dir, "rm -r " + dir} {
 		w.has(text, want)
 	}
@@ -79,9 +79,9 @@ func TestWhatARunPrintedIsNotLost(t *testing.T) { // INV-30
 		t.Fatal("something is left: ", left)
 	}
 	// refused before it ran, or stored: nothing stays
-	w.keep(1, "run", "work", "--name", "r.txt", "--", "sh", "-c", "exit 0", "--password="+madeUp)
-	w.keep(0, "run", "work", "--name", "fine.txt", "--", "echo", "fine")
-	w.keep(3, "run", "work", "--name", "bad.txt", "--", "sh", "-c", "echo x; exit 3")
+	w.keep(1, "add", "--source", "work", ".", "--name", "r.txt", "--", "sh", "-c", "exit 0", "--password="+madeUp)
+	w.keep(0, "add", "--source", "work", ".", "--name", "fine.txt", "--", "echo", "fine")
+	w.keep(3, "add", "--source", "work", ".", "--name", "bad.txt", "--", "sh", "-c", "echo x; exit 3")
 	if left, _ := os.ReadDir(w.p("tmp")); len(left) != 0 {
 		t.Fatal("something is left: ", left)
 	}
@@ -107,7 +107,7 @@ func TestWhatARunPrintedIsNotLost(t *testing.T) { // INV-30
 		t.Fatal(err)
 	}
 	defer os.Chmod(w.p("root/work"), 0o700)
-	_, e = w.keep(1, "run", "work", "--name", "ro.txt", "--", "touch", w.p("it-ran"))
+	_, e = w.keep(1, "add", "--source", "work", ".", "--name", "ro.txt", "--", "touch", w.p("it-ran"))
 	w.has(e, "Nothing was run")
 	if _, err := os.Stat(w.p("it-ran")); err == nil {
 		t.Fatal("it ran")

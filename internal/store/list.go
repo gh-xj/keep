@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +39,10 @@ func (s *Source) readFileList(list []byte) (paths []string, notes map[string]map
 			return nil, nil, ErrUsage{fmt.Sprintf("--list, line %d: that is a folder; an address belongs to one file", n+1)}
 		}
 		paths = append(paths, f[0])
-		notes[filepath.Base(f[0])] = its // two of one name are refused by gather
+		if old, ok := notes[filepath.Base(f[0])]; ok && !maps.Equal(old, its) { // one of them would be lost
+			return nil, nil, fmt.Errorf("--list, line %d: two files would be called %s, with another address or other notes. %s", n+1, filepath.Base(f[0]), nothingStored)
+		}
+		notes[filepath.Base(f[0])] = its // two of one name with other bytes are refused by gather
 	}
 	if len(paths) == 0 {
 		return nil, nil, ErrUsage{"--list: there is no file in it. " + nothingStored}

@@ -16,7 +16,7 @@ func TestTheSameBytesUnderANewName(t *testing.T) { // INV-28
 	w.keep(0, "latest", strings.TrimSpace(out))
 	w.keep(0, "check", "--refs-in", w.write("r.md", out))
 	// cited by the new name, and still said to be what a failed command printed: nothing else is known of these bytes
-	w.keep(3, "run", "work", "--name", "f.txt", "--", "sh", "-c", "echo hello; exit 5")
+	w.keep(3, "add", "--source", "work", ".", "--name", "f.txt", "--", "sh", "-c", "echo hello; exit 5")
 	out, _ = w.keep(0, "put", "work", "--refs", w.write("in/good.txt", "hello\n"))
 	w.has(out, "keep:work/good.txt sha256:")
 	_, e = w.keep(0, "check", "--refs-in", w.write("r2.md", out))
@@ -33,9 +33,9 @@ func TestMustSayWholeWords(t *testing.T) { // INV-30
 		{"known: 21", "unknown: 21", 3}, {"rows: 5", "rows: 5k", 3}, {"known: 21", "known: 21", 0}, {"rows: 5", "rows: 5条", 0}, {"rows: 5", "共rows: 5 ", 0},
 		{"row", "rows", 3}, {"KNOWN", `{"t":"a\nKNOWN"}`, 0}, {"KNOWN", "KNOWN_ID", 3}, {"été", "l'été", 0}, {"té", "été", 3}, {"已知", "都已知道", 0}, {"rows: 5", "rows: 5, rows: 6", 0},
 	} {
-		w.keep(x.want, "run", "work", "--name", fmt.Sprintf("m%d.txt", i), "--must-say", x.say, "--", "printf", "%s\n", x.printed)
+		w.keep(x.want, "add", "--source", "work", ".", "--name", fmt.Sprintf("m%d.txt", i), "--must-say", x.say, "--", "printf", "%s\n", x.printed)
 	}
-	_, e := w.keep(3, "run", "work", "--name", "z.txt", "--must-say", "total", "--", "echo", "hello")
+	_, e := w.keep(3, "add", "--source", "work", ".", "--name", "z.txt", "--must-say", "total", "--", "echo", "hello")
 	w.has(e, `exit 0, but what it printed does not have "total"`)
 	if strings.Contains(e, "FAILED: exit 0") {
 		t.Error(e)
@@ -49,12 +49,12 @@ func TestOnlyAZero(t *testing.T) { // INV-30
 		printed string
 		warned  bool
 	}{{"0", true}, {"a.txt:0\nb.txt:0", true}, {"10", false}, {"a.txt:0\nb.txt:3", false}, {"0.5", false}, {"rows: 0 of 7", false}} {
-		_, e := w.keep(0, "run", "work", "--refs", "--name", fmt.Sprintf("m%d.txt", i), "--", "printf", "%s\n", x.printed)
+		_, e := w.keep(0, "add", "--source", "work", ".", "--name", fmt.Sprintf("m%d.txt", i), "--", "printf", "%s\n", x.printed)
 		if strings.Contains(e, "printed only 0") != x.warned {
 			t.Error(i, e)
 		}
 	}
-	_, e := w.keep(0, "run", "work", "--name", "k.txt", "--must-say", "0", "--", "echo", "0")
+	_, e := w.keep(0, "add", "--source", "work", ".", "--name", "k.txt", "--must-say", "0", "--", "echo", "0")
 	if strings.Contains(e, "printed only 0") {
 		t.Error(e)
 	}

@@ -36,9 +36,9 @@ func pasted(t *testing.T, command string) {
 // The command that is printed must not make an answer of what a failed command said.
 func TestAFailedCommandStaysOneWhenItsOutputIsHandedOver(t *testing.T) { // INV-30
 	w := newWorld(t)
-	w.set("1d")
+	w.set("none")
 	folder := w.p("root/bank")
-	out, _ := w.keep(1, "run", "bank", "--json", "--name", "sub/dir/st.txt", "--under", "x", "--covers", "2026-11", "--by", "ann", "--note", "from=https://ann:"+madeUp+"@example.org/p", "--",
+	out, _ := w.keep(1, "add", "--source", "bank", "x", "--json", "--name", "sub/dir/st.txt", "--by", "ann", "--note", "from=https://ann:"+madeUp+"@example.org/p", "--",
 		"sh", "-c", `echo half a page; chmod 500 "$1"; exit 7`, "sh", folder)
 	if err := os.Chmod(folder, 0o700); err != nil {
 		t.Fatal(err)
@@ -48,6 +48,7 @@ func TestAFailedCommandStaysOneWhenItsOutputIsHandedOver(t *testing.T) { // INV-
 		t.Fatal("the login in the address was printed")
 	}
 	pasted(t, j.Put)
+	w.every("bank", "none", "1d")
 	out, _ = w.keep(1, "check", "bank")
 	w.has(out, "nobody has looked")
 	out, _ = w.keep(0, "ls", "bank", "--arrivals")
@@ -56,7 +57,7 @@ func TestAFailedCommandStaysOneWhenItsOutputIsHandedOver(t *testing.T) { // INV-
 	out, _ = w.keep(0, "latest", "bank", "failed/x/sub/dir/st.txt")
 	w.has(out, "half a page")
 	pasted(t, j.Delete)
-	w.keep(2, "run", "bank", "--name", strings.Repeat("n", 250), "--covers", "none", "--", "touch", w.p("it-ran"))
+	w.keep(2, "add", "--source", "bank", ".", "--name", strings.Repeat("n", 250), "--", "touch", w.p("it-ran"))
 	if _, err := os.Stat(w.p("it-ran")); err == nil {
 		t.Fatal("it ran, and its output had no place")
 	}
@@ -66,7 +67,7 @@ func TestAFailedCommandStaysOneWhenItsOutputIsHandedOver(t *testing.T) { // INV-
 func TestOutputThatDoesNotFit(t *testing.T) { // INV-30
 	w := newWorld(t)
 	w.papers()
-	c := exec.Command("sh", "-c", `ulimit -f 100; exec "$0" "$@"`, program().Path, "run", "work", "--json", "--name", "p.txt", "--timeout", "20s", "--",
+	c := exec.Command("sh", "-c", `ulimit -f 100; exec "$0" "$@"`, program().Path, "add", "--source", "work", ".", "--json", "--name", "p.txt", "--timeout", "20s", "--",
 		"sh", "-c", `yes | head -c 3000000; echo finished > "$1"`, "sh", w.p("end"))
 	c.Env = program().Env
 	b, err := c.Output()
@@ -97,7 +98,7 @@ func TestStoppedWhileItWaits(t *testing.T) { // INV-30
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
-	c := exec.Command(program().Path, "run", "work", "--json", "--name", "l.txt", "--", "sh", "-c", `echo precious; touch "$1"`, "sh", w.p("ran"))
+	c := exec.Command(program().Path, "add", "--source", "work", ".", "--json", "--name", "l.txt", "--", "sh", "-c", `echo precious; touch "$1"`, "sh", w.p("ran"))
 	c.Env = program().Env
 	var said strings.Builder
 	c.Stdout = &said

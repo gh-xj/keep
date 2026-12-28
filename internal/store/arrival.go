@@ -111,6 +111,7 @@ type Record struct {
 	Notes       map[string]string `json:"notes,omitempty"`
 	Declaration string            `json:"declaration,omitempty"` // source.yaml as it was, when it was not the one before
 	After       []int             `json:"after,omitempty"`       // a project: the newest arrival of each other computer that was here whole
+	TakenFrom   string            `json:"taken_from,omitempty"`  // file: nobody said when it was read, each file goes by its own time
 
 	Said    *Said    `json:"-"` // keep run
 	script  *input   // keep run: the file with the commands
@@ -125,12 +126,17 @@ type Record struct {
 	large    bool   // there are some
 	Doubtful string `json:"-"` // put: a file of which all that is known is a command that failed: its name, and how
 
-	Unshown []Unshown  `json:"-"` // files that came with a note latest will not show
-	Filled  *time.Time `json:"-"` // put: up to when check will count its period, nil if not at all
-	Counts  bool       `json:"-"` // put: check counts its "nothing"
-	TooLong bool       `json:"-"` // put: for longer than quiet there was only "nothing", so check rings
-	NoFrom  []string   `json:"-"` // files whose version before has a note from, and this one has none
-	Unread  string     `json:"-"` // put: where the first row without a readable id or time is, and what it lacks
+	Unshown []Unshown   `json:"-"` // files that came with a note latest will not show
+	Filled  *time.Time  `json:"-"` // put: up to when check will count its period, nil if not at all
+	Counts  bool        `json:"-"` // put: check counts its "nothing"
+	TooLong bool        `json:"-"` // put: for longer than quiet there was only "nothing", so check rings
+	Unsaid  []string    `json:"-"` // from, by: what was kept by hand and does not say so
+	Days    []time.Time `json:"-"` // put --taken file: the oldest and the newest time that was taken
+	Twice   []string    `json:"-"` // put: names under which the same bytes were handed over more than once
+	NoFrom  []string    `json:"-"` // files whose version before has a note from, and this one has none
+	Unread  string      `json:"-"` // put: where the first row without a readable id or time is, and what it lacks
+
+	ToCommit string `json:"-"` // put into a project: the line that adds to git what is new there
 }
 
 type arrival struct {
@@ -244,6 +250,11 @@ func (s *Source) loadOnce() (all []*arrival, bad []problem, err error) {
 			r.NoAnswer, a.Partial = true, true // 0.5.0 took it for an answer
 		}
 		a.Arrival = n
+		// Nothing but its .last vouches for the newest of another computer: while that is new, a record that does not fit is on its way.
+		if l := s.others[s.computer(n)]; err == nil && !a.void && n == l.number && s.young(l.at) && hash(a.raw) != l.sum {
+			s.coming[n] = true
+			continue
+		}
 		if err != nil && s.halfHere(a, true) {
 			s.coming[n] = true
 			continue
@@ -330,10 +341,27 @@ func (s *Source) missing(all []*arrival) (lost, void []int) {
 	for _, a := range all {
 		have[a.Arrival] = a
 	}
+	named := map[int]time.Time{} // since when a record that is here says that another one was there
+	for _, a := range all {
+		for _, n := range a.After {
+			if have[n] != nil {
+				continue
+			}
+			if i, err := os.Stat(a.dir); err == nil && (named[n].IsZero() || i.ModTime().Before(named[n])) {
+				named[n] = i.ModTime()
+			}
+		}
+	}
 	tops := s.tops(all)
 	for _, c := range slices.Sorted(maps.Keys(tops)) {
-		since := s.others[c].at // of what comes after the gap, that is when it was stored
+		var since time.Time // of what comes after the gap, that is when it was stored
 		for n := tops[c]; n > c*perComputer; n-- {
+			if l := s.others[c]; l.number == n && (named[n].IsZero() || l.at.Before(named[n])) {
+				named[n] = l.at
+			}
+			if t := named[n]; !t.IsZero() && (since.IsZero() || t.Before(since)) {
+				since = t
+			}
 			switch {
 			case have[n] != nil:
 				since = have[n].Put
@@ -489,8 +517,13 @@ func (r *Record) backfill() bool { return !r.Taken.Equal(r.Put) }
 
 // inOrder gives the arrivals that count for reading, oldest reading of the source first. An arrival
 // read when it was stored comes after every such arrival before it, whatever the clock said.
-func inOrder(all []*arrival) (out []*arrival) {
-	key := map[*arrival]time.Time{}
+func inOrder(all []*arrival) []*arrival {
+	out, _ := ordered(all)
+	return out
+}
+
+func ordered(all []*arrival) (out []*arrival, key map[*arrival]time.Time) {
+	key = map[*arrival]time.Time{}
 	var newest time.Time
 	for _, a := range all {
 		if a.void || a.raw == nil {
@@ -506,7 +539,7 @@ func inOrder(all []*arrival) (out []*arrival) {
 		out = append(out, a)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return key[out[i]].Before(key[out[j]]) })
-	return out
+	return out, key
 }
 
 func hash(b []byte) string {

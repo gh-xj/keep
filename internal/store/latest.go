@@ -33,23 +33,21 @@ type memberOf struct {
 
 func (s *Source) shrinks(all []*arrival) map[memberOf]*shrink {
 	out, open := map[memberOf]*shrink{}, map[string]*shrink{}
-	for _, a := range inOrder(all) {
+	for a, m := range membersInOrder(all) {
 		if a.Run.Failed() {
 			continue // it says nothing about what is at the source
 		}
-		for _, m := range a.Set {
-			if !m.Shrunk {
-				delete(open, m.Path)
-				continue
-			}
-			e := open[m.Path]
-			if e == nil || e.sum != m.SHA256 {
-				e = &shrink{sum: m.SHA256, first: a.Arrival}
-				open[m.Path] = e
-			}
-			e.fine = e.fine || s.explains(a.Arrival)
-			out[memberOf{a.Arrival, m.Path}] = e
+		if !m.Shrunk {
+			delete(open, m.Path)
+			continue
 		}
+		e := open[m.Path]
+		if e == nil || e.sum != m.SHA256 {
+			e = &shrink{sum: m.SHA256, first: a.Arrival}
+			open[m.Path] = e
+		}
+		e.fine = e.fine || s.explains(a.Arrival)
+		out[memberOf{a.Arrival, m.Path}] = e
 	}
 	return out
 }
@@ -72,15 +70,13 @@ type kept struct {
 func (s *Source) current(all []*arrival) map[string]kept {
 	small := s.shrinks(all)
 	now := map[string]kept{}
-	for _, a := range inOrder(all) {
-		for _, m := range a.Set {
-			// What a failed command printed stands in only where there is nothing better.
-			if had, ok := now[m.Path]; ok && s.sound(had.by) && !s.sound(a) {
-				continue
-			}
-			if e := small[memberOf{a.Arrival, m.Path}]; e == nil || e.fine {
-				now[m.Path] = kept{m, a}
-			}
+	for a, m := range membersInOrder(all) {
+		// What a failed command printed stands in only where there is nothing better.
+		if had, ok := now[m.Path]; ok && s.sound(had.by) && !s.sound(a) {
+			continue
+		}
+		if e := small[memberOf{a.Arrival, m.Path}]; e == nil || e.fine {
+			now[m.Path] = kept{m, a}
 		}
 	}
 	return now
@@ -111,6 +107,8 @@ type Entry struct {
 	Same string `json:"same_bytes_failed,omitempty"` // it was handed over by itself, and all that is known of its bytes is a command that failed like this
 
 	ScriptOf string `json:"script_of,omitempty"` // it was run, and this is what it printed
+
+	TakenFrom string `json:"taken_from,omitempty"` // file: nobody said when it was read, that is the time of the file; or perhaps file
 
 	line []byte // of a row
 }
@@ -143,10 +141,22 @@ type Latest struct {
 	Warning        string // what is current may be known better on another computer
 	Newest         int    // the newest arrival; give it to Since next time
 	Objects, Items int
-	Left           int      // lines that are not JSON, which a reader cannot use
-	Failed         []string // files that were printed by a command that failed, and there is nothing better
-	Since          string   // what was asked for has failed since, and that was handed over
-	Passed         int      // files whose newest version is doubtful, so an older one was given
+	Left           int       // lines that are not JSON, which a reader cannot use
+	Failed         []string  // files that were printed by a command that failed, and there is nothing better
+	Since          string    // what was asked for has failed since, and that was handed over
+	Passed         int       // files whose newest version is doubtful, so an older one was given
+	Dated          int       // of so many files the date is only the time of the file itself
+	Perhaps        int       // and of so many perhaps
+	Day            time.Time // that of the last one of them
+}
+
+func (l *Latest) date(from string, at time.Time) {
+	switch from {
+	case byFile:
+		l.Dated, l.Day = l.Dated+1, at
+	case perhaps:
+		l.Perhaps, l.Day = l.Perhaps+1, at
+	}
 }
 
 // Latest gives the current state of a source: one object to w, everything into an empty folder,
@@ -239,10 +249,8 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 		for _, a := range all {
 			at[number(a.Arrival)] = a
 		}
-		for _, a := range inOrder(all) {
-			for _, m := range a.Set {
-				newest[m.Path] = m
-			}
+		for _, m := range membersInOrder(all) {
+			newest[m.Path] = m
 		}
 		paths := make([]string, 0, len(now))
 		for p := range now {
@@ -274,6 +282,9 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			found = true
 			if came.Arrival <= o.Since {
 				continue
+			}
+			if !script {
+				l.date(came.dated(), came.readName(path).In(s.Loc))
 			}
 			own := failure(came.Run, came.Notes)
 			if how := cmp.Or(own, failed[m.SHA256]); how != "" && !script {
@@ -317,12 +328,13 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			e := Entry{Name: o}
 			for _, a := range all {
 				if a.sums[rowsPath(o)] != "" && !a.void {
-					e.Arrival, e.Taken, e.By, e.Notes = a.Arrival, a.Taken.In(s.Loc), a.By, a.Notes
+					e.Arrival, e.Taken, e.TakenFrom, e.By, e.Notes = a.Arrival, a.Taken.In(s.Loc), a.dated(), a.By, a.Notes
 				}
 			}
 			if e.Arrival <= since {
 				continue
 			}
+			l.date(e.TakenFrom, e.Taken)
 			if list {
 				l.List = append(l.List, e)
 				continue
@@ -391,7 +403,7 @@ func firstWith(all []*arrival, path, sum string) (failed *arrival) {
 }
 
 func (s *Source) entry(a *arrival, path, sum string) Entry {
-	e := Entry{Name: path, Arrival: a.Arrival, Taken: a.Taken.In(s.Loc), By: a.By, Notes: a.Notes, Run: a.Run}
+	e := Entry{Name: path, Arrival: a.Arrival, Taken: a.readName(path).In(s.Loc), TakenFrom: a.dated(), By: a.By, Notes: a.Notes, Run: a.Run}
 	for _, m := range a.Set {
 		if m.Path == path {
 			e.Ref, e.Bytes, e.Modified, e.Origin, e.Downloaded = reference(s.Name, path, m.SHA256), m.Bytes, s.local(m.Modified), m.Origin, m.Loaded

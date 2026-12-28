@@ -143,10 +143,10 @@ func (x Seen) String() string {
 func (s *Source) once(name string, came []*arrival) (d Diff, err error) {
 	x := Seen{Times: len(came)}
 	for _, a := range came {
-		if t := a.Taken.In(s.Loc); x.First.IsZero() || t.Before(x.First) {
+		if t := a.readName(name).In(s.Loc); x.First.IsZero() || t.Before(x.First) {
 			x.First = t
 		}
-		if t := a.Taken.In(s.Loc); t.After(x.Last) {
+		if t := a.readName(name).In(s.Loc); t.After(x.Last) {
 			x.Last = t
 		}
 	}
@@ -168,6 +168,7 @@ func (h *Home) diffFile(s *Source, all []*arrival, path string) (d Diff, err err
 				c.Set, has[&c] = append(c.Set, m), true
 			}
 		}
+		c.Taken = a.readName(path)
 		only[i], at[number(a.Arrival)] = &c, &c
 	}
 	now, ok := s.current(only)[path]

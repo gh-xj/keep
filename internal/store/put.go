@@ -64,51 +64,60 @@ const nothingStored = "Nothing was stored."
 
 // gather lists the files behind the arguments. A folder handed to a rows source stands for its
 // contents; a files source keeps the folder's own name, so two folders cannot run into each other.
-func (s *Source) gather(paths []string, named bool) (out []input, folders []string, err error) {
-	seen := map[string]bool{}
+func (s *Source) gather(paths []string, named bool) (out []input, folders, twice []string, err error) {
+	seen := map[string]int{} // name -> its place in out
 	add := func(from, name string) error {
 		name = slash(name)
 		if s.Kind == Rows && !named && !strings.HasSuffix(name, rowsExt) {
 			return fmt.Errorf("%s: a rows source takes <object>.jsonl files only. %s", from, nothingStored)
 		}
-		if seen[name] {
-			return fmt.Errorf("%s: two files would be called %s. %s", from, name, nothingStored)
+		if n, ok := seen[name]; ok {
+			if !sameBytes(out[n].from, from) {
+				return fmt.Errorf("%s: two files would be called %s. %s", from, name, nothingStored)
+			}
+			if ran, _ := ranThere(from, nil); ran != nil {
+				out[n].from = from // the one of which it is known that a command printed it
+			}
+			twice = append(twice, name)
+			return nil
 		}
-		seen[name] = true
+		seen[name] = len(out)
 		out = append(out, input{from: from, path: name})
 		return nil
 	}
 	own, err := filepath.EvalSymlinks(s.Folder)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, p := range paths {
 		abs, err := filepath.Abs(p)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		real, err := filepath.EvalSymlinks(abs)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%s: %w. %s", p, errors.Unwrap(err), nothingStored)
+			return nil, nil, nil, fmt.Errorf("%s: %w. %s", p, errors.Unwrap(err), nothingStored)
 		}
 		if real == own || strings.HasPrefix(real, own+"/") || strings.HasPrefix(own, real+"/") {
-			return nil, nil, fmt.Errorf("%s: that is where keep stores this source. %s", p, nothingStored)
+			return nil, nil, nil, fmt.Errorf("%s: that is where keep stores this source. %s", p, nothingStored)
 		}
 		info, err := os.Stat(real)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if filepath.Base(abs) == ".DS_Store" {
 			continue
 		}
 		if info.Mode().IsRegular() {
 			if err := add(real, filepath.Base(abs)); err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			continue
 		}
 		if s.Kind == Files {
-			folders = append(folders, slash(filepath.Base(abs)))
+			if f := slash(filepath.Base(abs)); !slices.Contains(folders, f) {
+				folders = append(folders, f)
+			}
 		}
 		err = filepath.WalkDir(real, func(f string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -130,10 +139,17 @@ func (s *Source) gather(paths []string, named bool) (out []input, folders []stri
 			return add(f, rel)
 		})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
-	return out, folders, nil
+	return out, folders, twice, nil
+}
+
+// sameBytes says that two files have the same bytes; one that cannot be read is not the same as anything.
+func sameBytes(a, b string) bool {
+	x, err := hashFile(a)
+	y, err2 := hashFile(b)
+	return err == nil && err2 == nil && x == y
 }
 
 // Copied is called when a file was read to its end, before it is looked at again; a test can change it there.
@@ -230,8 +246,8 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 			return nil, ErrUsage{"--failed needs the name of the part"}
 		}
 	}
-	byFile := o.Taken != nil && *o.Taken == "file" // worked out when the files are known
-	if o.Taken != nil && !byFile {
+	ownTime := o.Taken != nil && *o.Taken == byFile // worked out when the files are known
+	if o.Taken != nil && !ownTime {
 		from, to, err := parseUnit(*o.Taken, s.Loc)
 		if err != nil {
 			return nil, ErrUsage{"--taken: " + err.Error()}
@@ -257,13 +273,17 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	in, folders, err := s.gather(slices.DeleteFunc(slices.Clone(o.Paths), func(p string) bool { return p == "-" }), o.Name != "")
+	in, folders, twice, err := s.gather(slices.DeleteFunc(slices.Clone(o.Paths), func(p string) bool { return p == "-" }), o.Name != "")
 	if err != nil {
 		return nil, err
 	}
 	for _, p := range piped {
-		if slices.ContainsFunc(in, func(i input) bool { return i.path == p.path }) {
-			return nil, fmt.Errorf("%s: two files would be called %s. %s", p, p.path, nothingStored)
+		if n := slices.IndexFunc(in, func(i input) bool { return i.path == p.path }); n >= 0 {
+			if !sameBytes(in[n].from, p.from) {
+				return nil, fmt.Errorf("%s: two files would be called %s. %s", p, p.path, nothingStored)
+			}
+			twice = append(twice, p.path)
+			continue
 		}
 		in = append(in, p)
 	}
@@ -275,18 +295,26 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 			return nil, err
 		}
 	}
-	if byFile { // the newest of them: by then all were there
-		var newest time.Time
+	var days []time.Time
+	if ownTime {
 		for _, i := range in {
-			if f, err := os.Stat(i.from); err == nil && !i.piped && f.ModTime().After(newest) {
-				newest = f.ModTime()
+			if i.piped {
+				return nil, ErrUsage{"--taken file is the time of the files handed over, and standard input has none. " + nothingStored}
+			}
+			if f, err := os.Stat(i.from); err == nil {
+				days = append(days, f.ModTime())
 			}
 		}
-		if newest.IsZero() {
+		if len(days) == 0 {
 			return nil, ErrUsage{"--taken file is the time of the files handed over, and there is none. " + nothingStored}
 		}
-		if newest.Before(now) {
-			taken = newest
+		from, to := slices.MinFunc(days, time.Time.Compare), slices.MaxFunc(days, time.Time.Compare)
+		if a, b := from.In(s.Loc).Format(time.DateOnly), to.In(s.Loc).Format(time.DateOnly); a != b && (s.Kind == Rows || o.Covers != "") {
+			return nil, ErrUsage{fmt.Sprintf("--taken file: these files are from %s to %s, and here one time stands for all that is handed over at once. Hand over those of each day by themselves. %s", a, b, nothingStored)}
+		}
+		days = []time.Time{from.In(s.Loc), to.In(s.Loc)}
+		if to.Before(now) { // the newest of them: by then all were there
+			taken = to
 		}
 	}
 	if from, _, _ := ParsePeriod(o.Covers, s.Loc); o.Covers != "" && from.After(taken) {
@@ -327,8 +355,8 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	for _, i := range in {
 		goes = append(goes, i.path)
 	}
-	if err := h.movedAway(s, goes); err != nil {
-		return nil, fmt.Errorf("%w. %s", err, nothingStored)
+	if err := h.mayGo(s, goes); err != nil {
+		return nil, err
 	}
 	if len(o.Paths) == 0 && len(o.Failed) > 0 {
 		o.Nothing = true // the whole message is that a part could not be read
@@ -371,6 +399,9 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	r := &Record{Nothing: said, Counts: counts, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers,
 		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared(), Looks: looks,
 		Format: 1, Yaml: s.yaml(), By: o.By, Program: h.Program, Notes: notes, Run: o.run.record(), dry: o.DryRun}
+	if ownTime {
+		r.TakenFrom, r.Days = byFile, days
+	}
 	if o.run != nil {
 		r.script = o.run.script
 	}
@@ -441,6 +472,11 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 			return nil, err
 		}
 	}
+	r.unsaid(s)
+	slices.Sort(twice)
+	for _, name := range slices.Compact(twice) {
+		r.Twice = append(r.Twice, path.Join(o.Under, name))
+	}
 	s.fill(r, all)
 	target := filepath.Join(s.arrivalsDir(), number(r.Arrival))
 	paths := []string{filepath.Join(target, "record.json")}
@@ -454,6 +490,18 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)
 	} else if n > 0 {
 		return nil, fmt.Errorf("git would hold %d files in plain text. %s. %s", n, s.outOfGit(), nothingStored)
+	}
+
+	var far []string // large files are in another folder, which can be in a repository of its own
+	for _, m := range r.Set {
+		if m.Outside && s.Outside() != "" {
+			far = append(far, filepath.Join(s.Outside(), "arrivals", filepath.FromSlash(m.At)))
+		}
+	}
+	if n, err := inPlainGit(s.Outside(), far); err != nil {
+		return nil, fmt.Errorf("%w. %s", err, nothingStored)
+	} else if n > 0 {
+		return nil, fmt.Errorf("git would hold %d large files in plain text. %s. %s", n, s.largeOutOfGit(), nothingStored)
 	}
 
 	if o.DryRun {
@@ -491,6 +539,9 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)
+	}
+	if s.project {
+		r.ToCommit = s.toCommit(r.Arrival)
 	}
 	return r, syncDir(s.arrivalsDir())
 }
@@ -531,6 +582,11 @@ func (s *Source) ahead(all []*arrival) int {
 		}
 	}
 	return 0
+}
+
+// largeOutOfGit says what to do when git would hold the large files.
+func (s *Source) largeOutOfGit() string {
+	return s.Outside() + " is in a git repository: ignore it there, or name a folder outside of one for the large files"
 }
 
 // outOfGit says what to do when git would hold what is kept in plain text.
@@ -723,6 +779,9 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 	small, clash := 0, 0
 	for i, m := range r.Set {
 		was, ok := now[m.Path]
+		if ok && r.read(m).Before(r.Taken) && r.read(m).Before(was.by.read(was.Member)) {
+			continue // an older version of this one
+		}
 		if i == 0 && r.Run != nil {
 			r.good = ok && s.sound(was.by)
 		}
@@ -797,6 +856,9 @@ func (s *Source) next(all []*arrival) (n int, previous string, err error) {
 			}
 		}
 	}
+	if top := s.tops(all)[s.own]; top >= n { // lost here, but another computer had seen it: its number is not given twice
+		n, previous = top+1, ""
+	}
 	if x := s.ahead(all); x > 0 {
 		return 0, "", fmt.Errorf("%s has a line for arrival %d, which does not exist yet; correct it first. %s", filepath.Base(s.yaml()), x, nothingStored)
 	}
@@ -807,4 +869,18 @@ func (s *Source) next(all []*arrival) (n int, previous string, err error) {
 type Unshown struct {
 	Path    string
 	Arrival int
+}
+
+// unsaid notes what later nobody can tell: where a file is from, and who stored it. A source with periods has both in its
+// declaration, and of what a command printed the command is kept.
+func (r *Record) unsaid(s *Source) {
+	if s.Every != "none" || len(r.Set) == 0 {
+		return
+	}
+	if r.Run == nil && r.Notes["from"] == "" && slices.ContainsFunc(r.Set, func(m Member) bool { return m.Notes["from"] == "" }) {
+		r.Unsaid = append(r.Unsaid, "from")
+	}
+	if r.By == "" {
+		r.Unsaid = append(r.Unsaid, "by")
+	}
 }

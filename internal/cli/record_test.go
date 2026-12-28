@@ -63,7 +63,7 @@ func TestANewerFormatIsNotGuessedAt(t *testing.T) {
 		{"latest", "work"}, {"latest", "work", "a.txt"}, {"latest", strings.TrimSpace(new2)},
 		{"diff", "work", "a.txt"}, {"ls", "work", "--arrivals"}, {"latest", "work", "--gone"},
 		{"put", "work", w.write("in/c.txt", "third\n")}, {"put", "work", "--dry-run", w.p("in/c.txt")},
-		{"run", "work", "--name", "d.txt", "--", "touch", ran},
+		{"add", "--source", "work", ".", "--name", "d.txt", "--", "touch", ran},
 	} {
 		out, e := w.keep(4, args...)
 		if out != "" || !strings.Contains(e, say) || strings.Count(e, "\nkeep: ") != 1 || strings.Count(e, "\n") != 2 {
@@ -205,7 +205,7 @@ func TestANameThatCannotBeCitedIsRefused(t *testing.T) {
 	} {
 		for _, args := range [][]string{
 			{"put", "work", f, "--name", name}, {"put", "work", f, "--under", name}, {"put", "work", f, "--dry-run", "--name", name},
-			{"run", "work", "--name", name, "--", "touch", ran},
+			{"add", "--source", "work", ".", "--name", name, "--", "touch", ran},
 		} {
 			var o, e strings.Builder
 			if code := Execute(args, &o, &e); code != 2 || o.Len() > 0 || !strings.Contains(e.String(), "--name") && !(args[3] == "--under" && strings.ContainsAny(name, "\n\r")) {
@@ -214,7 +214,7 @@ func TestANameThatCannotBeCitedIsRefused(t *testing.T) {
 		}
 	}
 	script := w.write("in/get sha256:x.sh", "touch "+ran+"\n")
-	w.keep(2, "run", "work", "--name", "ok.txt", "--", "sh", script)
+	w.keep(2, "add", "--source", "work", ".", "--name", "ok.txt", "--", "sh", script)
 	w.keep(2, "put", "work", w.write("in/dir/b sha256:1.txt", "b\n"))
 	if _, err := os.Stat(ran); err == nil {
 		t.Error("a command was run")

@@ -26,15 +26,22 @@ func (w *world) record(source, arrival string) (r store.Record) {
 	return r
 }
 
+// toRead takes the reference by which a failed command's output can be read out of what was said about it.
+func toRead(said string) string {
+	_, ref, _ := strings.Cut(said, "Read it: keep latest '")
+	ref, _, _ = strings.Cut(ref, "'")
+	return ref
+}
+
 func (w *world) sh(want int, source, name, script string) (stdout, stderr string) {
 	w.Helper()
-	return w.keep(want, "run", source, "--name", name, "--refs", "--", "sh", "-c", script)
+	return w.keep(want, "add", "--source", source, ".", "--name", name, "--", "sh", "-c", script)
 }
 
 func TestRunStoresWhatTheCommandSaid(t *testing.T) { // INV-30, INV-1
 	w := newWorld(t)
 	w.set("none")
-	out, _ := w.keep(0, "run", "bank", "--name", "a.txt", "--under", "q", "--refs", "--", "printf", `a\000b\r\n -x`)
+	out, _ := w.keep(0, "add", "--source", "bank", "q", "--name", "a.txt", "--", "printf", `a\000b\r\n -x`)
 	w.has(out, "keep:bank/q/a.txt sha256:")
 	got, _ := w.keep(0, "latest", "bank", "q/a.txt")
 	if got != "a\x00b\r\n -x" {
@@ -54,7 +61,7 @@ func TestRunStoresWhatTheCommandSaid(t *testing.T) { // INV-30, INV-1
 func TestRunGivesStandardInputOn(t *testing.T) { // INV-30
 	w := newWorld(t)
 	w.set("none")
-	c := program("run", "bank", "--name", "in.txt", "--", "cat")
+	c := program("add", "--source", "bank", ".", "--name", "in.txt", "--", "cat")
 	c.Stdin = strings.NewReader("from outside\n")
 	if b, err := c.CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, b)
@@ -66,15 +73,18 @@ func TestRunGivesStandardInputOn(t *testing.T) { // INV-30
 
 func TestRunThatFailsIsKeptAndSaid(t *testing.T) { // INV-30
 	w := newWorld(t)
-	w.set("31d")
-	run := func(want int, covers, script string) (string, string) {
+	w.set("none")
+	run := func(want int, script string) (string, string) {
 		t.Helper()
-		return w.keep(want, "run", "bank", "--name", "a.txt", "--covers", covers, "--refs", "--", "sh", "-c", script)
+		return w.keep(want, "add", "--source", "bank", ".", "--name", "a.txt", "--", "sh", "-c", script)
 	}
-	run(0, "2026-11", "echo the good and long answer of november")
-	out, errs := run(exitMarked, "2026-12-01..2026-12-20", "echo oops; exit 7")
+	run(0, "echo the good and long answer of november")
+	out, errs := run(exitMarked, "echo oops; exit 7")
+	if out != "" {
+		t.Fatalf("a line to cite a failed command by: %q", out)
+	}
 	w.has(errs, "THE COMMAND FAILED: exit 7")
-	ref := strings.TrimSpace(out[strings.Index(out, "keep:"):])
+	ref := toRead(errs)
 	if got, _ := w.keep(0, "latest", ref); got != "oops\n" {
 		t.Fatalf("by its reference: %q", got)
 	}
@@ -89,11 +99,16 @@ func TestRunThatFailsIsKeptAndSaid(t *testing.T) { // INV-30
 	}
 	w.keep(0, "check") // not red by itself
 
+	w.every("bank", "none", "31d")
+	w.keep(0, "put", "bank", "--covers", "2026-11", w.write("nov.txt", "november"))
+
 	w.clock("2027-03-01T20:00:00Z") // it was no look and fills no period
-	run(exitMarked, "2027-01", "echo no; exit 1")
+	w.every("bank", "31d", "none")
+	run(exitMarked, "echo no; exit 1")
+	w.every("bank", "none", "31d")
 	out, _ = w.keep(exitProblem, "check")
 	w.has(out, "nobody looked since 2026-12-26")
-	w.keep(0, "run", "bank", "--name", "feb.txt", "--covers", "2027-02", "--", "echo", "february")
+	w.keep(0, "put", "bank", "--covers", "2027-02", w.write("feb.txt", "february"))
 	out, _ = w.keep(exitProblem, "check")
 	w.has(out, "no data from 2026-12-01 to 2027-01-31") // what failed had both months
 }
@@ -117,10 +132,10 @@ func TestRunThatOnlyEverFailed(t *testing.T) { // INV-30: there is nothing bette
 
 func TestRunSmallerOrSilentIsNormal(t *testing.T) { // INV-30
 	w := newWorld(t)
-	w.set("31d")
-	w.keep(0, "run", "bank", "--name", "a", "--covers", "none", "--", "echo", "a long list of many things that are there today")
-	w.keep(0, "run", "bank", "--name", "a", "--covers", "none", "--", "echo")
-	w.keep(0, "run", "bank", "--name", "a", "--covers", "none", "--refs", "--", "true")
+	w.set("none")
+	w.keep(0, "add", "--source", "bank", ".", "--name", "a", "--", "echo", "a long list of many things that are there today")
+	w.keep(0, "add", "--source", "bank", ".", "--name", "a", "--", "echo")
+	w.keep(0, "add", "--source", "bank", ".", "--name", "a", "--", "true")
 	w.keep(0, "latest", "keep:bank/a sha256:e3b0c44298fc1c14")
 	if got, _ := w.keep(0, "latest", "bank", "a"); got != "" {
 		t.Fatalf("%q", got)
@@ -133,7 +148,7 @@ func TestRunTimeout(t *testing.T) { // INV-30: the whole group goes
 	w.set("none")
 	mark := w.p("late")
 	start := time.Now()
-	_, errs := w.keep(exitMarked, "run", "bank", "--name", "a", "--timeout", "300ms", "--", "sh", "-c", "echo begun; (sleep 2; touch "+mark+") & sleep 30")
+	_, errs := w.keep(exitMarked, "add", "--source", "bank", ".", "--name", "a", "--timeout", "300ms", "--", "sh", "-c", "echo begun; (sleep 2; touch "+mark+") & sleep 30")
 	w.has(errs, "timeout")
 	if time.Since(start) > 10*time.Second {
 		t.Fatal("it waited")
@@ -151,7 +166,7 @@ func TestRunThatCannotStart(t *testing.T) { // INV-30
 	w := newWorld(t)
 	w.set("none")
 	before := tree(t, w.p("root"))
-	w.keep(exitUnreached, "run", "bank", "--name", "a", "--", w.p("no-such-program"))
+	w.keep(exitUnreached, "add", "--source", "bank", ".", "--name", "a", "--", w.p("no-such-program"))
 	if len(tree(t, w.p("root"))) != len(before) {
 		t.Fatal("something was stored")
 	}
@@ -161,13 +176,14 @@ func TestRunRefusedBeforeItRuns(t *testing.T) { // INV-30
 	w := newWorld(t)
 	w.set("31d")
 	w.chat()
+	w.keep(0, "declare", "free", "--what", "w", "--who", "w", "--kind", "files", "--every", "none")
 	mark := w.p("ran")
 	for _, args := range [][]string{
-		{"run", "bank", "--name", "a", "--"},                        // no --covers
-		{"run", "bank", "--name", "../a", "--covers", "none", "--"}, // outside
-		{"run", "chat", "--name", "a", "--"},                        // rows
-		{"run", "bank", "--name", "a", "--covers", "none", "--timeout", "0s", "--"},
-		{"run", "bank", "--name", "a", "--covers", "none", "--note", "token=x", "--"},
+		{"add", "--source", "bank", ".", "--name", "a", "--"},    // needs a period
+		{"add", "--source", "free", ".", "--name", "../a", "--"}, // outside
+		{"add", "--source", "chat", ".", "--name", "a", "--"},    // rows
+		{"add", "--source", "free", ".", "--name", "a", "--timeout", "0s", "--"},
+		{"add", "--source", "free", ".", "--name", "a", "--note", "token=x", "--"},
 	} {
 		w.keep(exitUsage, append(args, "touch", mark)...)
 	}
@@ -196,7 +212,7 @@ func TestRunLoginOnTheCommandLine(t *testing.T) { // INV-30, INV-17
 		{`curl -d "{\"password\":\"` + v + `\"}"`}, {`{"password":"my long pass phrase"}`}, {"Authorization: ApiKey " + v},
 		{"https://tok_" + v + "abcdef@example.org/x"}, {"-ualice:" + v}, {"--proxy-user", "alice:" + v}, {"--user=alice:" + v}, {"http", "-a", "alice:" + v},
 	} {
-		out, errs := w.keep(exitProblem, append([]string{"run", "bank", "--name", "a", "--", "touch", mark}, args...)...)
+		out, errs := w.keep(exitProblem, append([]string{"add", "--source", "bank", ".", "--name", "a", "--", "touch", mark}, args...)...)
 		w.has(errs, "nothing was run")
 		if strings.Contains(out+errs, v) {
 			t.Fatalf("the value was printed for %q", args)
@@ -212,19 +228,19 @@ func TestRunLoginOnTheCommandLine(t *testing.T) { // INV-30, INV-17
 		{"sh", "-c", "TOKEN=$(security find-generic-password -w x) curl y"}, {"-H", "Authorization: Bearer $(cat file of mine)"}, {"-u", "postgres:postgres"},
 		{"-u", "https://example.org/long/path"}, {"rsync", "-a", "host:backups-of-2026"}, {"ssh://git@example.org/x"},
 	} {
-		w.keep(0, append([]string{"run", "bank", "--name", "a", "--", "true"}, args...)...)
+		w.keep(0, append([]string{"add", "--source", "bank", ".", "--name", "a", "--", "true"}, args...)...)
 	}
 }
 
 func TestWhatAFailedCommandPrintedIsCalledThat(t *testing.T) { // INV-30: whoever cites, reads or lists it is told
 	w := newWorld(t)
 	w.set("none")
-	out, e := w.sh(exitMarked, "bank", "a", "echo half; exit 7")
-	ref := strings.TrimSpace(out[strings.Index(out, "keep:"):])
+	_, e := w.sh(exitMarked, "bank", "a", "echo half; exit 7")
+	ref := toRead(e)
 	w.has(e, "exit 7")
 	w.has(e, "arrival 1")
 	w.has(e, "keep latest '"+ref+"'")
-	_, e = w.keep(exitMarked, "run", "bank", "--name", "a", "--", "sh", "-c", "echo half; exit 7") // also without --refs
+	_, e = w.keep(exitMarked, "add", "--source", "bank", ".", "--name", "a", "--", "sh", "-c", "echo half; exit 7") // also without --refs
 	w.has(e, "keep latest 'keep:")
 	_, e = w.keep(0, "latest", ref)
 	w.has(e, "a command that failed: exit 7")
@@ -266,7 +282,7 @@ func TestRunIsNotRunForNothing(t *testing.T) { // INV-30: what would be refused 
 	w := newWorld(t)
 	w.set("none")
 	w.edit("bank", "void:\n  - {arrival: 9, why: x}\n")
-	_, e := w.keep(exitProblem, "run", "bank", "--name", "a", "--", "touch", w.p("ran"))
+	_, e := w.keep(exitProblem, "add", "--source", "bank", ".", "--name", "a", "--", "touch", w.p("ran"))
 	w.has(e, "Nothing was run")
 	if _, err := os.Stat(w.p("ran")); err == nil {
 		t.Fatal("it ran")
@@ -276,7 +292,7 @@ func TestRunIsNotRunForNothing(t *testing.T) { // INV-30: what would be refused 
 func TestRunListedWithoutItsCommandLine(t *testing.T) { // INV-15
 	w := newWorld(t)
 	w.set("none")
-	w.keep(0, "run", "bank", "--name", "x", "--", "echo", "/etc/SECRET.pdf")
+	w.keep(0, "add", "--source", "bank", ".", "--name", "x", "--", "echo", "/etc/SECRET.pdf")
 	out, _ := w.keep(0, "ls", "bank", "--arrivals", "--json")
 	w.has(out, `"exit":0`)
 	if strings.Contains(out, "SECRET") {
@@ -290,7 +306,7 @@ func TestRunListedWithoutItsCommandLine(t *testing.T) { // INV-15
 func TestRunToldToStop(t *testing.T) { // INV-30: half an answer from a command that ends politely
 	w := newWorld(t)
 	w.set("none")
-	c := program("run", "bank", "--name", "a", "--", "sh", "-c", "trap 'exit 0' TERM; echo half; touch "+w.p("up")+"; while :; do sleep 0.05; done")
+	c := program("add", "--source", "bank", ".", "--name", "a", "--", "sh", "-c", "trap 'exit 0' TERM; echo half; touch "+w.p("up")+"; while :; do sleep 0.05; done")
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -331,8 +347,8 @@ func TestRunWithoutAnAnswer(t *testing.T) { // INV-30: exit 0, no output, and so
 		t.Fatal("nothing to take out")
 	}
 	w.keep(0, "declare", "old", "--what", "w", "--who", "w", "--kind", "files", "--every", "none")
-	w.keep(0, "run", "old", "--name", "q.csv", "--", "echo", "good")
-	w.keep(exitMarked, "run", "old", "--name", "q.csv", "--", "sh", "-c", "echo no >&2")
+	w.keep(0, "add", "--source", "old", ".", "--name", "q.csv", "--", "echo", "good")
+	w.keep(exitMarked, "add", "--source", "old", ".", "--name", "q.csv", "--", "sh", "-c", "echo no >&2")
 	p = w.p("root/old/arrivals/000002/record.json")
 	b, _ = os.ReadFile(p)
 	_ = os.Chmod(p, 0o600)
@@ -346,11 +362,11 @@ func TestRunWithoutAnAnswer(t *testing.T) { // INV-30: exit 0, no output, and so
 	_ = os.WriteFile(last, []byte("2 "+hex.EncodeToString(h[:])+"\n"), 0o600)
 	w.want(first(w.keep(0, "latest", "old", "q.csv")), "good\n")
 
-	w.keep(0, "run", "bank", "--name", "blank", "--", "sh", "-c", "echo >&2")
+	w.keep(0, "add", "--source", "bank", ".", "--name", "blank", "--", "sh", "-c", "echo >&2")
 	if out, _ := w.keep(0, "ls", "bank", "--arrivals"); strings.Count(out, "failed") != 2 {
 		t.Fatalf("called failed later, and not at once: %s", out)
 	}
-	_, e := w.keep(0, "run", "bank", "--name", "quiet", "--", "true") // nothing at all: a success, and said
+	_, e := w.keep(0, "add", "--source", "bank", ".", "--name", "quiet", "--", "true") // nothing at all: a success, and said
 	w.has(e, "it printed nothing at all")
 }
 
@@ -358,44 +374,47 @@ func TestRunSaysHowMuchItPrinted(t *testing.T) { // INV-30
 	w := newWorld(t)
 	w.set("none")
 	secret := "s3cr3t" + "value99"
-	out, e := w.keep(0, "run", "bank", "--name", "q", "--", "sh", "-c", "echo header; printf 'cannot find it\\nsecond\\nthird\\nfourth\\n' >&2")
-	w.has(out, "1 line, 7 bytes")
+	out, e := w.keep(0, "add", "--source", "bank", ".", "--name", "q", "--", "sh", "-c", "echo header; printf 'cannot find it\\nsecond\\nthird\\nfourth\\n' >&2")
+	if strings.Count(out, "\n") != 2 || !strings.HasPrefix(out, "keep:bank/q ") {
+		t.Fatal(out)
+	}
+	w.has(e, "1 line, 7 bytes")
 	w.has(e, "standard error: cannot find it")
 	w.has(e, "third")
 	if strings.Contains(e, "fourth") {
 		t.Fatal(e)
 	}
 	f := w.write("s.sh", "echo ok; echo 'mys"+"ql -p"+secret+" failed' >&2") // a shape that the door for files does not know
-	_, e = w.keep(0, "run", "bank", "--name", "r", "--", "sh", "-c", `. "$0"`, f)
+	_, e = w.keep(0, "add", "--source", "bank", ".", "--name", "r", "--", "sh", "-c", `. "$0"`, f)
 	if strings.Contains(e, secret) {
 		t.Fatal("a login was printed")
 	}
-	w.has(first(w.keep(0, "run", "bank", "--name", "j", "--json", "--", "printf", "a\\nb")), `"output":{"bytes":3,"lines":2}`)
+	w.has(first(w.keep(0, "add", "--source", "bank", ".", "--name", "j", "--json", "--", "printf", "a\\nb")), `"output":{"bytes":3,"lines":2}`)
 }
 
 func TestRunGivesNoLineForNothing(t *testing.T) { // INV-30: an empty file is no evidence to copy
 	w := newWorld(t)
 	w.set("none")
-	out, _ := w.sh(exitMarked, "bank", "a", "echo why >&2; exit 2")
-	if strings.Count(out, "keep:") != 1 || !strings.Contains(out, "keep:bank/a.stderr ") {
-		t.Fatal(out)
+	out, e := w.sh(exitMarked, "bank", "a", "echo why >&2; exit 2")
+	if out != "" || !strings.HasPrefix(toRead(e), "keep:bank/a.stderr ") {
+		t.Fatal(out, e)
 	}
 	out, _ = w.sh(0, "bank", "b", "true")
 	if strings.Contains(out, "keep:") {
 		t.Fatal(out)
 	}
-	out, _ = w.keep(exitMarked, "run", "bank", "--name", "c", "--json", "--refs", "--", "sh", "-c", "echo why >&2; exit 2")
+	out, _ = w.keep(exitMarked, "add", "--source", "bank", ".", "--name", "c", "--json", "--", "sh", "-c", "echo why >&2; exit 2")
 	if strings.Contains(out, "keep:bank/c ") {
 		t.Fatal(out)
 	}
-	_, e := w.keep(0, "latest", "bank", "--refs")
+	_, e = w.keep(0, "latest", "bank", "--refs")
 	w.has(e, "printed by a command that failed (exit 2): a.stderr")
 }
 
 func TestRunWritesDownWhere(t *testing.T) { // INV-30: a relative path means something only from there
 	w := newWorld(t)
 	w.set("none")
-	w.keep(0, "run", "bank", "--name", "a", "--", "echo", "x")
+	w.keep(0, "add", "--source", "bank", ".", "--name", "a", "--", "echo", "x")
 	here, _ := os.Getwd()
 	if r := w.record("bank", "000001"); r.Run.Cwd != here {
 		t.Fatalf("%q", r.Run.Cwd)
@@ -424,7 +443,7 @@ func TestRunIsCitedByItsOwnName(t *testing.T) { // INV-30, INV-20
 	w := newWorld(t)
 	w.set("none")
 	w.keep(0, "put", "bank", "--under", "old", w.write("in/x.txt", "same\n"))
-	out, _ := w.keep(0, "run", "bank", "--under", "new", "--name", "y.txt", "--refs", "--", "echo", "same")
+	out, _ := w.keep(0, "add", "--source", "bank", "new", "--name", "y.txt", "--", "echo", "same")
 	w.has(out, "keep:bank/new/y.txt sha256:")
 	w.keep(0, "latest", strings.TrimSpace(out[strings.Index(out, "keep:"):]))
 	w.has(first(w.keep(0, "put", "bank", "--under", "third", "--refs", w.p("in/x.txt"))), "keep:bank/third/x.txt ")
@@ -433,8 +452,8 @@ func TestRunIsCitedByItsOwnName(t *testing.T) { // INV-30, INV-20
 func TestRunHasNoDryRun(t *testing.T) { // INV-30
 	w := newWorld(t)
 	w.set("none")
-	_, e := w.keep(exitUsage, "run", "bank", "--name", "a", "--dry-run", "--", "touch", w.p("ran"))
-	w.has(e, "run has no --dry-run")
+	_, e := w.keep(exitUsage, "add", "--source", "bank", ".", "--name", "a", "--dry-run", "--", "touch", w.p("ran"))
+	w.has(e, "--dry-run is for files")
 	if _, err := os.Stat(w.p("ran")); err == nil {
 		t.Fatal("it ran")
 	}
@@ -453,7 +472,7 @@ func TestRunMoreShapesOfALogin(t *testing.T) { // INV-30, INV-17: as common tool
 		{"-H", "Authorization: Bot " + v}, {"-H", "Authorization: OAuth " + v},
 		{"--password", "hunter(" + v}, {"password=Ab.cd(" + v},
 	} {
-		_, e := w.keep(exitProblem, append([]string{"run", "bank", "--name", "a", "--", "touch", mark}, args...)...)
+		_, e := w.keep(exitProblem, append([]string{"add", "--source", "bank", ".", "--name", "a", "--", "touch", mark}, args...)...)
 		w.has(e, "nothing was run")
 		if strings.Contains(e, v) {
 			t.Fatalf("the value was printed for %q", args)
@@ -471,6 +490,6 @@ func TestRunMoreShapesOfALogin(t *testing.T) { // INV-30, INV-17: as common tool
 		{"jq", "{user_password: .settings.pw}"}, {"bash", "-c", "PGPASSWORD=$db_pass2; psql"}, {"docker", "compose", "-p", "myproject-1", "up", "login"},
 		{"curl", "-u", "me@example.org2026:"}, {"--token-file", "tokens2026.txt"}, {"-H", "Authorization: Bearer $GITHUB_TOKEN"}, {"grep", "-c", "token expires_at 2026"},
 	} {
-		w.keep(0, append([]string{"run", "bank", "--name", "a", "--", "true"}, args...)...)
+		w.keep(0, append([]string{"add", "--source", "bank", ".", "--name", "a", "--", "true"}, args...)...)
 	}
 }

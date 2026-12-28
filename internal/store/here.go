@@ -56,15 +56,23 @@ func (h *Home) nearest() (*Source, error) {
 	if err != nil {
 		return nil, nil // that folder is gone
 	}
+	var unsure error // there may be a nearer one, in a main checkout that nobody can find
 	for d := at; ; d = filepath.Dir(d) {
 		folder := filepath.Join(d, projectFolder)
-		keep, err := lasting(folder)
-		if _, none := os.Stat(declarationOf(folder)); err != nil && notThere(none) {
+		keep, err := h.lasting(folder)
+		var no noKeep
+		if _, none := os.Stat(declarationOf(folder)); errors.As(err, &no) && notThere(none) {
+			if !no.sure && unsure == nil {
+				unsure = fmt.Errorf("%s: %w", folder, err)
+			}
 			err = none
 		}
 		var s *Source
 		if err == nil {
 			s, err = readSource(keep)
+		}
+		if err == nil && unsure != nil {
+			return nil, unsure
 		}
 		if err == nil {
 			return s, nil
@@ -87,35 +95,35 @@ type Goes struct {
 }
 
 // owned is a folder that begins with the name of whose task it is: ledger/W-0137, ledger:W-0137/page.
-var owned = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*)[:/]([A-Z][A-Z0-9]{0,9}-[0-9]+(?:/.*)?)$`)
+var owned = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*)[:/]([A-Z][A-Z0-9]{0,9}-[0-9]+(?:[-_/].*)?)$`)
 
-// spoken is a name, a colon, and any folder.
-var spoken = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*):(.*)$`)
-
-// whose gives the project that a folder names, and the folder in it. Before a task that is any name; before another folder it is
-// one of a project, or any before a colon.
-func (h *Here) whose(under string) (project, rest string) {
-	m := owned.FindStringSubmatch(under)
-	if m == nil {
-		m = spoken.FindStringSubmatch(under)
+// whose gives the project that a folder names, and the folder in it; task says that a task stands there. Whatever stands before
+// a colon is a name, before a slash it is one when a task follows or when there is such a project. People write Health:W-0009
+// and health: lab too, so capitals and spaces around the name do not matter.
+func (h *Here) whose(under string) (project, rest string, task bool) {
+	name, rest, colon := strings.Cut(under, ":")
+	if colon = colon && !strings.Contains(name, "/"); !colon {
+		if name, rest, _ = strings.Cut(under, "/"); numbered.MatchString(name) {
+			return "", "", false
+		}
 	}
-	if first, in, ok := strings.Cut(under, "/"); m == nil && ok && slices.Contains(h.names(), first) {
-		m = []string{"", first, in}
+	name, rest = strings.ToLower(strings.TrimSpace(name)), strings.Trim(strings.TrimSpace(rest), "/")
+	task = owned.MatchString(name + ":" + rest)
+	if name == "" || name == failedFolder || !colon && !task && (rest == "" || !slices.Contains(h.names(), name)) {
+		return "", "", false
 	}
-	if m == nil || m[1] == failedFolder {
-		return "", ""
-	}
-	return m[1], strings.Trim(m[2], "/")
+	return name, rest, task
 }
 
 // numbered is a task without saying whose. Every project counts its own from 1, and people work on one while they stand in
 // another, so nothing about the current folder shows whose it is.
-var numbered = regexp.MustCompile(`^(?:[A-Z][A-Z0-9]{0,9}-[0-9]+)(?:/|$)`)
+// Small letters count when it is one, as in w-0137: notes-2026 is a name.
+var numbered = regexp.MustCompile(`^(?:[A-Z][A-Z0-9]{0,9}|[a-z])-[0-9]+(?:[-_/]|$)`)
 
 // Whose says that --under names a project by itself, or a task of which that has to be asked, so that no source is missing.
 func (h *Here) Whose(under string) bool {
 	under = path.Clean(under)
-	if whose, _ := h.whose(under); whose != "" {
+	if whose, _, _ := h.whose(under); whose != "" {
 		return true
 	}
 	return numbered.MatchString(strings.TrimPrefix(under, failedFolder+"/")) && len(h.names()) > 0
@@ -149,13 +157,13 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 	if under != "" {
 		under = path.Clean(under)
 	}
-	whose, rest := h.whose(under)
+	whose, rest, task := h.whose(under)
 	if source != "" {
 		s, err := h.home.Open(source)
 		if err != nil {
 			return Goes{}, err
 		}
-		if !owned.MatchString(under) && whose != source && (!strings.Contains(under, ":") || !slices.Contains(h.names(), whose)) {
+		if !task && whose != source && (!strings.Contains(under, ":") || !slices.Contains(h.names(), whose)) {
 			whose = "" // a folder like any other
 		}
 		switch {
@@ -169,7 +177,9 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 					return x.takes(rest, fmt.Sprintf("%s in %s has moved to the source %s", whose, source, x.Name))
 				}
 			}
-			under = whose + "/" + rest
+			if owned.MatchString(under) {
+				under = whose + "/" + rest
+			}
 		case s.project && whose == s.Name:
 			under = rest
 		case s.project && whose != "":
@@ -178,7 +188,7 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 		if s.project && under == "" && files {
 			return stop("which folder of %s? Say --under %s:TASK; --under . is no folder.%s", source, source, s.lastUsed())
 		}
-		if s.project {
+		if s.project || h.home.Adds && under != "" { // add says a new folder for every source
 			return s.takes(under, "")
 		}
 		return Goes{Source: source, Under: under}, nil
@@ -197,7 +207,7 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 		return stop("whose is %s? No project here is called %s. Known: %s.", under, whose, cmp.Or(strings.Join(h.names(), ", "), "none"))
 	}
 	if m := strings.TrimPrefix(under, failedFolder+"/"); numbered.MatchString(m) {
-		return stop("whose is %s? Every project has its own numbers, so say it whole: %s.", m, h.examples(m))
+		return Goes{}, h.whoseIs(m)
 	}
 	if h.s == nil {
 		return Goes{Under: under}, nil
@@ -205,7 +215,26 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 	if under == "" && files {
 		return stop("which folder? Say --under %s:TASK; --under . is no folder.%s", h.Source, h.s.lastUsed())
 	}
+	h.home.byPlace = h
 	return h.s.takes(under, "")
+}
+
+func (h *Here) whoseIs(task string) error {
+	return ErrUsage{fmt.Sprintf("whose is %s? Every project has its own numbers, so say it whole: %s. %s", task, h.examples(task), nothingStored)}
+}
+
+// mayGo refuses paths that would be in the wrong place: a task in a project that nobody named, by a name or a folder handed
+// over, and what has moved away.
+func (h *Home) mayGo(s *Source, paths []string) error {
+	for _, p := range paths {
+		if folder := path.Dir(strings.TrimPrefix(p, failedFolder+"/")); h.byPlace != nil && numbered.MatchString(folder) {
+			return h.byPlace.whoseIs(folder)
+		}
+	}
+	if err := h.movedAway(s, paths); err != nil {
+		return fmt.Errorf("%w. %s", err, nothingStored)
+	}
+	return nil
 }
 
 // takes says that something goes into this project, and when its folder is new there: a wrong number shows by that.
@@ -261,7 +290,10 @@ func (h *Here) names() (out []string) {
 func (h *Here) examples(under string) string {
 	has, more := []string{}, []string{}
 	for _, n := range h.names() {
-		text := "--under " + n + ":" + under
+		text := n + ":" + under
+		if !h.home.Adds {
+			text = "--under " + text
+		}
 		if n == h.Source {
 			text += " (here)"
 		}
@@ -277,10 +309,17 @@ func (h *Here) examples(under string) string {
 			more = append(more, text)
 		}
 	}
-	if out := append(has, more...); len(out) > 0 {
-		return strings.Join(out, ", ")
+	out := append(has, more...)
+	if len(out) == 0 {
+		out = []string{"--under PROJECT:" + under + " (no project is known here)"}
+		if h.home.Adds {
+			out[0] = strings.TrimPrefix(out[0], "--under ")
+		}
 	}
-	return "--under PROJECT:" + under + " (no project is known here)"
+	if h.home.Adds {
+		return "keep add " + strings.Join(out, ", ")
+	}
+	return strings.Join(out, ", ")
 }
 
 // lastUsed names the folders in which files are, not those above them.
@@ -298,8 +337,8 @@ func (s *Source) lastUsed() string {
 	return ""
 }
 
-// NoSource says what put or run should have been, where a name that is no source is most likely something else.
-func (h *Here) NoSource(err error, run bool) error {
+// NoSource says what put or add should have been, where a name that is no source is most likely something else.
+func (h *Here) NoSource(err error, add bool) error {
 	var none ErrUndeclared
 	if !errors.As(err, &none) {
 		return err
@@ -310,9 +349,9 @@ func (h *Here) NoSource(err error, run bool) error {
 	}
 	_, missing := os.Stat(none.Name)
 	switch {
-	case run && mine != "":
-		none.Instead = mine[1:] + " The command comes after --: keep run --under PROJECT:TASK -- COMMAND ARGS..."
-	case run:
+	case add && mine != "":
+		none.Instead = mine[1:] + " So leave out --source: keep add PROJECT:TASK FILE..."
+	case add:
 	case missing == nil:
 		none.Instead = "That is a file or a folder, and the source comes before it: keep put SOURCE " + ShellWord(none.Name) + "."
 	case !nameRule.MatchString(none.Name):
@@ -491,7 +530,11 @@ func (h *Home) movedAway(s *Source, paths []string) error {
 					if rest = path.Dir(rest); rest == "." {
 						rest = "TASK"
 					}
-					return fmt.Errorf("%s has moved to the source %s: say --under %s:%s", w, n, n, rest)
+					say := "--under "
+					if h.Adds {
+						say = "keep add "
+					}
+					return fmt.Errorf("%s has moved to the source %s: say %s%s:%s", w, n, say, n, rest)
 				}
 			}
 		}
