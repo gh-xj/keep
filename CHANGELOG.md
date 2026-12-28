@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.6 — 2026-12-27
+
+- `keep --version` of 0.5.5 says 0.5.4. This one says 0.5.6, and is otherwise the same as 0.5.5.
+
 ## 0.5.5 — 2026-12-27
 
 - `check --refs-in FOLDER`, with and without `--citing`, waited for ever when a hidden named pipe lay in the folder, such as the `.env` that 1Password makes; to open one also asks 1Password for what is in it.

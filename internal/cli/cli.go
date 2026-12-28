@@ -18,7 +18,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.5.4"
+var version = "0.5.6"
 
 const (
 	exitOK = iota
