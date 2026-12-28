@@ -581,33 +581,6 @@ func kindOf(file string) string {
 	return ".bin"
 }
 
-var plainWord = regexp.MustCompile(`^[\pL\pN_./-]{1,40}$`)
-
-// nameOfRun names what a command prints by the command. The same command in the same folder gives a new version, and another
-// one another name. What stands behind a switch can be a password, so only a file is named there.
-func nameOfRun(command []string) string {
-	words := []string{}
-	for i, w := range command {
-		if len(words) == 4 || !plainWord.MatchString(w) || strings.HasPrefix(w, "-") {
-			continue
-		}
-		if i > 0 && strings.HasPrefix(command[i-1], "-") {
-			if x, err := os.Stat(w); err != nil || x.IsDir() {
-				continue
-			}
-		}
-		if w = slug(path.Base(slash(w))); w != "" {
-			words = append(words, w)
-		}
-	}
-	if len(words) == 0 {
-		words = []string{"run"}
-	}
-	at, _ := os.Getwd()
-	name := []rune(strings.Join(words, "-"))
-	return string(name[:min(len(name), 60)]) + "-" + hash([]byte(strings.Join(append([]string{at}, command...), "\x00")))[:6] + ".txt"
-}
-
 // movedAway refuses what would go where a folder of this source was before it moved into a project, however it is written.
 func (h *Home) movedAway(s *Source, paths []string) error {
 	if s.project || s.Kind != Files || len(paths) == 0 {
@@ -724,6 +697,32 @@ func (f *Finder) MovedOn(r Ref) string {
 	return from.project
 }
 
+// Unsure says that a newer version of what is cited by an old name may be in a project that cannot be read, or not whole, or gives "".
+func (f *Finder) Unsure(r Ref) (project, note string) {
+	for _, w := range f.wases() {
+		if w.project == r.Source {
+			continue
+		}
+		if w.unread { // most likely a folder with the name of the project
+			if strings.HasPrefix(r.Name, w.project+"/") {
+				return w.project, fmt.Sprintf("the project %s cannot be read now, and %s/%s may have moved there", w.project, r.Source, w.project)
+			}
+			continue
+		}
+		if !strings.HasPrefix(r.Source+"/"+r.Name, w.folder+"/") {
+			continue
+		}
+		if s, err := f.shelf(w.project); err != nil || !s.whole {
+			return w.project, notWhole(w)
+		}
+	}
+	return "", ""
+}
+
+func notWhole(w wentInto) string {
+	return fmt.Sprintf("the project %s, where %s has moved, could not be read whole, so something newer may be there", w.project, w.folder)
+}
+
 // MovedTo finds what somebody asks for as SOURCE/NAME in the project it moved into, for when that source is not there any more.
 func (f *Finder) MovedTo(old string) (project, name string) {
 	for _, w := range f.wases() {
@@ -782,7 +781,7 @@ func (f *Finder) beside(source, asked string, now map[string]kept) (note string)
 			continue
 		}
 		if err != nil || !s.whole {
-			note = joined(note, fmt.Sprintf("the project %s, where %s has moved, could not be read whole, so something newer may be there", w.project, w.folder))
+			note = joined(note, notWhole(w))
 		}
 		if err != nil {
 			continue

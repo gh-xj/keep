@@ -21,6 +21,11 @@ func (c *diffCmd) Run(g *cli) error {
 		a, ok := store.ParseRef(strings.TrimSpace(c.Source))
 		b, ok2 := store.ParseRef(strings.TrimSpace(c.Name))
 		if !ok || !ok2 {
+			for _, x := range []string{c.Source, c.Name} {
+				if text := g.home.Finder().Short(x); text != "" {
+					return store.ErrUsage{Text: text}
+				}
+			}
 			return store.ErrUsage{Text: "diff takes two references, each in quotes, such as 'keep:bank/a.pdf sha256:0123456789abcdef'; or SOURCE NAME"}
 		}
 		d, err = g.home.DiffRefs(a, b)

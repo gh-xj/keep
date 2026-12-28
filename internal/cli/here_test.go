@@ -241,7 +241,7 @@ func TestWhatHasNoNameGetsOne(t *testing.T) { // INV-33
 		return strings.Fields(out)[0]
 	}
 	a, b, c := run("echo", "c", "d"), run("echo", "c", "d"), run("echo", "-n", "c", "d")
-	if a != b || a == c || !regexp.MustCompile(`^keep:work/echo-c-d-[0-9a-f]{6}\.txt$`).MatchString(a) {
+	if a != b || a == c || !regexp.MustCompile(`^keep:work/echo-[0-9a-f]{6}\.txt$`).MatchString(a) {
 		t.Error(a, b, c)
 	}
 }

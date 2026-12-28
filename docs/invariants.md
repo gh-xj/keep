@@ -214,12 +214,13 @@ gives the source only when no number is said. `closed` refuses everything. `put`
 `.keep`, and no original lies in a linked git work tree: its main checkout has the `.keep`, or nothing
 is stored. A project before a colon beside another source is refused. After `was`, old commands and old citations go on working, and
 say when the project has another version. A name is made only for what has
-none: standard input and the output of a command. A name that is no source and is most likely a file,
+none: standard input and the output of a command. The same command in the same folder keeps the name it has there, and only
+the program, the script, files that are there and the host of an address go into it, since names go into git. A name that is no source and is most likely a file,
 or a command, is answered with the line to write, not with how to declare it.
 *Test:* from inside a project, another, a closed one and none: a whole task, a number alone (also
 under `failed/`), no `--under`; a source named; a folder that moved, on a computer with and without the
 old source; linked work trees, a submodule, a bare repository; long addresses that differ at their end;
-the same command twice, and one switch more; old files with `--taken file`.
+the same command twice, one switch more, and one stored under the name of an older keep; two whose short hash is the same; a word searched for, a long number and a plain argument, which are in no name and no `SHA256SUMS`; old files with `--taken file`.
 
 **INV-34  Two computers may store at once, and what one is missing blocks nothing.** In the `.keep` of
 a project no two computers write one file but `config.yaml`, `.gitignore` and `README.md`. After a

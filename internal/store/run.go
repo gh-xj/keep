@@ -387,11 +387,14 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 	}
 	said := &Said{}
 	if said.Lines, said.Bytes, said.Blank, err = count(out); err == nil {
-		said.Stderr, said.Quiet, err = firstLines(errOut)
+		if said.Stderr, said.Quiet, err = firstLines(errOut); err == nil {
+			said.Errors, _, _, err = count(errOut)
+		}
 	}
 	if err == nil {
 		c.NotSaid, said.Found, err = notIn(out, o.MustSay)
 		said.Zero = len(o.MustSay) == 0 && said.Bytes <= 4096 && onlyZero(out)
+		said.Header = len(o.MustSay) == 0 && said.Lines == 1 && said.Bytes <= 4096 && onlyHeader(out)
 	}
 	if err != nil {
 		return nil, lost(fmt.Errorf("its output cannot be read: %w.", err))
@@ -440,7 +443,8 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 	if s.Kind == Rows {
 		return "", ErrUsage{"add is for files; a rows source takes <object>.jsonl files, with put"}
 	}
-	if o.Name == "" && len(o.Command) > 0 {
+	made := o.Name == "" && len(o.Command) > 0
+	if made {
 		o.Name = nameOfRun(o.Command)
 	}
 	name, ok := inside(o.Name)
@@ -485,6 +489,9 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 	}
 	if _, _, err := s.next(all); err != nil {
 		return "", fmt.Errorf("%w Nothing was run", err)
+	}
+	if made {
+		name = sameRun(all, under, name, o.Command)
 	}
 	full := path.Join(under, name)
 	if s.project {
@@ -790,11 +797,13 @@ func isWordByte(b byte) bool {
 // Said is what whoever ran a command is told at once about what it printed.
 type Said struct {
 	Zero   bool // it printed only 0, and nobody said what else had to be there
+	Header bool // it printed one row of names, as of a table, and nothing below it; and nobody said what had to be there
 	Lines  int
 	Bytes  int64
 	Blank  bool     // nothing on standard output but blanks
 	Quiet  bool     // the same for standard error
 	Stderr []string // its first lines
+	Errors int      // how many it has
 	Found  []string // for each text that had to be there, the line that has it
 	Read   string   // the reference by which to read what it printed, also when it is not one to cite
 	Before string   // the name, when a good version was there already
@@ -911,9 +920,30 @@ func onlyZero(file string) bool {
 	return err == nil && zeros.Match(b)
 }
 
+// byLine takes off the line break that a text begins or ends with: what is left has to stand at the beginning or the end of a line.
+// The first line of an output has no break before it, and the last one may have none behind it.
+func byLine(text []byte) (rest []byte, begins, ends bool) {
+	rest, begins = bytes.CutPrefix(text, []byte("\n"))
+	if rest, ends = bytes.CutSuffix(rest, []byte("\n")); len(rest) == 0 {
+		return text, false, false
+	}
+	return rest, begins, ends
+}
+
+var header = regexp.MustCompile(`^\x{feff}?` + field + `(?:(?:,` + field + `)+|(?:\t` + field + `)+)\s*$`)
+
+const field = `"?[\pL_][\pL\pN_ -]{0,40}"?` // a name of a column; not a number, a path or a sentence
+
+// onlyHeader is what a query prints as CSV or TSV that found nothing.
+func onlyHeader(file string) bool {
+	b, err := os.ReadFile(file)
+	return err == nil && header.Match(b)
+}
+
 // says gives the place of a text, or -1: that stands by itself where it begins or ends with a number: 0 rows is not in 10 rows, nor in 1.0 rows,
 // and rows: 1 is not in rows: 1,000. The same with letters: known is not in unknown. A place too near to an end of the block is left to the next one, which has it too.
 func says(b, text []byte, first, last bool) int {
+	text, begins, ends := byLine(text)
 	digit := func(i int) bool { return i >= 0 && i < len(b) && b[i] >= '0' && b[i] <= '9' }
 	for from := 0; ; {
 		at := bytes.Index(b[from:], text)
@@ -924,6 +954,9 @@ func says(b, text []byte, first, last bool) int {
 		from = at + 1
 		end := at + len(text)
 		if !first && at < before || !last && end+behind > len(b) {
+			continue
+		}
+		if begins && at > 0 && b[at-1] != '\n' || ends && end < len(b) && !bytes.HasPrefix(b[end:], []byte("\n")) && !bytes.HasPrefix(b[end:], []byte("\r\n")) {
 			continue
 		}
 		if inWordBefore(b[:at], text) || inWordBehind(text, b[end:]) {
@@ -979,9 +1012,10 @@ func notIn(file string, texts []string) (missing, lines []string, err error) {
 		}
 	}
 	for i, t := range texts {
+		text, _, _ := byLine([]byte(t))
 		if found[i] < 0 {
 			missing = append(missing, t)
-		} else if l := lineAt(f, found[i], len(t)); l != "" {
+		} else if l := lineAt(f, found[i], len(text)); l != "" {
 			lines = append(lines, fmt.Sprintf("%q is in the line: %s", shortened(t), l))
 		}
 	}

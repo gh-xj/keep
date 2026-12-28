@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,7 +25,8 @@ type textJSON struct {
 	Bare       []int     `json:"without_hash,omitempty"` // lines that name something without a hash
 	Refs       []refJSON `json:"refs"`
 	Error      string    `json:"error,omitempty"`
-	Quotes     int       `json:"quotes"` // citation lines with a quotation, which is not compared
+	NotWhole   []string  `json:"projects_not_whole,omitempty"` // what is cited by an old name may be newer there
+	Quotes     int       `json:"quotes"`                       // citation lines with a quotation, which is not compared
 }
 
 type refJSON struct {
@@ -253,6 +255,7 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 	var bare []store.Ref
 	cites := map[string]bool{} // SOURCE/NAME up to the first blank
 	quotes := map[int]bool{}   // lines
+	unsure := map[string]int{} // note -> how many citations
 	for _, r := range found {
 		if r.Shown {
 			j.Examples++
@@ -290,6 +293,11 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 			err = errors.New("the hash is cut short or mistyped, so nothing can be verified; it takes 16 to 64 of 0-9 a-f")
 		} else {
 			err = f.Open(r, io.Discard)
+		}
+		if project, note := f.Unsure(r); note != "" {
+			if unsure[note]++; !slices.Contains(j.NotWhole, project) {
+				j.NotWhole = append(j.NotWhole, project)
+			}
 		}
 		switch {
 		case err != nil:
@@ -333,6 +341,11 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 			}
 		}
 		j.Refs = append(j.Refs, x)
+	}
+	for _, note := range slices.Sorted(maps.Keys(unsure)) {
+		if !quiet {
+			fmt.Fprintf(g.err, "%s: note: %s; citations by the old name: %d\n", name, note, unsure[note])
+		}
 	}
 	var hashes, again []int
 	for _, r := range bare {

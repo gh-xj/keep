@@ -1,6 +1,7 @@
 package store
 
 import (
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,8 +32,33 @@ func (s *Source) takeOut() string {
 	}) {
 		return ""
 	}
-	git, at := typed(top, folder)
-	return git + " rm -r -f -q --cached --" + at + " && " + s.addAll(top) // -f: also when the rules were added and then edited
+	// What is to stay is left out, and not taken out and added again: a list that is gone from the disk could not be added, nor
+	// one that a .gitignore of the project keeps out.
+	line, at := typed(top, folder)
+	line += " rm -r -f -q --cached --" + at // -f: also when the rules were added and then edited
+	lists, err := filepath.Rel(literal.Replace(top), filepath.Join(literal.Replace(folder), "arrivals", "*", "SHA256SUMS"))
+	below, err2 := filepath.Rel(top, folder)
+	if err != nil || err2 != nil {
+		return ""
+	}
+	line += " " + ShellWord(":(exclude,glob)"+lists)
+	for _, n := range []string{projectFile, ".gitignore", "README.md"} {
+		line += " " + ShellWord(":(exclude,literal)"+filepath.Join(below, n))
+	}
+	if _, err := gitSays(top, "check-ignore", "-q", "--no-index", "--", filepath.Join(folder, projectFile)); err == nil {
+		return line // the project ignores its .keep: git would add nothing, and say so by failing
+	}
+	if _, changed := gitLacks(folder, folder); slices.ContainsFunc(slices.Collect(maps.Keys(changed)), s.forGit) {
+		line += " && " + s.addAll(top)
+	}
+	return line
+}
+
+// forGit says that a file in the folder of a project is one of those that belong into git.
+func (s *Source) forGit(file string) bool {
+	rel, err := filepath.Rel(resolved(s.Folder), file)
+	list, _ := filepath.Match("arrivals/*/SHA256SUMS", rel)
+	return err == nil && (list || rel == projectFile || rel == ".gitignore" || rel == "README.md")
 }
 
 // stray gives a .gitignore below the one of the project, which comes before it, or "".

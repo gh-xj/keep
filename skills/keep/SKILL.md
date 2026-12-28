@@ -8,7 +8,7 @@ description: Use when a conclusion rests on something from outside (a web page, 
 A conclusion is worth what it rests on. `keep` holds that, and gives a line that opens it
 again. It knows nothing of tasks, trackers or reports; the folder and the line are yours.
 
-Needs `keep --version` 0.8.0 or later. `keep ls` shows the sources.
+Needs `keep --version` 0.9.0 or later. `keep ls` shows the sources.
 
 ## Store it when you have it: `add`
 
@@ -58,13 +58,13 @@ No source fits? Declare one, as below.
 
     keep add visa/fees --source notes --name hits.json -- sqlite3 -json fees.db 'select * from fee'
 
-It stores the output as `hits.json` (without `--name`: a name made from the command), what went to standard error, if anything, as `hits.json.stderr`, and with
+It stores the output as `hits.json` (without `--name`: a name made from the program or script, the files and the host of an address, never from its path, a word searched for or another argument, because names go into git; `--name` is there to say more), what went to standard error, if anything, as `hits.json.stderr`, and with
 them the command line and how it ended. A pipe cannot see an exit
 code that is not 0, or that nothing came but an error; this can. It cannot see a wrong question or an empty
 result: the answer says how many lines came and shows the start of standard error, so read the result once.
 
 - Say what the answer must have in it, letter for letter: `--must-say 'Total rows'`, again for more. Without it the
-  command counts as failed. Chinese has no word boundaries, so 批准 also passes in 未批准: write the whole line.
+  command counts as failed. Chinese has no word boundaries, so 批准 also passes in 未批准: ask for the whole line, with a line break on both sides: `--must-say $'\n批准\n'`.
   Do not ask for the query word itself: a command that echoes it passes. Any exit code but 0 is a failure. Where 1 is an answer, as for `diff`: `-- sh -c 'diff a b; [ $? -le 1 ]'`.
 - A script on the line (`-- python3 -I count.py fees.db`) is kept too, as it was before the run, as
   `hits.json.script/count.py`; not the other files, nor what it imports. Only `keep latest notes visa/fees/hits.json.script/count.py`
@@ -128,7 +128,7 @@ cited was printed by a command that failed; neither fails the check. With `--jso
 
     keep check --citing 'keep:notes/a.html sha256:4a67fd1506934744' --refs-in reports/ .work/   # file, line and text of each place
 
-Without the hash: every version. It also shows the lines that use its footnote (`[k1]`), its mail number alone, or its address alone. Exit 1 means not found in the files that were read,
+Without the hash: every version. It also shows the lines that use its footnote (`[k1]`, `[k1-k3]`; after an empty line, indent a citation under its label), its mail number alone, or its address alone. Exit 1 means not found in the files that were read,
 which is no proof that nothing cites it; it names the hidden folders that it passed over and counts what is not plain text (PDF), so see to those too. What repeats the thing
 in other words, or a number worked out from it, is not found: run the `grep` it prints, and add the words and numbers. Messages, mails and calendars are not in any folder.
 

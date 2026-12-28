@@ -24,6 +24,7 @@ cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test)
 - `internal/store/worktree.go`: the main checkout of a linked git work tree; `hardware_*.go`: which
   machine this is.
 - `internal/store/here.go`: where something goes, the nearest `.keep`, names for what has none.
+- `internal/store/runname.go`: what the output of a command is called; `short.go`: a hash that is too short.
 - `internal/store/put.go`: one arrival, from files handed over to one rename.
 - `internal/store/list.go`: `put --list`, files that each have their own address.
 - `internal/store/rows.go`: when two rows are the same item, and what is new.

@@ -335,7 +335,9 @@ how many names were `seen`.
 
 `keep add FOLDER -- COMMAND ARGS...` stores what a command printed: its standard output as the name given, its
 standard error as that name with `.stderr`, only when it is not empty (so `latest` of
-`NAME.stderr` gives the last one there was, which may be older than `NAME`). `record.json`
+`NAME.stderr` gives the last one there was, which may be older than `NAME`). Without `--name`, NAME
+is made of the program or script, the files on the line that are there and the host of an address, and a hash of the
+whole command and its folder (6 characters, more where another command has those): nothing else of the line, since names go into git with `SHA256SUMS`; `--name` is there to say more. `record.json`
 then has `run`: `command` (the program and its arguments, as they were; no shell or
 environment), `cwd` (the folder it ran in, from which a
 relative path in `command` counts; missing in what 0.5.0 wrote, where nobody knows it), `exit` (-1 when a signal ended it), `signal`, `timed_out`, `stopped` (keep was told to stop
@@ -616,7 +618,7 @@ not know as a problem.
 `check --citing REFERENCE --refs-in ... --json` prints one object per place: `file`, `line`, `text` and
 `how`: empty for a citation of those very bytes, else `with another hash` (cut short, mistyped, or of something else), `without a hash`,
 `under another name`, `cut short, may be it`, `only its hash`, `only its number` (an ID of 8 characters or more, or 12 hex digits in a file name),
-`only its address` (that of its note `from`), `the folder or object it is in`, or `uses [LABEL]`: a line that points to a place in the same file which begins with that label (`[k1]`, `【k1】`, `[^1]`; a line with the citation right below it counts with it). Where a label stands for two things, in two sections of a file, a line belongs to the one in its own section, and is shown for both when the headings and the rest of the file leave that open; links `[1](https://...)` and code (`row[1]` in backticks or a fence) are none. A code in other brackets, such as （A4）, is not looked for: write the citation on the line that uses it, or use `[A4]`. A line is named once, for the first of these that is in it. Places in records (`.jsonl`, and `.json` in a folder `archive`) are only counted, unless the file is named itself; `--json` gives them all.
+`only its address` (that of its note `from`), `the folder or object it is in`, or `uses [LABEL]`: a line that points to a place in the same file which begins with that label (`[k1]`, `【k1】`, `[^k1]`, or several: `[k1, k3]`, `[k1-k3]`; what stands together below it counts with it, up to an empty line (unless what follows is indented under the label), a heading, or the next point or row of the same rank). A range counts when both its ends are labels of that file, and not in code; `[^1]` and `[1]` are two labels, `[^k1]` and `[k1]` are one unless the file says of both what they stand for. Where a label stands for two things, in two sections of a file, a line belongs to the one in its own section, and is shown for both when the headings and the rest of the file leave that open, or when one of the two may be a sentence that begins with the label (words behind it, and the citation further down); links `[1](https://...)`, wiki links `[[k1]]` and code (`row[1]` in backticks or a fence) are none. A code in other brackets, such as （A4）, is not looked for: write the citation on the line that uses it, or use `[A4]`. A line is named once, for the first of these that is in it. Places in records (`.jsonl`, and `.json` in a folder `archive`) are only counted, unless the file is named itself; `--json` gives them all.
 A last object always comes, also when nothing was found: `places` (how many, without the last two kinds), `uses` and `whole` (how many of those two) and `files_read`, with no place a `note` that this
 does not show that nothing cites it, and `not_read`, which lists the files and folders that were passed over, and the files that are not plain UTF-8 text all through:
 what can be read of those is searched. The text is searched as it stands and with the escapes of JSON, HTML, links, quoted-printable mail,
@@ -631,7 +633,7 @@ source and name in two fields, a hash in groups or of fewer than 12 characters w
 name something without a hash, which is not looked at), `error` (only when
 the text could not be read) and `refs`, each with `line`, `source`, `sha256`, `ok`, `older`,
 `failed_command` (how the command failed that printed these bytes), `void` (why the arrival it is cited from is
-void, also when it holds because a project has it now) and, when it does not hold, `problem`. No name of a kept file is in it. When hidden folders, or hidden files with `keep:` in them, were passed over, a last object has
+void, also when it holds because a project has it now) and, when it does not hold, `problem`. `projects_not_whole` is there only when something is cited by a name from before its folder moved into a project, and that project cannot be read now, or not whole: something newer may be there. No name of a kept file is in it. When hidden folders, or hidden files with `keep:` in them, were passed over, a last object has
 `hidden_not_read`, their paths. When only folders were named and nothing in them cites anything, the last object has `references`, 0, and a `note` that says so; the exit code is 1 then as for a citation that does not hold, so a script tells the two apart by this.
 
 Whatever else takes `--json` and cannot answer prints one object with `error`, the text that

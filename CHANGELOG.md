@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.9.0 — 2026-12-28
+
+- `check --citing` takes everything that stands together under a label for its citations: up to an empty line (unless
+  what follows is indented under the label), a heading, or the next point or row of the same rank. Before, a citation further down than the third line was not shown with the
+  lines that use the label, and that was not said; the first row or line behind a heading counted for the label above.
+- `[k1-k3]`, `[k1 – 3]`, `[^k1]` for `[k1]`, and a definition such as `[k1, k3] keep:...` are understood. A range counts
+  only when both its ends are labels of that text, and not in code; with one such end a note says so; a wiki link `[[k1]]` is no use of a label any more.
+- `add --must-say $'\nTEXT\n'` asks for a whole line: a line break at the beginning of the text is also the beginning of
+  the output, and one at the end also its end, or that of a line of Windows. A text with `^` or `$` that was not found
+  gets a note that says so.
+- What a command wrote to standard error is one note, right before the line to cite, and says that it is kept too.
+- `check --refs-in` notes when a project that an old name moved to cannot be read, or not whole, as `latest` does; with
+  `--json` in `projects_not_whole`. The exit code stays.
+- Without `--name`, what a command prints is named by the program, or the script it runs, the files and folders on the line
+  that are there, and the host of an address, also inside `sh -c '...'`: `grep-notes.md-1a2b3c.txt`. Nothing
+  else of the line goes into the name, neither a word searched for, the path of an address nor any other argument, since names are in `SHA256SUMS`
+  and so in git; before, plain words did. The hash at the end tells such commands apart,
+  and is longer where the record says that the short one is of another command. It is the same as before, and a
+  command whose output is in that task folder already goes on under the name it has there, so `latest`, versions and `diff`
+  go on across the change; such an old name can still have a word in it.
+- `latest` and `diff` say of a citation with too short a hash that it is too short, and give the whole line it matches.
+- `add` notes when a command printed only one row that looks like the names of columns (CSV, TSV), and nothing below it.
+- What earlier runs printed and could not be stored is named by `ls` and `check`, no longer after each `add`.
+- `put` of more files than it prints lines for (three) says how to get the lines to cite them by.
+- The line that takes originals out of git no longer takes the lists of hashes and the rules out to add them again: a list
+  that is gone from the disk stays in git, and so does all of them where the project ignores `.keep/`. It adds only when
+  there is something that git would take.
+- A project whose folder in the repository begins with `:` gets lines for git that work.
+
 ## 0.8.0 — 2026-12-28
 
 - `put SOURCE --under PROJECT:FOLDER` and `add PROJECT:FOLDER --source SOURCE`, where SOURCE is no project and PROJECT

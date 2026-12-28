@@ -174,16 +174,19 @@ func TestTheRefusalSaysWhatIsLeft(t *testing.T) { // INV-30
 	}
 	_, e = w.unstored("work", "--name", "r.txt", "--", "sh", "-c", `cat "$1"; exit 1`, "sh", f)
 	w.has(e, "does not take the place of a good one")
-	_, e = w.keep(0, "add", "--source", "work", ".", "--name", "fine.txt", "--", "echo", "fine") // two of them are left
+	if _, e = w.keep(0, "add", "--source", "work", ".", "--name", "fine.txt", "--", "echo", "fine"); strings.Contains(e, "still lie") {
+		t.Error("add speaks of what others left", e)
+	}
+	_, e = w.keep(0, "check", "work") // two of them are left
 	w.has(e, "still lie")
-	w.has(e, "2")
+	w.has(e, "there: 2:")
 	if err := os.RemoveAll(w.p("tmp")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(w.p("tmp"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, e = w.keep(0, "add", "--source", "work", ".", "--name", "fine.txt", "--", "echo", "fine"); strings.Contains(e, "still lie") {
+	if _, e = w.keep(0, "check", "work"); strings.Contains(e, "still lie") {
 		t.Error(e)
 	}
 }

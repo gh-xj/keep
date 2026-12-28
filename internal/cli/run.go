@@ -27,7 +27,7 @@ type addCmd struct {
 	Taken   *string        `help:"Files: as for put."`
 	JSON    bool           `help:"Answer with one JSON object."`
 	DryRun  bool           `help:"Files: store nothing, only say what this would do and what each file would be called."`
-	MustSay []string       `sep:"none" placeholder:"TEXT" help:"Commands: what the output has to have in it, letter for letter and as whole words and numbers (5 is not in 5k, nor known in unknown); again for more. If it lacks one, the command counts as failed: exit 3, and no line to cite the output by."`
+	MustSay []string       `sep:"none" placeholder:"TEXT" help:"Commands: what the output has to have in it, letter for letter and as whole words and numbers (5 is not in 5k, nor known in unknown); again for more. With a line break before and after it, it has to be a whole line: $'\\nTEXT\\n'. If it lacks one, the command counts as failed: exit 3, and no line to cite the output by."`
 	Timeout *time.Duration `help:"Commands: end the command, and what it started, after this long (default 10m)."`
 
 	Under   *string `hidden:""` // the rest are words of put, only to say what to do instead
@@ -223,8 +223,6 @@ func (c *addCmd) command(g *cli, here *store.Here, place store.Goes, notes []str
 		g.folder(place)
 		noTask = g.noTask(r, place, false)
 	}
-	ran := err // what lies there of earlier runs is said last, so that it is not taken for part of this answer
-	g.last = func() { g.leftover(ran) }
 	if r == nil {
 		return here.NoSource(err, true)
 	}
@@ -253,11 +251,17 @@ func (c *addCmd) command(g *cli, here *store.Here, place store.Goes, notes []str
 		fmt.Fprintf(g.err, "%s: %s: %s. What it printed is kept as arrival %d, but not taken for an answer.%s\n%s: %s. Mend the command and run it again\n", r.Source, failed, r.Run.How(), r.Arrival, open, r.Source, good)
 		g.code = exitMarked
 	}
+	for _, x := range r.Run.NotSaid {
+		if strings.HasPrefix(x, "^") || strings.HasSuffix(x, "$") {
+			fmt.Fprintf(g.err, "%s: ^ and $ are looked for as they are; a whole line is written with its line breaks: --must-say $'\\nTEXT\\n'\n", r.Source)
+			break
+		}
+	}
 	for _, l := range r.Said.Found {
 		fmt.Fprintf(g.err, "%s: %s\n", r.Source, l)
 	}
-	for _, l := range r.Said.Stderr {
-		fmt.Fprintf(g.err, "%s: standard error: %s\n", r.Source, l)
+	if r.Run.Failed() || c.JSON {
+		g.wroteErrors(r)
 	}
 	if r.Said.Blank && r.Said.Quiet && !r.Run.Failed() {
 		fmt.Fprintf(g.err, "%s: it printed nothing at all, neither output nor an error; if you expected something, look again\n", r.Source)
@@ -271,6 +275,9 @@ func (c *addCmd) command(g *cli, here *store.Here, place store.Goes, notes []str
 	if r.Said.Zero && !r.Run.Failed() {
 		fmt.Fprintf(g.err, "%s: it printed only 0. A wrong word, folder or encoding (UTF-16) gives that too: let the same command also count something that must be there, and ask for it with --must-say\n", r.Source)
 	}
+	if r.Said.Header && !r.Run.Failed() {
+		fmt.Fprintf(g.err, "%s: it printed only one row, which looks like the names of columns, and nothing below it; if you expected rows, look again\n", r.Source)
+	}
 	size := fmt.Sprintf("%d lines, %d bytes", r.Said.Lines, r.Said.Bytes)
 	if r.Said.Lines == 1 {
 		size = strings.Replace(size, "lines", "line", 1)
@@ -283,17 +290,35 @@ func (c *addCmd) command(g *cli, here *store.Here, place store.Goes, notes []str
 	if !r.Run.Failed() { // that would read as if all were well
 		fmt.Fprintf(g.err, "%s: arrival %d: %d new files, %d already kept; it printed %s\n", r.Source, r.Arrival, r.Kept, r.Handed-r.Kept, size)
 	}
+	if !r.Run.Failed() { // right beside the line to cite, where it is not missed
+		g.wroteErrors(r)
+	}
 	for _, l := range lines {
 		fmt.Fprintln(g.out, l)
 	}
 	return err
 }
 
-// leftover speaks of what runs before this one printed and keep could not store, for nobody else will.
-func (g *cli) leftover(err error) {
-	var ran store.ErrRan
-	errors.As(err, &ran)
-	dirs := slices.DeleteFunc(store.Leftover(), func(d string) bool { return d == ran.Output })
+// wroteErrors says once that the command wrote to standard error, and how that begins.
+func (g *cli) wroteErrors(r *store.Record) {
+	n := len(r.Said.Stderr)
+	if n == 0 {
+		return
+	}
+	more := ""
+	if r.Said.Errors > n {
+		more = fmt.Sprintf(" ... (%d lines)", r.Said.Errors)
+	}
+	where := ""
+	if !r.Run.Failed() {
+		where = ". That is kept too, and cited by the line that has .stderr in it"
+	}
+	fmt.Fprintf(g.err, "%s: note: the command also wrote to standard error: %s%s%s\n", r.Source, strings.Join(r.Said.Stderr, " | "), more, where)
+}
+
+// leftover speaks of what add ran and keep could not store. ls and check say it, and no longer each add: it is seldom of whoever stores now.
+func (g *cli) leftover() {
+	dirs := store.Leftover()
 	if len(dirs) == 0 {
 		return
 	}

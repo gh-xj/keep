@@ -132,19 +132,18 @@ func TestWhatLiesThereIsSaidLast(t *testing.T) {
 	w.papers()
 	f := w.write("said.txt", "said\n")
 	w.unstored("work", "--name", "r.txt", "--", "cat", f)
-	last := func(e string) {
-		t.Helper()
+	_, e := w.keep(0, "add", "--source", "work", ".", "--", "echo", "fine") // it is of another time, and each add would say it again
+	_, e2 := w.keep(1, "add", "--source", "work", ".", "--name", "n.txt", "--", "touch", w.p("ran"), "--password="+"example"+"value99")
+	if strings.Contains(e+e2, "earlier runs") {
+		t.Error(e, e2)
+	}
+	for _, args := range [][]string{{"ls"}, {"check"}} {
+		_, e = w.keep(0, args...)
 		lines := strings.Split(strings.TrimSpace(e), "\n")
 		if !strings.HasPrefix(lines[len(lines)-1], "note: what earlier runs printed") {
-			t.Fatal(e)
+			t.Error(args, e)
 		}
 	}
-	_, e := w.keep(3, "add", "--source", "work", ".", "--", "sh", "-c", "echo x; echo why >&2; exit 3")
-	last(e)
-	_, e = w.keep(0, "add", "--source", "work", ".", "--", "echo", "fine")
-	last(e)
-	_, e = w.keep(1, "add", "--source", "work", ".", "--name", "n.txt", "--", "touch", w.p("ran"), "--password="+"example"+"value99")
-	last(e)
 }
 
 func TestTheReadmeOfAProjectSaysWhatIsInIt(t *testing.T) {

@@ -21,7 +21,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.8.0"
+var version = "0.9.0"
 
 const (
 	exitOK = iota
@@ -298,10 +298,10 @@ func (c *putCmd) store(g *cli, here *store.Here, place store.Goes, saw, list []b
 		}
 		fmt.Fprintf(g.err, "%s: these bytes were kept before, and latest goes on showing the notes of arrival %d, not yours: %s%s. If those are wrong: void that arrival in %s, and put all of its files again\n", r.Source, x.Arrival, x.Path, more, r.Yaml)
 	}
-	lines := r.Refs
+	lines, many := r.Refs, false
 	if !c.Refs {
 		if r.Refs = nil; len(lines) > few || r.Declared.Kind == store.Rows {
-			lines = nil
+			many, lines = r.Declared.Kind == store.Files, nil
 		}
 	} else if r.Renamed > 0 {
 		fmt.Fprintf(g.err, "%s: the bytes were kept before under another name, %s; the new name is on record too%s\n", r.Source, r.Before, others(r.Renamed-1))
@@ -357,6 +357,9 @@ func (c *putCmd) store(g *cli, here *store.Here, place store.Goes, saw, list []b
 	for _, l := range lines {
 		fmt.Fprintln(g.out, l)
 	}
+	if many {
+		g.howToCite(r.Source, c.Under)
+	}
 	g.commit(r)
 	return err
 }
@@ -377,6 +380,15 @@ func (g *cli) folder(p store.Goes) {
 	if how != "" || len(g.args) > 0 && g.args[0] == "add" {
 		fmt.Fprintf(g.err, "%s: folder %s%s\n", p.Source, cmp.Or(p.Under, "none"), how)
 	}
+}
+
+// howToCite is for whoever stored more files than are cited at once.
+func (g *cli) howToCite(source, under string) {
+	line := "keep latest " + source
+	if under != "" {
+		line += " " + store.ShellWord(strings.TrimSuffix(under, "/")+"/")
+	}
+	fmt.Fprintf(g.err, "%s: the lines to cite them by: %s --refs\n", source, line)
 }
 
 const few = 3 // so many files are cited at once, also when nobody asked for the lines
@@ -425,6 +437,9 @@ func (c *latestCmd) Run(g *cli) error {
 		}
 		if ok && (c.To != "" || c.Refs) {
 			return tooMuch(given, ref.Name, c.To, c.Refs)
+		}
+		if text := g.home.Finder().Short(given); !ok && text != "" {
+			return store.ErrUsage{Text: text}
 		}
 		if !ok || c.Since > 0 || c.Gone {
 			return store.ErrUsage{Text: "a reference looks like 'keep:bank/a.pdf sha256:0123456789abcdef', in quotes, with nothing else; its bytes go to standard output"}
@@ -595,6 +610,7 @@ func (c *lsCmd) Run(g *cli) error {
 	if c.Arrivals {
 		return c.arrivals(g)
 	}
+	defer g.leftover()
 	rs, err := g.home.Overview(c.Sources)
 	if err != nil {
 		return err
@@ -657,6 +673,7 @@ func (c *checkCmd) Run(g *cli) error {
 	if len(c.RefsIn) > 0 {
 		return c.refs(g)
 	}
+	defer g.leftover()
 	rs, err := g.home.CheckAll(c.Sources, c.Full)
 	if err != nil {
 		return err
