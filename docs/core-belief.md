@@ -8,9 +8,7 @@ has, and says what is missing.
    `keep` has to say about it goes beside it, never inside it.
 
 2. The folder is the contract. With `keep` gone, `ls`, `cat` and `shasum` are
-   enough to read the data and to prove it is whole. A pointer (`put --pointer`) is not
-   something kept: it says which bytes were where on a day, everywhere it shows it is
-   called a pointer, and it cannot prove that they are still there.
+   enough to read the data and to prove it is whole.
 
 3. Every arrival is new files, and a kept file is never opened for writing
    again, by anybody. A later version stands next to the earlier one.
@@ -29,12 +27,10 @@ has, and says what is missing.
 
 6. When in doubt, keep it and say so. An arrival that looks wrong is stored
    and marked. The only arrivals refused are those that storing would make
-   worse: a login beyond doubt, a private file git would hold in plain text, a
-   source nobody declared. What is only named like a login is stored, said at once and at
-   every `check`: a refusal would cost the original, and nearly all of those are none. `keep` can be wrong about a value, so one
-   field can be let through: this is not `--force`, which would turn the door off. It
-   takes the name of one field and a written reason, holds for one hand-over, is kept
-   on record and is shown at every `check`.
+   worse: a private file git would hold in plain text, one for a source nobody declared,
+   one that the rules forbid (`closed`, `stays: here`), and one that cannot go where the rules
+   say.
+   Whether a login is in it, `keep` does not ask: that is for a scanner of what is stored.
 
 7. All or nothing, and never in silence. An arrival is stored whole or not at
    all; whatever was not taken is reported.

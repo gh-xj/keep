@@ -14,11 +14,10 @@ import (
 // Handing over what a failed command printed does not put it in the place of the good answer from before.
 func TestAFailedAnswerIsNotTheNewestVersion(t *testing.T) { // INV-30
 	w := newWorld(t)
-	w.strict()
 	w.papers()
-	f := w.write("said.txt", "tok"+"en="+madeUp+"\nERROR 500 half a page\n")
+	f := w.write("said.txt", "said\nERROR 500 half a page\n")
 	w.keep(0, "run", "work", "--name", "sub/rep.txt", "--", "echo", "total 42")
-	out, _ := w.keep(1, "run", "work", "--json", "--name", "sub/rep.txt", "--", "sh", "-c", `cat "$1"; exit 3`, "sh", f)
+	out, _ := w.unstored("work", "--json", "--name", "sub/rep.txt", "--", "sh", "-c", `cat "$1"; exit 3`, "sh", f)
 	j := sayRan(t, out)
 	pasted(t, j.Put)
 	out, _ = w.keep(0, "latest", "work", "sub/rep.txt")
@@ -27,24 +26,14 @@ func TestAFailedAnswerIsNotTheNewestVersion(t *testing.T) { // INV-30
 	}
 	out, _ = w.keep(0, "latest", "work", "failed/sub/rep.txt")
 	w.has(out, "ERROR 500")
-
-	out, _ = w.keep(1, "run", "work", "--json", "--name", "c.txt", "--", "sh", "-c", `echo '{"cookies":[{"n":1}]}'; exit 7`) // that field is never let through
-	j = sayRan(t, out)
-	w.has(j.Put, "--partial")
-	w.has(j.Put, "--under=./failed")
-	w.has(j.Error, "never let through")
-	if strings.Contains(j.Put, "--not-a-login") {
-		t.Error(j.Put)
-	}
 }
 
 // What was read in the middle of a month does not show all of it, whenever it is handed over.
 func TestHandedOverLaterItIsAsOldAsItWas(t *testing.T) { // INV-30
 	w := newWorld(t)
-	w.strict()
 	w.set("31d")
-	f := w.write("said.txt", "tok"+"en="+madeUp+"\n")
-	out, _ := w.keep(1, "run", "bank", "--json", "--name", "dec.txt", "--covers", "2026-12", "--", "cat", f)
+	f := w.write("said.txt", "said\n")
+	out, _ := w.unstored("bank", "--json", "--name", "dec.txt", "--covers", "2026-12", "--", "cat", f)
 	j := sayRan(t, out)
 	w.has(j.Put, "--taken=2026-12-2")
 	t.Setenv("KEEP_NOW", "2027-02-02T10:00:00Z")
@@ -56,10 +45,9 @@ func TestHandedOverLaterItIsAsOldAsItWas(t *testing.T) { // INV-30
 
 func TestTheCommandToHandOverCanBePasted(t *testing.T) { // INV-30
 	w := newWorld(t)
-	w.strict()
 	w.papers()
-	f := w.write("said.txt", `{"-token":"`+madeUp+`"}`)
-	out, _ := w.keep(1, "run", "work", "--json", "--name", "r.txt", "--under=-x", "--by=-me", "--", "cat", f)
+	f := w.write("said.txt", "said\n")
+	out, _ := w.unstored("work", "--json", "--name", "r.txt", "--under=-x", "--by=-me", "--", "cat", f)
 	pasted(t, sayRan(t, out).Put)
 	w.keep(0, "latest", "work", "--", "-x/r.txt")
 
@@ -68,7 +56,7 @@ func TestTheCommandToHandOverCanBePasted(t *testing.T) { // INV-30
 	}
 	t.Chdir(w.p("here"))
 	t.Setenv("TMPDIR", "../tmp")
-	out, _ = w.keep(1, "run", "work", "--json", "--name", "r.txt", "--", "cat", f)
+	out, _ = w.unstored("work", "--json", "--name", "r.txt", "--", "cat", f)
 	j := sayRan(t, out)
 	t.Chdir("/")
 	if !filepath.IsAbs(j.Output) {
@@ -86,9 +74,8 @@ func TestTheCommandToHandOverCanBePasted(t *testing.T) { // INV-30
 // Folders have more than one path, and most Macs take WORK for work.
 func TestTheFolderByAnotherPath(t *testing.T) { // INV-30
 	w := newWorld(t)
-	w.strict()
 	w.papers()
-	f := w.write("said.txt", "tok"+"en="+madeUp+"\n")
+	f := w.write("said.txt", "said\n")
 	if err := os.MkdirAll(w.p("here/below"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +91,7 @@ func TestTheFolderByAnotherPath(t *testing.T) { // INV-30
 		}
 		tried++
 		t.Setenv("TMPDIR", in)
-		_, e := w.keep(1, "run", "work", "--name", "r.txt", "--", "cat", f)
+		_, e := w.unstored("work", "--name", "r.txt", "--", "cat", f)
 		w.has(e, "it is gone")
 		if left, _ := filepath.Glob(in + "/keep-*"); len(left) != 0 {
 			t.Error("left in ", left)
@@ -196,16 +183,4 @@ func TestCitingThroughALink(t *testing.T) { // INV-20
 	}
 	out, _ := w.keep(0, "check", "--citing", "keep:work/a.txt", "--refs-in", w.p("d"))
 	w.has(out, "d/notes.md:1:")
-}
-
-func TestALoginThatBeginsLikeAPath(t *testing.T) { // INV-17
-	_, put := doorOf(t)
-	for _, v := range []string{"/x9Kq2LmZ81pQ" + "==", "/aB3dE5fG7h" + "J9kL1m", "a://Zk3" + "9xQp"} {
-		put(1, "txt", "x\ndb_password: "+v+"\n")
-	}
-	for _, v := range []string{"/run/secrets/db1", "/etc/ssl/k1.pem", "/Users/ann/key1", "https://x.example/reset/1", "/opt/app2/key1,"} {
-		put(0, "txt", "x\ndb_password: "+v+"\n")
-	}
-	put(1, "csv", "user, token, valid?\n1, 2, 3\n")
-	put(0, "txt", "Did you change the password, token, and key?\nmore\n")
 }

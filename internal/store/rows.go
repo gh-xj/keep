@@ -3,9 +3,7 @@ package store
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"math/big"
 	"path/filepath"
 	"slices"
@@ -307,8 +305,6 @@ func differing(rows []row) (n int) {
 	}
 	return n
 }
-
-func isGone(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
 func slash(p string) string { return filepath.ToSlash(p) }
 

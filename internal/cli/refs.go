@@ -20,7 +20,6 @@ type textJSON struct {
 	References int       `json:"references"`
 	Bad        int       `json:"bad"`
 	Older      int       `json:"older"`
-	Pointed    int       `json:"pointed"`
 	Examples   int       `json:"examples"`
 	Bare       []int     `json:"without_hash,omitempty"` // lines that name something without a hash
 	Refs       []refJSON `json:"refs"`
@@ -33,7 +32,6 @@ type refJSON struct {
 	SHA256  string `json:"sha256"`
 	OK      bool   `json:"ok"`
 	Older   bool   `json:"older"`
-	Pointed bool   `json:"pointed"`
 	Failed  bool   `json:"failed_command"`     // what a command printed that failed
 	Moved   string `json:"found_in,omitempty"` // the source that has it, when it is not where the line says
 	Problem string `json:"problem,omitempty"`
@@ -50,6 +48,11 @@ type text struct {
 	link  bool // in a folder: a link to another folder, which could lead anywhere
 	faint bool // in a folder: a hidden file without "keep:" in it, or a pipe; of interest only to --citing
 	err   error
+}
+
+func isKeep(p string) bool {
+	_, err := os.Stat(filepath.Join(p, "config.yaml"))
+	return filepath.Base(p) == ".keep" && err == nil
 }
 
 // texts turns what was named into the texts to read.
@@ -69,7 +72,7 @@ func texts(named []string) (out []text) {
 				out = append(out, text{name: p, err: err})
 			case p != root && strings.HasPrefix(d.Name(), "."):
 				if d.IsDir() {
-					if d.Name() != ".git" {
+					if d.Name() != ".git" && !isKeep(p) { // what is kept there cites nothing for this project
 						out = append(out, text{name: p, dark: true})
 					}
 					return fs.SkipDir
@@ -122,7 +125,7 @@ func (t text) read() ([]store.Ref, error) {
 		head := make([]byte, 8192)
 		n, _ := io.ReadFull(f, head)
 		if bytes.IndexByte(head[:n], 0) >= 0 {
-			return nil, nil
+			return nil, errNoText
 		}
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
 			return nil, err
@@ -145,7 +148,7 @@ func (c *checkCmd) refs(g *cli) error {
 	f := g.home.Finder()
 	total, silent := 0, 0
 	all := texts(c.places())
-	hidden := []string{}
+	hidden, odd := []string{}, []string{}
 	given := c.given()
 	for _, t := range all {
 		if t.faint {
@@ -166,6 +169,10 @@ func (c *checkCmd) refs(g *cli) error {
 			continue
 		}
 		found, err := t.read()
+		if errors.Is(err, errNoText) {
+			odd = append(odd, name)
+			continue
+		}
 		if err != nil {
 			g.code = exitUnreached
 			if c.JSON {
@@ -202,9 +209,6 @@ func (c *checkCmd) refs(g *cli) error {
 			fmt.Fprintf(g.out, "%s: references: %d, of which %d do not hold\n", name, j.References, j.Bad)
 		default:
 			fmt.Fprintf(g.out, "%s: ok; references: %d, all bytes are there and unchanged", name, j.References)
-			if j.Pointed > 0 {
-				fmt.Fprintf(g.out, "; of these not kept, only pointed at: %d", j.Pointed)
-			}
 			if j.Older > 0 {
 				fmt.Fprintf(g.out, "; cited in an older version: %d", j.Older)
 			}
@@ -219,6 +223,11 @@ func (c *checkCmd) refs(g *cli) error {
 		g.code = exitProblem
 		if last["references"], last["note"] = 0, nothingToCheck; !c.JSON {
 			fmt.Fprintf(g.out, "%s: %s\n", strings.Join(append(c.RefsIn, c.Sources...), ", "), nothingToCheck)
+		}
+	}
+	if len(odd) > 0 {
+		if last["not_text"] = odd; !c.JSON {
+			fmt.Fprintf(g.err, "note: files that are no text (or UTF-16) were not looked into: %s\n", someOf(odd))
 		}
 	}
 	if len(hidden) > 0 { // last, where nobody can miss it: this is where a green answer would mislead
@@ -279,12 +288,6 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 				g.code = exitUnreached
 			}
 			x.Problem = err.Error()
-		case f.Pointed(r):
-			x.OK, x.Pointed = true, true
-			j.Pointed++
-			if !quiet {
-				fmt.Fprintf(g.err, "%s:%d: note: only a pointer, its bytes are not kept\n", name, r.Line)
-			}
 		default:
 			if m := f.Moved(r); m.Source != "" {
 				if x.Moved = m.Source; !quiet {

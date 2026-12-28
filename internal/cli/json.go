@@ -30,6 +30,10 @@ type sourceJSON struct {
 	Notes      []string      `json:"notes"`
 	Hints      []string      `json:"hints"`
 	Checked    string        `json:"checked"`
+	InProject  bool          `json:"in_project"`
+	Outside    *string       `json:"outside"`
+	NotRead    int           `json:"not_read"`
+	Stays      *string       `json:"stays"`
 }
 
 type problemJSON struct {
@@ -75,6 +79,12 @@ func asJSON(r *store.Report) sourceJSON {
 	if s := r.Source; s != nil {
 		j.Kind, j.Who, j.Folder, j.Every, j.Due, j.Quiet = &s.Kind, &s.Who, &s.Folder, &s.Every, text(s.Due), text(s.Quiet)
 	}
+	if s := r.Source; s != nil {
+		j.InProject, j.Outside, j.Stays = s.InProject(), text(s.Outside()), text(s.Stays)
+	} else if r.Folder != "" {
+		j.InProject, j.Folder = true, &r.Folder
+	}
+	j.NotRead = r.NotRead
 	if r.Source != nil && !r.Blind {
 		j.LastLook, j.PartLook, j.NextLook, j.Oldest = at(r.LastLook), at(r.InPart), at(r.Next), at(r.Oldest)
 		if !r.Newest.IsZero() {

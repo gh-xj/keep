@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -20,7 +21,6 @@ const DiffMax = 4 << 20
 type Side struct {
 	Title   string // the line that cites it, or for rows by name, which moment this is
 	Data    []byte
-	Pointed bool   // only a pointer led to these bytes
 	Failure string // how the command failed that printed them
 
 	sum  stdhash.Hash
@@ -61,9 +61,10 @@ type Diff struct {
 	Old, New Side
 	ByID     bool
 	Rows     []RowChange
-	Passed   bool  // the newest version of the file is marked as doubtful, so it is not one of the two
-	Same     *Seen // there is only one version, and it came more than once
-	Left     int   // lines that are not JSON, which a reader cannot use
+	Passed   bool   // the newest version of the file is marked as doubtful, so it is not one of the two
+	Same     *Seen  // there is only one version, and it came more than once
+	Left     int    // lines that are not JSON, which a reader cannot use
+	Warning  string // as in Latest
 }
 
 // DiffRefs gets the bytes that two references stand for.
@@ -76,7 +77,7 @@ func (h *Home) DiffRefs(a, b Ref) (d Diff, err error) {
 		if err := f.Open(x.ref, x.side); err != nil {
 			return d, unreached(err)
 		}
-		x.side.Title, x.side.Pointed = reference(x.ref.Source, x.ref.Name, x.ref.Sum[:16]), f.Pointed(x.ref)
+		x.side.Title = reference(x.ref.Source, x.ref.Name, x.ref.Sum[:16])
 		if e, _, _ := f.Look(x.ref); e != nil {
 			x.side.Failure = e.Failure()
 		}
@@ -106,7 +107,11 @@ func (h *Home) DiffNewest(source, name string) (d Diff, err error) {
 	if err != nil {
 		return d, unreached(err)
 	}
-	if why := s.unsure(all, bad); why != "" {
+	if err := s.understood(all); err != nil {
+		return d, err
+	}
+	why, others := s.troubles(all, bad)
+	if d.Warning = others; why != "" {
 		return d, unreached(fmt.Errorf("%s, so what is current is not known; run keep check", why))
 	}
 	if s.Kind == Rows {
@@ -166,9 +171,6 @@ func (h *Home) diffFile(s *Source, all []*arrival, path string) (d Diff, err err
 		only[i], at[number(a.Arrival)] = &c, &c
 	}
 	now, ok := s.current(only)[path]
-	if _, pointed := s.pointedAt(all, s.current(all))[path]; pointed {
-		return d, fmt.Errorf("%s: the newest of %q is only a pointer; compare two references instead", s.Name, path)
-	}
 	if !ok {
 		return d, s.nothing(path)
 	}
@@ -199,13 +201,13 @@ func (h *Home) diffFile(s *Source, all []*arrival, path string) (d Diff, err err
 		}{{before, &d.Old}, {now, &d.New}} {
 			n, p, _ := strings.Cut(x.k.At, "/")
 			if at[n] == nil || at[n].sums[p] != x.k.SHA256 {
-				return d, errors.New("a kept file is missing or was changed; run keep check")
+				return d, s.notThere(x.k.At)
 			}
 			if err := h.handOn(s, at[n], p, x.k.Member, func(r io.Reader) error { _, err := io.Copy(x.side, r); return err }); err != nil {
 				return d, err
 			}
 			by := firstWith(all, path, x.k.SHA256)
-			x.side.Title, x.side.Failure = reference(s.Name, path, x.k.SHA256), failure(by.Run, by.Notes)
+			x.side.Title, x.side.Failure = reference(s.Name, path, x.k.SHA256), cmp.Or(failure(by.Run, by.Notes), s.onlyFailed(all)[x.k.SHA256])
 		}
 		return d, nil
 	}

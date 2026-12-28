@@ -15,13 +15,12 @@ func TestTheSameBytesUnderANewName(t *testing.T) { // INV-28
 	w.has(e, "kept before under another name, one.txt; the new name is on record too")
 	w.keep(0, "latest", strings.TrimSpace(out))
 	w.keep(0, "check", "--refs-in", w.write("r.md", out))
-	// a failed one is not what a good one is cited by
+	// cited by the new name, and still said to be what a failed command printed: nothing else is known of these bytes
 	w.keep(3, "run", "work", "--name", "f.txt", "--", "sh", "-c", "echo hello; exit 5")
 	out, _ = w.keep(0, "put", "work", "--refs", w.write("in/good.txt", "hello\n"))
 	w.has(out, "keep:work/good.txt sha256:")
-	if _, e := w.keep(0, "check", "--refs-in", w.write("r2.md", out)); strings.Contains(e, "failed") {
-		t.Error(e)
-	}
+	_, e = w.keep(0, "check", "--refs-in", w.write("r2.md", out))
+	w.has(e, "failed: exit 5")
 }
 
 func TestMustSayWholeWords(t *testing.T) { // INV-30
@@ -32,7 +31,7 @@ func TestMustSayWholeWords(t *testing.T) { // INV-30
 		want         int
 	}{
 		{"known: 21", "unknown: 21", 3}, {"rows: 5", "rows: 5k", 3}, {"known: 21", "known: 21", 0}, {"rows: 5", "rows: 5条", 0}, {"rows: 5", "共rows: 5 ", 0},
-		{"row", "rows", 3}, {"KNOWN", `{"t":"a\nKNOWN"}`, 0}, {"KNOWN", "KNOWN_ID", 0}, {"été", "l'été", 0}, {"té", "été", 3}, {"已知", "都已知道", 0}, {"rows: 5", "rows: 5, rows: 6", 0},
+		{"row", "rows", 3}, {"KNOWN", `{"t":"a\nKNOWN"}`, 0}, {"KNOWN", "KNOWN_ID", 3}, {"été", "l'été", 0}, {"té", "été", 3}, {"已知", "都已知道", 0}, {"rows: 5", "rows: 5, rows: 6", 0},
 	} {
 		w.keep(x.want, "run", "work", "--name", fmt.Sprintf("m%d.txt", i), "--must-say", x.say, "--", "printf", "%s\n", x.printed)
 	}
@@ -168,28 +167,4 @@ func TestNothingIsSaidInPlainWords(t *testing.T) { // INV-32
 		}
 	}
 	w.has(e, "under changed:")
-}
-
-func TestNobodyLooksForLoginsUnlessAsked(t *testing.T) { // INV-17
-	w := newWorld(t)
-	w.logins = ""
-	w.papers()
-	f := w.write("in/c.txt", "GITHUB_TOKEN="+known()["github"]+"\n-----BEGIN PRIVATE"+" KEY-----\n"+made("", 64, anyChar)+"\n")
-	quiet := func(e string) {
-		t.Helper()
-		if strings.Contains(e, "login") {
-			t.Error(e)
-		}
-	}
-	_, e := w.keep(0, "put", "work", f)
-	quiet(e)
-	_, e = w.keep(0, "run", "work", "--name", "o.txt", "--", "cat", f)
-	quiet(e)
-	_, e = w.keep(0, "run", "work", "--name", "s.txt", "--", "sh", w.write("in/s.sh", "TOKEN="+known()["github"]+"\necho hi\n"))
-	quiet(e)
-	_, e = w.keep(0, "check", "work")
-	quiet(e)
-	w.keep(1, "run", "work", "--name", "l.txt", "--", "echo", "--token="+known()["github"]) // the command line is always looked at
-	w.rewrite("root/work/source.yaml", "zone: ", "logins: sure\nzone: ")
-	w.keep(1, "put", "work", f)
 }

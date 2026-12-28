@@ -41,36 +41,6 @@ func TestRunMustSay(t *testing.T) { // INV-30
 	}
 }
 
-func TestRunOkCodes(t *testing.T) { // INV-30
-	w := newWorld(t)
-	w.set("none")
-	run := func(want int, script string, more ...string) (string, string) {
-		w.Helper()
-		return w.keep(want, append(append([]string{"run", "bank", "--name", "a.txt", "--refs"}, more...), "--", "sh", "-c", script)...)
-	}
-	run(3, "echo differs; exit 1")
-	out, e := run(0, "echo differs; exit 1", "--ok", "1")
-	w.has(out, "keep:bank/a.txt sha256:")
-	w.has(e, "exit 1, which --ok takes for an answer")
-	r := w.record("bank", "000002")
-	if r.Partial || len(r.Run.OK) != 2 || r.Run.OK[0] != 0 || r.Run.OK[1] != 1 || r.Run.Exit != 1 {
-		t.Fatalf("%+v", r.Run)
-	}
-	_, e = run(0, "exit 1", "--ok", "0,1")
-	w.has(e, "it printed nothing at all")
-	run(0, "echo x", "--ok", "1")                        // 0 is always one
-	run(3, "echo x; exit 2", "--ok", "0,1")              // another code
-	run(3, "echo no such file >&2; exit 1", "--ok", "1") // only standard error
-	run(3, "kill -9 $$", "--ok", "0,1,137")
-	run(3, "sleep 9", "--ok", "0,1,137", "--timeout", "100ms")
-	run(3, "echo x; exit 1", "--ok", "1", "--must-say", "y")
-	for _, bad := range []string{"-1", "256", "x"} {
-		run(2, "true", "--ok="+bad)
-	}
-	out, _ = w.keep(0, "check")
-	w.has(out, "bank: ")
-}
-
 func TestRunKeepsTheScript(t *testing.T) { // INV-30
 	w := newWorld(t)
 	w.set("none")
@@ -154,40 +124,6 @@ func TestRunWhichIsTheScript(t *testing.T) {
 	}
 }
 
-func TestRunScriptAtTheDoor(t *testing.T) { // INV-9
-	w := newWorld(t)
-	w.strict()
-	w.set("none")
-	ran := w.p("ran")
-	s := w.write("x.sh", "touch "+ran+"\necho '{\"to"+"ken\": \"'abcd1234efgh5678'\"}' > /dev/null\npass"+"word=Qx7vT2mK9pLw\n")
-	_, e := w.keep(1, "run", "bank", "--name", "a", "--", "sh", s)
-	w.has(e, "x.sh")
-	w.has(e, "Nothing was run")
-	w.has(e, "--not-a-login 'pass"+"word=WHY'")
-	if _, err := os.Stat(ran); err == nil {
-		t.Fatal("it ran")
-	}
-	_, e = w.keep(2, "run", "bank", "--name", "a", "--not-a-login", "pass"+"word=it is Qx7vT2mK9pLw", "--", "sh", s)
-	w.has(e, "repeats")
-	w.keep(0, "run", "bank", "--name", "a", "--not-a-login", "pass"+"word=of a test account that is gone", "--", "sh", s)
-	if r := w.record("bank", "000001"); len(r.NotALogin) != 1 || r.Run.Script == nil {
-		t.Fatalf("%+v", r)
-	}
-	// only for the script, never for what it prints
-	_, e = w.keep(1, "run", "bank", "--name", "b", "--not-a-login", "pass"+"word=made up", "--", "sh", "-c", "tr a a < "+s)
-	w.has(e, "standard output")
-	_, e = w.keep(0, "run", "bank", "--name", "c", "--not-a-login", "to"+"ken=a page", "--", "echo", "x")
-	w.has(e, "was not needed")
-	// too large: only where it is, and its hash
-	big := w.write("big.sh", "echo big\nexit 0\n"+strings.Repeat("# filler\n", 130000))
-	_, e = w.keep(0, "run", "bank", "--name", "d", "--", "sh", big)
-	w.has(e, "too large to keep")
-	if x := w.record("bank", "000003").Run.Script; x == nil || x.Path != "" || x.At != "" || len(x.SHA256) != 64 || x.Bytes < 1<<20 {
-		t.Fatalf("%+v", x)
-	}
-	w.keep(0, "check")
-}
-
 // An agent sees standard output and standard error as one; a picture has no place there.
 func TestLatestKeepsBinaryOffTheScreen(t *testing.T) {
 	w := newWorld(t)
@@ -223,19 +159,6 @@ func TestLatestKeepsBinaryOffTheScreen(t *testing.T) {
 	if b, err := c.CombinedOutput(); err != nil {
 		t.Errorf("%v %s", err, b)
 	}
-}
-
-func TestToSaysWhereThePointedAre(t *testing.T) {
-	w := newWorld(t)
-	w.kept()
-	here, gone := w.write("here.img", "here"), w.write("gone.img", "gone")
-	w.keep(0, "put", "work", "--under", "p", "--pointer", "made again", "--until", "2099-01-31", here, gone)
-	w.keep(0, "put", "work", "--under", "p", w.write("kept.txt", "kept"))
-	os.Remove(gone)
-	_, e := w.keep(1, "latest", "work", "p/", "--to", w.p("to"))
-	w.has(e, "/here.img, until 2099-01-31")
-	w.has(e, "p/gone.img was at ")
-	w.has(e, "/gone.img: only a pointer")
 }
 
 func TestGuessedCommand(t *testing.T) {

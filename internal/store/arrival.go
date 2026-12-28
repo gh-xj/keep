@@ -3,6 +3,7 @@ package store
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,15 +30,46 @@ type Member struct {
 	SHA256   string            `json:"sha256"`
 	Bytes    int64             `json:"bytes"`
 	Shrunk   bool              `json:"shrunk,omitempty"`
+	Was      string            `json:"was,omitempty"`             // moved here: SOURCE/NAME as it was cited before
+	Outside  bool              `json:"outside,omitempty"`         // too large for the project; a link stands in its place
 	Notes    map[string]string `json:"notes,omitempty"`           // put --list; they go before those of the arrival
 	Origin   string            `json:"origin,omitempty"`          // new bytes or a new name: the path it was read from
 	Loaded   []string          `json:"downloaded_from,omitempty"` // and the addresses macOS noted on the file
 }
 
+// Doubt is why an arrival was marked. The words are made from the code when they are printed.
 type Doubt struct {
-	What  string `json:"what"`
+	Code  string `json:"code,omitempty"`
+	What  string `json:"what,omitempty"` // a sentence for which there is no code, as a record before 0.6.0 can hold
 	Count int    `json:"count"`
 }
+
+const shrunk = "shrunk"
+
+// doubts has the words of each code. A code and its words stay for good: records before 0.6.0 hold the words.
+var doubts = map[string]string{
+	shrunk:            "files that came back at less than half their size",
+	"emptied":         "folders that came back with less than half their files",
+	"period-taken":    "files under a name that stands for another period already, so only the newest can be read back; void this, rename them and hand them over again",
+	"old-parts":       "parts of an old export that could not be read",
+	"unreadable-rows": "rows without a readable id or time",
+	"future-rows":     "rows dated after they were read",
+	"id-twice":        "items handed over twice in different words, so id may not name a row",
+}
+
+func (d *Doubt) UnmarshalJSON(b []byte) error {
+	type plain Doubt
+	err := json.Unmarshal(b, (*plain)(d))
+	for code, words := range doubts {
+		if d.What == words {
+			d.Code, d.What = code, ""
+		}
+	}
+	return err
+}
+
+// Text is what a person is told.
+func (d Doubt) Text() string { return cmp.Or(d.What, doubts[d.Code], d.Code) }
 
 type Declared struct {
 	Kind  string   `json:"kind"`
@@ -51,35 +84,33 @@ type Declared struct {
 
 // Record is one record.json. It is written once, together with the files it describes.
 type Record struct {
-	Arrival   int       `json:"arrival"`
-	Source    string    `json:"source"`
-	Put       time.Time `json:"put"`
-	Taken     time.Time `json:"taken"`
-	Declared  Declared  `json:"declared"`
-	Covers    string    `json:"covers,omitempty"`
-	Nothing   bool      `json:"nothing,omitempty"` // files with a quiet: there was nothing in that period
-	Failed    []string  `json:"failed,omitempty"`
-	Partial   bool      `json:"partial,omitempty"`
-	Folders   []string  `json:"folders,omitempty"` // files: the folders handed over, also empty ones
-	Handed    int       `json:"handed"`
-	Kept      int       `json:"kept"`
-	Versions  int       `json:"new_versions,omitempty"`
-	Doubts    []Doubt   `json:"doubts,omitempty"`
-	Set       []Member  `json:"set,omitempty"`
-	Looks     []Look    `json:"looks,omitempty"` // put --saw
-	Pointers  *Pointers `json:"pointers,omitempty"`
-	Run       *Run      `json:"run,omitempty"`            // keep run
-	NotALogin []Waiver  `json:"not_a_login,omitempty"`    // put --not-a-login
-	MayHold   []string  `json:"may_hold_login,omitempty"` // fields that are named like a login, and were stored
-	Sums      string    `json:"sums"`
-	Previous  string    `json:"previous,omitempty"`
+	Arrival  int       `json:"arrival"`
+	Source   string    `json:"source"`
+	Put      time.Time `json:"put"`
+	Taken    time.Time `json:"taken"`
+	Declared Declared  `json:"declared"`
+	Covers   string    `json:"covers,omitempty"`
+	Nothing  bool      `json:"nothing,omitempty"` // put --nothing was said; check decides whether it counts
+	Failed   []string  `json:"failed,omitempty"`
+	Partial  bool      `json:"partial,omitempty"`
+	Folders  []string  `json:"folders,omitempty"` // files: the folders handed over, also empty ones
+	Handed   int       `json:"handed"`
+	Kept     int       `json:"kept"`
+	Versions int       `json:"new_versions,omitempty"`
+	Doubts   []Doubt   `json:"doubts,omitempty"`
+	Set      []Member  `json:"set,omitempty"`
+	Looks    []Look    `json:"looks,omitempty"` // put --saw
+	Run      *Run      `json:"run,omitempty"`   // keep run
+	Sums     string    `json:"sums"`
+	Previous string    `json:"previous,omitempty"`
 
-	Format      int               `json:"format,omitempty"` // 1; missing before 0.3.0, which wrote the same without the fields below
+	Format      int               `json:"format,omitempty"` // see newestFormat; missing before 0.3.0, which wrote 1 without the fields below
 	By          string            `json:"by,omitempty"`
 	Program     string            `json:"program,omitempty"`
 	Machine     string            `json:"machine,omitempty"`
 	Notes       map[string]string `json:"notes,omitempty"`
 	Declaration string            `json:"declaration,omitempty"` // source.yaml as it was, when it was not the one before
+	After       []int             `json:"after,omitempty"`       // a project: the newest arrival of each other computer that was here whole
 
 	Said    *Said    `json:"-"` // keep run
 	script  *input   // keep run: the file with the commands
@@ -89,21 +120,45 @@ type Record struct {
 	Renamed int      `json:"-"` // files among them that were kept before under another name
 	Before  string   `json:"-"` // the first name of the last one of them
 
-	Unshown  []Unshown  `json:"-"` // files that came with a note latest will not show
-	Filled   *time.Time `json:"-"` // put: up to when check will count its period, nil if not at all
-	TooLong  bool       `json:"-"` // put: for longer than quiet there was only "nothing", so check rings
-	NoFrom   []string   `json:"-"` // files whose version before has a note from, and this one has none
-	MayIn    []string   `json:"-"` // put: the files that these fields are in
-	Unread   string     `json:"-"` // put: where the first row without a readable id or time is, and what it lacks
-	Unwaived []string   `json:"-"` // put --not-a-login: names that nothing needed
+	Yaml     string `json:"-"` // the file with the declaration
+	outside  string // where the large files of a project are built
+	large    bool   // there are some
+	Doubtful string `json:"-"` // put: a file of which all that is known is a command that failed: its name, and how
+
+	Unshown []Unshown  `json:"-"` // files that came with a note latest will not show
+	Filled  *time.Time `json:"-"` // put: up to when check will count its period, nil if not at all
+	Counts  bool       `json:"-"` // put: check counts its "nothing"
+	TooLong bool       `json:"-"` // put: for longer than quiet there was only "nothing", so check rings
+	NoFrom  []string   `json:"-"` // files whose version before has a note from, and this one has none
+	Unread  string     `json:"-"` // put: where the first row without a readable id or time is, and what it lacks
 }
 
 type arrival struct {
 	Record
-	dir  string
-	raw  []byte            // record.json as it is on disk
-	sums map[string]string // path under the arrival -> hash
-	void bool
+	dir   string
+	raw   []byte            // record.json as it is on disk
+	sums  map[string]string // path under the arrival -> hash
+	void  bool
+	newer bool // a later keep stored it: nothing in its record is used
+}
+
+// newestFormat is the highest format of a record that this program knows: 1, and 2 for the records of a project, whose
+// numbers have a computer in them. A higher one means something else, so it is not guessed at.
+const newestFormat = 2
+
+// newerError is said instead of an answer that would need that record.
+func (s *Source) newerError(n int) error {
+	return ErrUnreached{fmt.Errorf("%s: arrival %d is stored by a newer keep; update this one", s.Name, n)}
+}
+
+// understood says that every arrival that counts can be read by this program.
+func (s *Source) understood(all []*arrival) error {
+	for _, a := range all {
+		if a.newer && !a.void {
+			return s.newerError(a.Arrival)
+		}
+	}
+	return nil
 }
 
 var numberRule = regexp.MustCompile(`^\d{6,}$`)
@@ -123,10 +178,23 @@ type problem struct {
 func (s *Source) load() (all []*arrival, bad []problem, err error) {
 	for try := 0; ; try++ {
 		before, _ := os.ReadFile(s.lastPath())
+		s.others = s.lasts()
+		delete(s.others, s.own)
 		if all, bad, err = s.loadOnce(); err != nil {
 			return nil, nil, err
 		}
 		settled := s.readLast(all)
+		if s.project {
+			byTime(all)
+			s.outside = map[string]bool{}
+			for _, a := range all {
+				for _, m := range a.Set {
+					if m.Outside {
+						s.outside[m.At] = true
+					}
+				}
+			}
+		}
 		if after, _ := os.ReadFile(s.lastPath()); try == 3 || settled && bytes.Equal(before, after) {
 			return all, bad, nil
 		}
@@ -134,6 +202,7 @@ func (s *Source) load() (all []*arrival, bad []problem, err error) {
 }
 
 func (s *Source) loadOnce() (all []*arrival, bad []problem, err error) {
+	s.coming = map[int]bool{}
 	entries, err := os.ReadDir(s.arrivalsDir())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
@@ -152,6 +221,19 @@ func (s *Source) loadOnce() (all []*arrival, bad []problem, err error) {
 		}
 		a := &arrival{dir: filepath.Join(s.arrivalsDir(), e.Name()), void: s.voided(n)}
 		a.raw, err = os.ReadFile(filepath.Join(a.dir, "record.json"))
+		var head struct {
+			Put    time.Time `json:"put"`
+			Format int       `json:"format"`
+		}
+		if err == nil {
+			_ = json.Unmarshal(a.raw, &head)
+		}
+		if head.Format > newestFormat {
+			b, _ := os.ReadFile(filepath.Join(a.dir, "SHA256SUMS")) // other arrivals may point at these bytes
+			a.Record, a.raw, a.sums, a.newer = Record{Arrival: n, Put: head.Put}, nil, parseSums(b), true
+			all = append(all, a)
+			continue
+		}
 		if err == nil {
 			err = json.Unmarshal(a.raw, &a.Record)
 		}
@@ -162,6 +244,10 @@ func (s *Source) loadOnce() (all []*arrival, bad []problem, err error) {
 			r.NoAnswer, a.Partial = true, true // 0.5.0 took it for an answer
 		}
 		a.Arrival = n
+		if err != nil && s.halfHere(a, true) {
+			s.coming[n] = true
+			continue
+		}
 		if err != nil {
 			bad = append(bad, problem{n, "its record cannot be read"})
 			a.Record = Record{Arrival: n}
@@ -170,10 +256,13 @@ func (s *Source) loadOnce() (all []*arrival, bad []problem, err error) {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(a.dir, "SHA256SUMS"))
-		if err != nil || hash(b) != a.Sums {
+		a.sums = parseSums(b)
+		if wrong := err != nil || hash(b) != a.Sums; s.halfHere(a, wrong) {
+			s.coming[n] = true
+			continue
+		} else if wrong {
 			bad = append(bad, problem{n, "its list of files was changed or is gone"})
 		}
-		a.sums = parseSums(b)
 		all = append(all, a)
 	}
 	return all, bad, nil
@@ -194,9 +283,14 @@ func litter(name string) bool { return name == ".DS_Store" || strings.HasPrefix(
 // because nothing after it vouches for the newest one. It is the only thing keep rewrites, and it
 // is written before the arrival is moved into place: a put that was killed in between has left its
 // arrival in .incoming/, so an interrupted put and a lost arrival never look the same.
-func (s *Source) lastPath() string { return filepath.Join(s.Folder, ".last") }
+func (s *Source) lastPath() string {
+	if s.project {
+		return filepath.Join(s.Folder, fmt.Sprintf(".last-%d", s.own))
+	}
+	return filepath.Join(s.Folder, ".last")
+}
 
-func (s *Source) staged(n int) string { return filepath.Join(s.Folder, ".incoming", number(n)) }
+func (s *Source) staged(n int) string { return filepath.Join(s.stage, number(n)) }
 
 // readLast fills lastNumber and lastSum. It gives false when .last names an arrival that is neither
 // in place nor left behind: lost, or moved into place since the folder was read.
@@ -207,7 +301,7 @@ func (s *Source) readLast(all []*arrival) (settled bool) {
 		return true
 	}
 	_, _ = fmt.Sscanf(string(b), "%d %s", &s.lastNumber, &s.lastSum)
-	if len(all) > 0 && all[len(all)-1].Arrival >= s.lastNumber || s.lastNumber == 0 {
+	if s.lastNumber == 0 || slices.ContainsFunc(all, func(a *arrival) bool { return a.Arrival >= s.lastNumber && s.computer(a.Arrival) == s.own }) {
 		return true
 	}
 	var r Record
@@ -220,11 +314,11 @@ func (s *Source) readLast(all []*arrival) (settled bool) {
 }
 
 func (s *Source) setLast(n int, sum string) error {
-	tmp := filepath.Join(s.Folder, ".incoming", "last")
+	tmp := filepath.Join(s.stage, "last")
 	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := writeNew(tmp, []byte(fmt.Sprintf("%s %s\n", number(n), sum)), 0o600); err != nil {
+	if err := writeNew(tmp, []byte(strings.TrimSpace(number(n)+" "+sum+" "+s.id)+"\n"), 0o600); err != nil {
 		return err
 	}
 	return errors.Join(os.Rename(tmp, s.lastPath()), syncDir(s.Folder))
@@ -232,49 +326,89 @@ func (s *Source) setLast(n int, sum string) error {
 
 // missing lists the numbers that should be there and are not, void ones apart.
 func (s *Source) missing(all []*arrival) (lost, void []int) {
-	have := map[int]bool{}
-	top := s.lastNumber
+	have := map[int]*arrival{}
 	for _, a := range all {
-		have[a.Arrival] = true
-		top = max(top, a.Arrival)
+		have[a.Arrival] = a
 	}
-	for n := 1; n <= top; n++ {
-		if !have[n] && s.voided(n) {
-			void = append(void, n)
-		} else if !have[n] {
-			lost = append(lost, n)
+	tops := s.tops(all)
+	for _, c := range slices.Sorted(maps.Keys(tops)) {
+		since := s.others[c].at // of what comes after the gap, that is when it was stored
+		for n := tops[c]; n > c*perComputer; n-- {
+			switch {
+			case have[n] != nil:
+				since = have[n].Put
+			case s.voided(n):
+				void = append(void, n)
+			case s.coming[n]:
+			case c != s.own && c != 0 && s.young(since):
+				s.coming[n] = true
+			default:
+				lost = append(lost, n)
+			}
 		}
 	}
+	slices.Sort(lost)
+	slices.Sort(void)
 	return lost, void
 }
 
 // unsure gives a reason why nobody can say what is current, or "".
 func (s *Source) unsure(all []*arrival, bad []problem) string {
-	for _, p := range bad {
-		if p.arrival > 0 && !s.voided(p.arrival) {
-			return fmt.Sprintf("arrival %d: %s", p.arrival, p.text)
+	mine, _ := s.troubles(all, bad)
+	return mine
+}
+
+// sure says that nothing is missing or damaged, whoever stored it.
+func (s *Source) sure(all []*arrival, bad []problem) bool {
+	mine, others := s.troubles(all, bad)
+	return mine+others == ""
+}
+
+// troubles gives the first reason why nobody can say what is current. For what another computer stored it is only a warning:
+// this one can do nothing about it, and what it holds itself is still there.
+func (s *Source) troubles(all []*arrival, bad []problem) (mine, others string) {
+	say := func(n int, text string) {
+		if s.project && s.computer(n) != s.own {
+			others = cmp.Or(others, fmt.Sprintf(text, n))
+		} else {
+			mine = cmp.Or(mine, fmt.Sprintf(text, n))
 		}
 	}
-	if lost, _ := s.missing(all); len(lost) > 0 {
-		return fmt.Sprintf("arrival %d is missing", lost[0])
+	for _, p := range bad {
+		if p.arrival > 0 && !s.voided(p.arrival) {
+			say(p.arrival, "arrival %d: "+p.text)
+		}
 	}
-	if n := s.edited(all); len(n) > 0 {
-		return fmt.Sprintf("arrival %d: its record was changed", n[0])
+	lost, _ := s.missing(all)
+	for _, n := range lost {
+		say(n, "arrival %d is missing")
 	}
-	return ""
+	for _, n := range s.edited(all) {
+		say(n, "arrival %d: its record was changed")
+	}
+	if n := len(s.coming); n > 0 {
+		others = cmp.Or(others, fmt.Sprintf("not here whole yet: %d arrivals of another computer", n))
+	}
+	return mine, others
 }
 
 // edited lists the arrivals whose record is not the one the next arrival, or .last, vouches for.
 func (s *Source) edited(all []*arrival) (out []int) {
-	for i, a := range all {
+	have := map[int]*arrival{}
+	for _, a := range all {
+		have[a.Arrival] = a
+	}
+	for _, a := range all {
 		if a.raw == nil || a.void {
 			continue
 		}
 		want := ""
-		if i+1 < len(all) && all[i+1].Arrival == a.Arrival+1 && all[i+1].raw != nil {
-			want = all[i+1].Previous
+		if next := have[a.Arrival+1]; next != nil && next.raw != nil {
+			want = next.Previous
 		} else if a.Arrival == s.lastNumber {
 			want = s.lastSum
+		} else if l := s.others[s.computer(a.Arrival)]; a.Arrival == l.number && !s.young(l.at) {
+			want = l.sum
 		}
 		if want != "" && want != hash(a.raw) {
 			out = append(out, a.Arrival)
@@ -330,7 +464,7 @@ func (s *Source) fill(r *Record, all []*arrival) {
 	now := &arrival{Record: *r, raw: []byte{'{'}}
 	p := s.proofs(append(slices.Clone(all), now))
 	from, _, err := ParsePeriod(r.Covers, s.Loc)
-	if r.Nothing && err == nil {
+	if r.Counts && err == nil {
 		mine := s.nothings([]*arrival{now})[0]
 		r.Filled = &mine.to
 		var had []span

@@ -92,34 +92,12 @@ func TestTwoThingsNeverGetOneMadeUpName(t *testing.T) { // INV-33
 	}
 }
 
-func TestTheFolderIsAskedForWhenNotSure(t *testing.T) { // INV-33
+func TestStoringByHandGoesToTheSameFolder(t *testing.T) { // INV-33
 	w := newWorld(t)
 	w.papers()
-	w.repository("{source: work, under: ledger}", "main", "a")
-	f := w.write("in/p.txt", "one\n")
-	w.keep(0, "put", f, "--under", "W-0001")
-	for _, b := range []string{"W-0137-followup-of-W-0120", "W-1_W-2", "fix-UTF-8-decoding", "upgrade-GPT-5"} {
-		w.write("repo/.git/HEAD", "ref: refs/heads/"+b+"\n")
-		w.keep(2, "put", f)
-	}
-	w.write("repo/.git/HEAD", "ref: refs/heads/W-0137-and-more\n")
-	w.keep(0, "put", f)
-	// a name of a source that is wrong, and a folder that is called so
-	w.write("repo/a/wrok/q", "x")
-	_, e := w.keep(4, "put", "wrok", f)
-	w.has(e, "Did you mean work")
-	// only pointed at is there too
-	w.keep(0, "put", "work", "--under", "life/W-0600", "--pointer", "large", w.write("in/big", "big"))
-	_, e = w.keep(2, "put", f, "--under", "W-0600")
-	w.has(e, "life/W-0600")
-	// two lines for one folder
-	w.write("cfg/places.yaml", w.p("repo")+": {source: work, under: a}\n"+w.p("repo")+"/: {source: work, under: b}\n")
-	_, e = w.keep(2, "put", f, "--under", "W-0001")
-	w.has(e, "two lines")
 	// what run gives to copy goes where the first one would have gone
-	w.write("cfg/places.yaml", w.p("repo")+": {source: work, under: ledger}\n")
-	s := w.write("in/s.txt", "GITHUB_TOKEN="+known()["github"]+"\n")
-	out, _ := w.keep(1, "run", "work", "--json", "--under", "./top", "--name", "o.txt", "--", "cat", s)
+	s := w.write("in/s.txt", "said\n")
+	out, _ := w.unstored("work", "--json", "--under", "./top", "--name", "o.txt", "--", "cat", s)
 	w.has(sayRan(t, out).Put, "--under=./top")
 }
 

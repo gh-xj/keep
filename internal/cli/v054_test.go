@@ -48,13 +48,12 @@ func TestNothingToCheckIsAlwaysSaid(t *testing.T) { // INV-20
 // What is handed over after a refusal comes where it would have come without one: behind what was stored before it.
 func TestHandedOverInTheSameSecond(t *testing.T) { // INV-30
 	w := newWorld(t)
-	w.strict()
 	w.papers()
-	f := w.write("said.txt", "tok"+"en="+madeUp+"\nnewer\n")
+	f := w.write("said.txt", "said\nnewer\n")
 	w.clock("2026-12-26T20:00:00.2Z")
 	w.keep(0, "run", "work", "--name", "r.txt", "--", "echo", "older")
 	w.clock("2026-12-26T20:00:00.7Z")
-	out, _ := w.keep(1, "run", "work", "--json", "--name", "r.txt", "--", "cat", f)
+	out, _ := w.unstored("work", "--json", "--name", "r.txt", "--", "cat", f)
 	w.clock("2026-12-26T20:00:05Z")
 	pasted(t, sayRan(t, out).Put)
 	out, _ = w.keep(0, "latest", "work", "r.txt")
@@ -64,14 +63,14 @@ func TestHandedOverInTheSameSecond(t *testing.T) { // INV-30
 // An answer is as old as its end, as it is when it is stored at once; another one may have been stored while it ran.
 func TestHandedOverAfterALongRun(t *testing.T) { // INV-30
 	w := newWorld(t)
-	w.strict()
 	w.papers()
 	t.Setenv("KEEP_NOW", "")
 	os.Unsetenv("KEEP_NOW")
-	f := w.write("said.txt", "tok"+"en="+madeUp+"\nnewer\n")
+	f := w.write("said.txt", "said\nnewer\n")
 	keep := program().Path
 	begun := time.Now()
-	out, _ := w.keep(1, "run", "work", "--json", "--name", "r.txt", "--", "sh", "-c", `KEEP_AS_PROGRAM=1 "$1" run work --name r.txt -- echo older >&2; cat "$2"`, "sh", keep, f)
+	out, _ := w.keep(1, "run", "work", "--json", "--name", "r.txt", "--", "sh", "-c", `KEEP_AS_PROGRAM=1 "$1" run work --name r.txt -- echo older >&2; cat "$2"; chmod 500 "$3"`, "sh", keep, f, w.p("root/work"))
+	_ = os.Chmod(w.p("root/work"), 0o700)
 	if out == "" || time.Since(begun) > time.Minute {
 		t.Fatal(out)
 	}
@@ -105,12 +104,12 @@ func TestMustSayANumber(t *testing.T) { // INV-30
 // What was handed over still says which command printed it, and that it failed.
 func TestHandedOverItKeepsItsCommand(t *testing.T) { // INV-30
 	w := newWorld(t)
-	w.strict()
 	w.papers()
-	f := w.write("said.txt", "tok"+"en="+madeUp+"\nhalf\n")
-	s := w.write("get it.sh", "cat \"$1\"\nexit 3\n")
+	f := w.write("said.txt", "said\nhalf\n")
+	s := w.write("get it.sh", "cat \"$1\"\nchmod 500 \"$2\"\nexit 3\n")
 	w.keep(0, "run", "work", "--name", "a/rep.txt", "--", "echo", "good")
-	out, _ := w.keep(1, "run", "work", "--json", "--name", "a/rep.txt", "--", "sh", s, f)
+	out, _ := w.keep(1, "run", "work", "--json", "--name", "a/rep.txt", "--", "sh", s, f, w.p("root/work"))
+	_ = os.Chmod(w.p("root/work"), 0o700)
 	pasted(t, sayRan(t, out).Put)
 	ref, e := w.keep(0, "latest", "work", "failed/a/rep.txt", "--refs")
 	w.has(e, "printed by a command that failed (exit 3): failed/a/rep.txt")
@@ -161,26 +160,23 @@ func TestNothingPrintedIsNotCited(t *testing.T) { // INV-30
 	}
 }
 
-func TestTheRefusalSaysDeleteFirst(t *testing.T) { // INV-30
+func TestTheRefusalSaysWhatIsLeft(t *testing.T) { // INV-30
 	w := newWorld(t)
-	w.strict()
 	w.papers()
-	f := w.write("said.txt", "tok"+"en="+madeUp+"\n")
-	_, e := w.keep(1, "run", "work", "--name", "r.txt", "--", "cat", f)
-	if rm, put := strings.Index(e, "rm -r "), strings.Index(e, "keep put "); rm < 0 || put < rm {
+	f := w.write("said.txt", "said\n")
+	_, e := w.unstored("work", "--name", "r.txt", "--", "cat", f)
+	if rm, put := strings.Index(e, "rm -r "), strings.Index(e, "keep put "); put < 0 || rm < put {
 		t.Error(e)
 	}
+	w.has(e, "denied. Nothing was stored.")
 	if strings.Contains(e, "still lie") {
 		t.Error("it speaks of its own output as of an earlier one")
 	}
-	_, e = w.keep(1, "run", "work", "--name", "r.txt", "--", "sh", "-c", `cat "$1"; exit 1`, "sh", f)
+	_, e = w.unstored("work", "--name", "r.txt", "--", "sh", "-c", `cat "$1"; exit 1`, "sh", f)
 	w.has(e, "does not take the place of a good one")
 	_, e = w.keep(0, "run", "work", "--name", "fine.txt", "--", "echo", "fine") // two of them are left
 	w.has(e, "still lie")
 	w.has(e, "2")
-	if strings.Contains(e, madeUp) {
-		t.Fatal("printed")
-	}
 	if err := os.RemoveAll(w.p("tmp")); err != nil {
 		t.Fatal(err)
 	}
@@ -470,10 +466,9 @@ func TestCitingMoreLabelsAndDots(t *testing.T) { // INV-20
 // The door does not know every login, so the command line is not repeated where everybody reads it.
 func TestTheRefusalDoesNotRepeatTheCommand(t *testing.T) { // INV-17
 	w := newWorld(t)
-	w.strict()
 	w.papers()
-	f := w.write("said.txt", "tok"+"en="+madeUp+"\n")
-	out, e := w.keep(1, "run", "work", "--json", "--name", "r.txt", "--note", "command=mine", "--", "sh", "-c", `cat "$1"; exit 3`, "sh", f, "unheard-of-"+"value")
+	f := w.write("said.txt", "said\n")
+	out, e := w.unstored("work", "--json", "--name", "r.txt", "--note", "command=mine", "--", "sh", "-c", `cat "$1"; exit 3`, "sh", f, "unheard-of-"+"value")
 	if strings.Contains(out+e, "unheard-of-") {
 		t.Error("the command line was printed: ", e)
 	}

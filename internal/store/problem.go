@@ -42,8 +42,8 @@ const (
 	OnlyNothing       Code = "only-nothing"
 	LargeNotRead      Code = "large-not-read"
 	StateNotWritten   Code = "state-not-written"
-	PointerGone       Code = "pointer-gone"
-	PointerChanged    Code = "pointer-changed"
+	NotRead           Code = "not-read"
+	NewerFormat       Code = "newer-format"
 )
 
 // Problem is one line of check. Text changes only when the problem does. The rest is there where it has a meaning.
@@ -77,7 +77,7 @@ func (e ErrUnreached) Unwrap() error { return e.Err }
 
 var (
 	errNotAttached = errors.New("the disk it is on is not attached, so it was not looked at")
-	errGone        = errors.New("its folder or source.yaml is gone")
+	errGone        = errors.New("its folder or its declaration is gone")
 )
 
 // blind notes why nothing of a source could be looked at.
@@ -111,15 +111,16 @@ func (h *Home) written(name string) []string {
 	if left, _ := os.ReadDir(filepath.Join(m[name], "arrivals")); len(left) == 0 {
 		return []string{h.lostText(name, m[name])}
 	}
-	s := &Source{Name: name, Folder: m[name]}
+	s := &Source{Name: name, Folder: m[name], project: isProject(m[name])}
+	h.enter(s)
 	all, _, err := s.loadOnce()
 	if err != nil {
 		return nil
 	}
 	for _, a := range slices.Backward(all) {
 		if a.Declaration != "" {
-			return []string{fmt.Sprintf("to write source.yaml again: it is the text of \"declaration\" in %s, as of that arrival (jq -r .declaration THAT-FILE); lines added since are not in it",
-				filepath.Join(a.dir, "record.json"))}
+			return []string{fmt.Sprintf("to write %s again: it is the text of \"declaration\" in %s, as of that arrival (jq -r .declaration THAT-FILE); lines added since are not in it",
+				filepath.Base(s.yaml()), filepath.Join(a.dir, "record.json"))}
 		}
 	}
 	return nil

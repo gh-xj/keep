@@ -29,6 +29,25 @@ keep check --refs-in report.md                                       # every suc
 
 To try it without touching your home folder, set `KEEP_ROOT` and `KEEP_SOURCES` to two paths of your own.
 
+## A project's own `.keep`
+
+A project can carry its originals with it, in a folder `.keep`:
+
+```sh
+cd ~/projects/trips
+keep declare trips --here --what "pages the plans rest on" --who me
+keep put page.html --under trips:W-0040 --note from=https://example.org/page
+keep run --under trips:W-0040 -- echo hello
+```
+
+A task is said whole, `PROJECT:TASK`, from any folder; a number alone is refused, because every project has
+its own. The second command prints the line to cite, such as
+
+    keep:trips/W-0040/page.html sha256:2c8b08da5ce60398
+
+Several computers may store into a synced project at once. Git gets the rules and the hashes, not the
+originals. See [`docs/format.md`](docs/format.md#a-projects-own-keep).
+
 ## Data that comes in every day
 
 A source can also be something that is fetched again and again: an export, a table, a folder of statements. Say
@@ -41,10 +60,6 @@ keep put bank --covers 2026-11 november.pdf
 keep check                                            # exit 1 and one line per problem
 keep ls
 ```
-
-A file that is too large to keep, or a temporary one, can be pointed at instead: `keep put evidence --pointer "40 GB,
-can be made again" --refs disk.img` writes down where it is and its hash, and no bytes. `check` says when it is gone;
-`keep` cannot bring it back.
 
 Fetching is not its work: whatever fetches hands the files over. What a command prints can be handed over with
 the command line and how it ended, so that a failure is not taken for an answer:
@@ -92,12 +107,11 @@ should have come did not.
 - What it stores is **plain text on your disk**, with the path a file came from and the name of your machine
   beside it. Encrypt the disk.
 - **It does not look for passwords, keys or cookies in what you hand it.** Run a scanner such as
-  [gitleaks](https://github.com/gitleaks/gitleaks) over its folder. `logins: sure` in a `source.yaml` makes that source refuse what is a login
-  beyond doubt and warn of what is only named like one; `logins: strict` refuses both.
+  [gitleaks](https://github.com/gitleaks/gitleaks) over its folder.
 - Windows does not work. That a disk is not attached, rather than a folder gone, is only recognised under
   `/Volumes` on macOS.
-- By default the data is in `~/.local/share/keep/<source>` and the list of sources in
-  `~/.config/keep/sources.yaml`.
+- By default the data is in `~/.local/share/keep/<source>`, or in the `.keep` of its project, and the
+  list of sources in `~/.config/keep/sources.yaml`.
 
 ## More
 

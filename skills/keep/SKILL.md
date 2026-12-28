@@ -8,7 +8,19 @@ description: Use when a conclusion rests on something from outside (a web page, 
 A conclusion is worth what it rests on. `keep` holds that, and gives a line that opens it
 again. It knows nothing of tasks, trackers or reports; the folder and the line are yours.
 
-Needs `keep --version` 0.5.7 or later. The examples use a source called `notes`; `keep ls` shows yours.
+Needs `keep --version` 0.6.0 or later. `keep ls` shows the sources.
+
+## In a project with a `.keep`
+
+    keep put page.html --under ledger:W-0129 --note from=https://example.org/page
+    keep run --under ledger:W-0129 -- COMMAND ARGS...
+
+Say a task whole, `PROJECT:TASK`, from any folder; no source to name. A number alone is never stored: the
+answer has the lines to copy, `(here)` marks the project you stand in. Take the one that is meant; if you do
+not know whose task it is, ask, do not guess. No `.keep` yet, and the originals should go with the project:
+`keep declare ledger --here --what "..." --who me`. `latest`, `diff` and `ls` take the name always:
+`keep latest ledger W-0129/`. Its citations read `keep:ledger/W-0129/page.html sha256:...`.
+Elsewhere, name a source, as below with `notes`.
 
 ## Before you fetch
 
@@ -35,6 +47,8 @@ Where a file covers a period, name it. Read before today? Say when, or it counts
 
     keep put bank --covers 2026-11 --taken 2026-12-26 --refs statement.pdf
 
+Old files that nobody knows more about: `--taken file` dates them by their own time.
+
 Looked, and nothing new came? `keep put bank --nothing --covers 2026-12-27`. That fills the day only when the source declares `quiet: 3d`, the longest
 time this is normal; longer rings. Say it only when you got in and saw that there was nothing; if you could not get in: `--failed PART`. No look at weekends: `--every 4d`.
 
@@ -44,9 +58,6 @@ the files; on each line a path, a tab, and the address (`printf '%s\t%s\n' a.htm
 Text that is in no file yet: `... | keep put notes --under visa/fees -`; it gets a name from its address or the time, or say `--name page.txt`. For rows the name is the object: `--name chat-ann.jsonl`, with `-` or one file.
 
 Not sure what it will do? The same line with `--dry-run` says so, also what the file would be called, and stores nothing.
-
-Is there a line for your folder in `~/.config/keep/places.yaml`? Then `keep put page.html --under TASK` is enough: source and folder are added, and the answer
-says so. Read it: when the task is of another repository, write the whole folder, `--under ledger/W-0137`.
 
 It answers with the line to cite each file by, up to three; for more, and for nothing but the lines, add `--refs`:
 
@@ -62,7 +73,6 @@ record. Pass on to other agents the conclusion and the line, not a retelling.
   heard at once, with the time, and keep that file. Say in the conclusion that it is
   your note and not the original.
 - Never hand over a login, a token or a cookie file: `keep` stores it like anything else and says nothing. One got in? Change it where it is used, then take it out (SECURITY.md).
-  A source with `logins: sure` refuses what is one beyond doubt, and warns of what is only named like one.
 - The original stays where it is. `keep` copies; it never moves or deletes.
 
 ## What a command printed
@@ -75,35 +85,25 @@ code that is not 0, or that nothing came but an error; this can. It cannot see a
 result: the answer says how many lines came and shows the start of standard error, so read the result once.
 
 - Say what the answer must have in it, letter for letter: `--must-say 'Total rows'`, again for more. Without it the
-  command counts as failed. A code that is an answer too, as 1 is for `grep` and `diff`: `--ok 0,1`.
+  command counts as failed. Chinese has no word boundaries, so 批准 also passes in 未批准: write the whole line.
+  Do not ask for the query word itself: a command that echoes it passes. Any exit code but 0 is a failure. Where 1 is an answer, as for `diff`: `-- sh -c 'diff a b; [ $? -le 1 ]'`.
 - A script on the line (`-- python3 -I count.py fees.db`) is kept too, as it was before the run, as
   `hits.json.script/count.py`; not the other files, nor what it imports. Only `keep latest notes visa/fees/hits.json.script/count.py`
   gives it back; lists and `--to` leave it out.
 - What printed nothing gets no line to cite, and a 0 is no evidence by itself: a wrong word, folder or encoding gives it too. To cite "no hit", let the
-  same command also count something that must be there, and ask for it: `--must-say 'known: 21' -- python3 count.py`, or `--ok 0,1 --must-say 'KNOWN' -- grep -rn -e KNOWN -e WANTED notes/`.
+  same command also count something that must be there, and ask for it: `--must-say 'known: 21' -- python3 count.py`, or `--must-say 'KNOWN' -- grep -rn -e KNOWN -e WANTED notes/`.
 - There is no shell: for a pipe write `-- bash -o pipefail -c 'a | b'`. Without `pipefail` a failure
   of `a` is not seen; with it, `... | head` counts as failed when `head` stops first, so leave it out there.
 - Exit 3: **the command failed, and its output is stored all the same**. The answer says with
   which exit code and how to read it. Cite it only to show that it failed; for a result, mend it and run it again.
 - The command cannot ask you anything (no terminal). It is stopped after 10 minutes; `--timeout 1h` gives it longer.
-- A command line with a login in it is refused before it runs: it would be written down. In a source with `logins: sure` one in what it printed is refused after:
-  the answer says "the command did run" and gives two commands, to delete the output, and to hand it over if that is no login (what a failed command printed goes to `failed/NAME` that way).
-  Use one of the two, and delete it in the end either way. Do not run it again just for this.
-
-## When a source with `logins: sure` refuses something that is no login
-
-Find out what the value is, without printing it into a chat or a log (the name of the field, its length and where it came from mostly tell). A login: take it out. None: name the field and say why, without the value; it stays on record:
-`keep put notes --under visa/fees --refs --not-a-login 'token=the number of a page' page.json`
+- A command line with a login in it is refused before it runs: it would be written down.
+- "The command did run ... Nothing was stored": what it printed is set aside, so do not run it again just for this. Mend what is named, then use the two commands of the answer: to hand it over, and to delete it.
 
 ## When a note was wrong
 
-What is kept is never changed. Void that arrival in the source's `source.yaml` (`void:` and `- {arrival: 12, why: ...}`), put ALL
+What is kept is never changed. Void that arrival in its `source.yaml` or `.keep/config.yaml` (`void:` and `- {arrival: 12, why: ...}`), put ALL
 files of that arrival again with the right note, for `latest` no longer has those you leave out, and read it back with `keep latest`. Old citations stay good.
-
-## Too large, or temporary
-
-Only for what can be made again or nobody will need later. This keeps the place and the hash, no bytes; once the file is gone, so is the evidence:
-`keep put notes --under scan --refs --pointer "40 GB, made again by run.sh" --until 2027-01-31 disk.img`
 
 ## Cite what is already kept
 
@@ -119,7 +119,7 @@ Without `--refs` you get the row or the file itself.
     keep latest notes visa/fees/ --json                                    # who, when, from where
 
 A picture or a PDF needs `> FILE` (not `2>&1`) or `--to`. To search a whole source:
-`keep latest notes --to EMPTY-FOLDER`, then `rg` there; exit 1 only says that files it merely points at were left out.
+`keep latest notes --to EMPTY-FOLDER`, then `rg` there.
 
 ## Before you call a report finished
 
@@ -150,3 +150,6 @@ in other words, or a number worked out from it, is not found: run the `grep` it 
 understood; 3 stored, but look at it: marked, or the command of `run` failed; 4 could not be
 done or looked up at all: no such source, file or folder, only one version, seen once, for `diff`, or a
 disk that is not attached. "Holds nothing" above is such a 4.
+
+`check` may say `not read: N files` (a disk away, only in the cloud) or `not here whole yet` (not synced).
+That is neither good nor lost; `check --full` reads (and downloads). A citation that needs one exits 4.

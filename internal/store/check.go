@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +18,7 @@ import (
 // Report is what check found in one source. Each problem is one line that changes only when the problem does.
 type Report struct {
 	Name     string
+	Folder   string // of a .keep that is not on the list
 	Problems []Problem
 	Notes    []string
 	Hints    []string // what to write where, for whoever repairs it
@@ -32,9 +35,11 @@ type Report struct {
 	Unread   int       // large files that were not read this time
 	Since    string    // the day since which each of those was read, "" when one never was
 	Checked  time.Time // when all this was found
-	Pointed  int       // files that are only pointed at
 	Away     int       // of these, not looked at: the disk is not attached, or it cannot be read
 	Blind    bool      // nothing of it could be looked at
+	Coming   int       // arrivals of other computers that are not here whole yet
+	NotRead  int       // files that cannot be read now, for a reason that passes
+	Why      []string  // those reasons
 }
 
 func (r *Report) note(f string, a ...any) { r.Notes = append(r.Notes, fmt.Sprintf(f, a...)) }
@@ -56,6 +61,22 @@ func (h *Home) each(names []string, atOnce int, look func(name string) *Report) 
 		for _, n := range h.unlisted() {
 			r := &Report{Name: n, Checked: h.Now()}
 			r.add(NotListed, "it is not in the list of sources, so nobody checks it; declare it again to put it back")
+			out = append(out, r)
+		}
+		if _, err := h.nearest(); err != nil {
+			r := &Report{Name: "here", Checked: h.Now()}
+			r.blind(err)
+			out = append(out, r)
+		}
+		for _, l := range h.loose() {
+			r := &Report{Name: cmp.Or(l.Name, filepath.Base(l.Folder)), Folder: l.Folder, Checked: h.Now()}
+			if l.Err != nil {
+				r.Blind = true
+				r.add(Unreadable, "nobody can say whether there is a .keep in %s: %s", l.Folder, oneLine(l.Err))
+			} else {
+				r.add(NotListed, "%s is not in the list of sources, so nobody checks it", l.Folder)
+				r.Hints = append(r.Hints, "to put it there: cd "+ShellWord(filepath.Dir(l.Folder))+" && keep declare --here")
+			}
 			out = append(out, r)
 		}
 	}
@@ -98,14 +119,24 @@ func (h *Home) check(name string, full bool) *Report {
 		}
 	}
 	r.Arrivals = len(all)
+	for _, a := range all {
+		switch {
+		case a.newer && a.void:
+			r.note("arrival %d is void, and stored by a newer keep", a.Arrival)
+		case a.newer:
+			r.add(NewerFormat, "arrival %d is stored by a newer keep; update this one", a.Arrival).Arrival = a.Arrival
+			r.Blind = true
+		}
+	}
 	h.checkFiles(s, r, all, full)
+	if r.Blind {
+		r.note("only the files of the other arrivals were looked at; periods, silences and marks were not")
+		return r
+	}
 	s.checkDeclaration(r, all, h.Now())
 	s.checkDoubts(r, all, h.Now())
-	checkWaivers(r, all)
-	s.checkMaybe(r, all)
 	s.checkLooks(r, all)
 	s.checkOwed(r, all, bad)
-	s.checkPointers(r, all, h.Now(), full)
 	s.checkSilence(r, all, h.Now())
 	return r
 }
@@ -122,6 +153,8 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 	for _, n := range void {
 		r.note("arrival %d is void and no longer there", n)
 	}
+	r.Coming = len(s.coming)
+	links, unread := 0, map[string]bool{}
 	have := map[string]string{} // place relative to arrivals/ -> hash as found
 	var places []string
 	rest := h.rest(s, r, all, full)
@@ -131,15 +164,29 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 		missing, changed, there := 0, 0, 0
 		var unreadable error
 		for rel, want := range a.sums {
-			p := filepath.Join(a.dir, filepath.FromSlash(rel))
-			info, err := os.Lstat(p)
-			if err != nil {
+			at := number(a.Arrival) + "/" + rel
+			if _, err := os.Lstat(filepath.Join(a.dir, filepath.FromSlash(rel))); err == nil {
+				there++
+			} else if !s.outside[at] { // a link can be made again
 				missing++
 				continue
 			}
-			there++
+			p := s.kept(at)
+			if to, _ := os.Readlink(filepath.Join(a.dir, filepath.FromSlash(rel))); s.outside[at] && s.Large != nil && s.Large.At != elsewhere && to != p {
+				links++
+			}
+			info, err := os.Stat(p)
+			why := s.away(at)
+			if err != nil && why == "" {
+				missing++
+				continue
+			}
+			if why != "" && (err != nil || !full) {
+				r.passes(why)
+				have[at], unread[at] = want, true
+				continue
+			}
 			r.Bytes += info.Size()
-			at := number(a.Arrival) + "/" + rel
 			skip, big := rest[at]
 			if skip {
 				have[at] = want
@@ -155,6 +202,11 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 					forgot = err
 				}
 			}
+			if err != nil && why != "" {
+				r.passes(why)
+				have[at], unread[at] = want, true
+				continue
+			}
 			if err != nil {
 				unreadable = err
 				continue
@@ -169,8 +221,10 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 			if err != nil || d.IsDir() {
 				return err
 			}
-			places = append(places, p)
 			rel, _ := filepath.Rel(a.dir, p)
+			if !s.project || rel != "SHA256SUMS" { // there the hashes are meant to be in git
+				places = append(places, p)
+			}
 			if _, known := a.sums[slash(rel)]; known || !litter(d.Name()) && slash(rel) != "record.json" && slash(rel) != "SHA256SUMS" {
 				onDisk++
 			}
@@ -178,6 +232,9 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 		})
 		err = errors.Join(err, unreadable)
 		extra := onDisk - there
+		if a.newer {
+			continue // what it should hold is for that keep to say
+		}
 		if a.void {
 			if err != nil || missing+changed+extra > 0 {
 				r.note("arrival %d is void, and its files are no longer what was stored", a.Arrival)
@@ -198,21 +255,28 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 			}
 		}
 	}
+	if links > 0 {
+		r.note("links to large files that lead elsewhere than the rules say: %d; keep declare --here, in %s, makes them again", links, filepath.Dir(s.Folder))
+	}
+	if s.project {
+		if late, err := h.unreadFor(s, unread); err != nil {
+			r.cannotRemember(err)
+		} else if late > 0 {
+			r.add(NotRead, "files that could not be read for more than %d days: %d (%s)", passes, late, strings.Join(r.Why, "; ")).Count = late
+			r.Hints = append(r.Hints, "attach the disk; what is only in the cloud is fetched and read by keep check "+s.Name+" --full")
+		}
+	}
 	if forgot != nil {
 		r.cannotRemember(forgot)
 	}
 	for _, n := range s.edited(all) {
 		r.add(Altered, "arrival %d: its record was changed", n).Arrival = n
 	}
-	top := 0
-	if len(all) > 0 {
-		top = all[len(all)-1].Arrival
-	}
-	if s.lastNumber < top {
+	if top := s.tops(all)[s.own]; s.lastNumber < top && top > s.own*perComputer {
 		r.add(LastBehind, ".last is gone or behind, so a lost newest arrival would not show; the next put writes it again")
 	}
-	if n := s.ahead(max(s.lastNumber, top)); n > 0 {
-		r.add(NoSuchArrival, "source.yaml has a line for arrival %d, which does not exist", n).Arrival = n
+	if n := s.ahead(all); n > 0 {
+		r.add(NoSuchArrival, "%s has a line for arrival %d, which does not exist", filepath.Base(s.yaml()), n).Arrival = n
 	}
 	for _, a := range all {
 		gone := 0
@@ -221,7 +285,9 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 			set = append(set[:len(set):len(set)], Member{At: a.Run.Script.At, SHA256: a.Run.Script.SHA256})
 		}
 		for _, m := range set {
-			if have[m.At] != m.SHA256 && !strings.HasPrefix(m.At, number(a.Arrival)+"/") {
+			from, _, _ := strings.Cut(m.At, "/")
+			n, _ := strconv.Atoi(from)
+			if have[m.At] != m.SHA256 && n != a.Arrival && !s.coming[n] {
 				gone++
 			}
 		}
@@ -232,21 +298,22 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 	}
 	if left, err := os.ReadDir(s.Folder); err == nil {
 		for _, e := range left {
-			if litter(e.Name()) {
-				continue
-			}
-			switch e.Name() {
-			case "arrivals", "source.yaml", ".last", ".lock", ".incoming":
+			if litter(e.Name()) || s.belongs(e.Name()) {
 				continue
 			}
 			r.add(Foreign, "something in its folder was not put there by keep")
+			if s.project {
+				r.Hints = append(r.Hints, fmt.Sprintf("not put there by keep: %s. When two computers changed config.yaml at once, a second copy of it is left: put what it says into config.yaml, then delete the copy", filepath.Join(s.Folder, e.Name())))
+			}
 			break
 		}
 	}
 	if n, err := inPlainGit(s.Folder, places); err != nil {
 		r.add(GitUnknown, "%s", err)
 	} else if n > 0 {
-		r.add(PlainInGit, "git would hold its files in plain text")
+		if r.add(PlainInGit, "git would hold its files in plain text"); s.project {
+			r.Hints = append(r.Hints, s.outOfGit())
+		}
 	}
 }
 
@@ -349,7 +416,7 @@ func (s *Source) checkDoubts(r *Report, all []*arrival, now time.Time) {
 			}
 		}
 		if n > 0 {
-			mark(a, shrunk, n)
+			mark(a, doubts[shrunk], n)
 		}
 		if s.explains(a.Arrival) {
 			continue
@@ -358,14 +425,17 @@ func (s *Source) checkDoubts(r *Report, all []*arrival, now time.Time) {
 			mark(a, "it was stored later than now, so the clock was wrong then or is now", 0)
 		}
 		for _, d := range a.Doubts {
-			if d.What != shrunk {
-				mark(a, d.What, d.Count)
+			if d.Code != shrunk {
+				mark(a, d.Text(), d.Count)
 			}
 		}
 	}
 }
 
-func (s *Source) yaml() string { return filepath.Join(s.Folder, "source.yaml") }
+func (s *Source) yaml() string { return declarationOf(s.Folder) }
+
+// Yaml is the file with the declaration.
+func (s *Source) Yaml() string { return s.yaml() }
 
 // contents counts what there is and gives the stretches of time it speaks of.
 func (s *Source) contents(r *Report, all []*arrival) (had []span) {

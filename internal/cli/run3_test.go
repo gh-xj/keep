@@ -52,30 +52,6 @@ func TestDataIsNeverTheScript(t *testing.T) { // INV-30
 	}
 }
 
-func TestTheScriptHasNoLoginThatACommandLineMayNot(t *testing.T) { // INV-9
-	w := newWorld(t)
-	w.strict()
-	w.set("none")
-	p := "Hunter2" + "x9Kq"
-	for _, l := range []string{"cu" + "rl -u joe:" + p + " https://h/", "mysql -p" + p, "PGPASS" + "WORD=" + p + " true", "export API2_TO" + "KEN=" + p + "7Lm2", "http http://joe:" + p + "@h/", "x --pass" + "word " + p, "connect(pass" + `word="` + p + `")`, `h = {"Authorization": "Bearer abcd1234` + `efgh5678ijkl"}`} {
-		s := w.write("lg.sh", "true || {\n"+l+"\n}\n")
-		out, e := w.keep(1, "run", "bank", "--name", "a", "--", "sh", s)
-		w.has(e, "Nothing was run")
-		if strings.Contains(out+e, p) {
-			t.Fatal("it was printed")
-		}
-		_, after, ok := strings.Cut(e, "--not-a-login '")
-		field, _, _ := strings.Cut(after, "=WHY")
-		if !ok {
-			t.Fatalf("%s: no way through: %s", l, e)
-		}
-		if out, e := w.keep(3, "run", "bank", "--name", "a", "--not-a-login", field+"=made up for a test", "--", "sh", w.write("lg.sh", "exit 1\n"+l+"\n")); strings.Contains(out+e, p) {
-			t.Fatal("it was printed")
-		}
-	}
-	w.keep(0, "run", "bank", "--name", "ok", "--", "sh", w.write("ok.sh", "PASS"+"WORD=$(security find-generic-password -w -s x)\ncurl -u \"$USER:$PASS\" file:///dev/null\ndocker=1\npg -p 5432\necho x\nexit 0\n"+`token = client.get(name, "x")`+"\n"+`h = {"Author"+"ization": authorization}`+"\nif 'to"+"ken=' in url: pass\ndate -u '+%Y-%m-%dT%H:%M:%SZ'\n"))
-}
-
 func TestMustSayInAnyBytes(t *testing.T) {
 	w := newWorld(t)
 	w.set("none")
@@ -123,32 +99,6 @@ func TestCitationsTheReviewFound(t *testing.T) { // INV-20
 }
 
 // The second look at 0.5.2.
-
-func TestScriptLinesAreReadAsAProgram(t *testing.T) { // INV-9
-	w := newWorld(t)
-	w.strict()
-	w.set("none")
-	p, word := "Hunter2"+"x9KqLm", "pass"+"word"
-	for _, l := range []string{
-		"mysql \\\n  -p" + p + " \\\n  db", "curl \\\n  -su joe:" + p + " \\\n  https://h/", "sshpass \\\n -p " + p + " ssh h", `login("joe", ` + word + `="Sw0rd[fish9")`, "x " + word + `="Sw0rd(fish9"`, "x " + word + `="in ` + p + `"`,
-		`cmd = ["x", "--` + word + `", "` + p + `"]`, word + ": " + p, word + " = " + p, "export " + strings.ToUpper(word) + "=" + p, `x = '` + word + "=" + p + `'`,
-	} {
-		_, e := w.keep(1, "run", "bank", "--name", "a", "--", "sh", w.write("lg.sh", l+"\n"))
-		_, after, _ := strings.Cut(e, "--not-a-login '")
-		field, _, ok := strings.Cut(after, "=WHY")
-		if !ok || strings.HasPrefix(field, "-") || strings.Contains(e, p) {
-			t.Errorf("%s: %s", l, e)
-		}
-	}
-	for _, l := range []string{
-		"self." + word + " = " + word, word + " = args." + word, word + " = self." + word, "const " + word + " = req.body." + word + ";", `read -s -p "Pass` + `word: " PASSWORD`, `curl "https://h/?token=$TOKEN&x=1"`, `print("token=" + token)`,
-		`f"https://h/?api_key={api_key}&x=1"`, `sed -e 's/token=[^&]*/token=REDACTED/' f`, `if "token=" in url:`, "date -u '+%Y-%m-%dT%H:%M:%SZ'", `token = client.get(name, "x")`, "headers = {\"Author" + "ization\": authorization}", "connect(user=user, " + word + "=" + word + ")",
-	} {
-		if code := Execute([]string{"run", "bank", "--name", "a", "--", "sh", "-n", w.write("ok.sh", ": <<'E'\n"+l+"\nE\n")}, &strings.Builder{}, &strings.Builder{}); code != 0 {
-			t.Errorf("refused, %d: %s", code, l)
-		}
-	}
-}
 
 func TestMoreOfWhichIsTheScript(t *testing.T) { // INV-30
 	w := newWorld(t)

@@ -216,31 +216,6 @@ func TestRunLoginOnTheCommandLine(t *testing.T) { // INV-30, INV-17
 	}
 }
 
-func TestRunLoginInTheOutput(t *testing.T) { // INV-30, INV-17
-	w := newWorld(t)
-	w.strict()
-	w.set("none")
-	mark := w.p("ran")
-	before := tree(t, w.p("root/bank"))
-	for _, script := range []string{`echo '{"access_token":"s3cr3tvalue99"}'`, `echo ok; echo 'password=s3cr3tvalue99' >&2`} {
-		f := w.write("s.sh", "touch "+mark+"\n"+script+"\n")
-		out, errs := w.keep(exitProblem, "run", "bank", "--name", "a", "--", "sh", "-c", `. "$0"`, f) // no script on the line, or it would be refused before
-		w.has(errs, "the command did run")
-		w.has(errs, "Nothing was stored")
-		if strings.Contains(out+errs, "s3cr3tvalue99") {
-			t.Fatal("the value was printed")
-		}
-	}
-	if _, err := os.Stat(mark); err != nil {
-		t.Fatal("it did not run")
-	}
-	for p := range tree(t, w.p("root/bank")) {
-		if _, ok := before[p]; !ok && !strings.HasSuffix(p, ".lock") {
-			t.Fatalf("stored %s", p)
-		}
-	}
-}
-
 func TestWhatAFailedCommandPrintedIsCalledThat(t *testing.T) { // INV-30: whoever cites, reads or lists it is told
 	w := newWorld(t)
 	w.set("none")
@@ -280,11 +255,6 @@ func TestFailedOutputIsNeverTheBetterOne(t *testing.T) { // INV-30, INV-9
 	w.edit("bank", "explained:\n  - {arrival: 3, why: grep found nothing}\n")
 	w.sh(exitMarked, "bank", "b", "echo garbage; exit 1")
 	w.want(first(w.keep(0, "latest", "bank", "b")), "accepted\n")
-
-	big := w.write("in/big", "pointed at")
-	w.keep(0, "put", "bank", "--pointer", "large", big)
-	w.sh(exitMarked, "bank", "big", "echo oops; exit 1")
-	w.want(first(w.keep(0, "latest", "bank", "big")), "pointed at")
 
 	w.sh(exitMarked, "bank", "c", "echo half; exit 7")
 	w.sh(0, "bank", "c", "echo whole")

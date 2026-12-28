@@ -181,76 +181,10 @@ func (s *Source) scriptEntry(k kept) Entry {
 	return e
 }
 
-// takeScript puts the script by, through the same door as anything that comes in.
-func (c *captured) takeScript(s *Source, dir, name string, o RunOptions) (err error) {
-	const not = "Nothing was run, and nothing was stored"
-	if c.waived, err = readWaivers(o.NotALogin); err != nil {
-		return err
-	}
+// takeScript puts the script by, to be kept with what it prints.
+func (c *captured) takeScript(dir, name string, o RunOptions) (err error) {
 	if c.Script, c.script, err = takeScript(o.Command, dir, name); err != nil {
-		return fmt.Errorf("the script cannot be kept: %w. %s", err, not)
-	}
-	if c.script == nil {
-		return nil
-	}
-	d := s.door(c.waived)
-	field, never, err := d.ask(c.script.from)
-	if err == nil && field == "" && !c.waived.told && !d.off {
-		field, err = loginInLines(c.script.from, d.pass)
-	}
-	c.maybe = d.maybe
-	switch {
-	case err != nil:
-		return fmt.Errorf("%s: %w. %s", c.Script.Origin, err, not)
-	case c.waived.told || c.waived.repeats(c.script.from):
-		return ErrUsage{"--not-a-login: a reason repeats the value itself, or a number or code from the file, and it would be written down. Say in words what the value is. " + not}
-	case field != "":
-		field = strings.TrimLeft(field, "-")
-		way := ""
-		if !never {
-			way = fmt.Sprintf(" Only if that value is no login at all, run it again with --not-a-login '%s=WHY'; that is kept on record.", field)
-		}
-		return fmt.Errorf("%s: the script is kept with what it prints, and its field %q holds a login credential. Let it read the login from its environment or a file.%s %s", c.Script.Origin, field, way, not)
+		return fmt.Errorf("the script cannot be kept: %w. Nothing was run, and nothing was stored", err)
 	}
 	return nil
-}
-
-// What stands after token = in a program is mostly no value but more program. That is taken out of a line
-// before it is read like a command line. Whatever is in quotes stays, and a bare word with a digit in it.
-var (
-	bareCode = regexp.MustCompile(`([:=][ \t]*)(?:[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*[(\[]|[A-Za-z_]+(?:\.[A-Za-z_]+)*(?:[ \t)}\],;]|$)|\[\^[^\]]*\][*+]?)`) // get(x, args.password, password=password)
-	filler   = regexp.MustCompile(`([:=]"?)(?:\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|\{[A-Za-z_][A-Za-z_.]*\}|REDACTED\b|\\[0-9])`)                                                  // token=$TOKEN&x=1, {token}
-	clock    = regexp.MustCompile(`%[A-Za-z](?::%[A-Za-z]+)+`)                                                                                                               // date '+%H:%M:%SZ'
-	afterEnd = regexp.MustCompile(`[:=][ \t]*["']`)
-)
-
-func withoutCode(line string) string {
-	line = clock.ReplaceAllString(line, " ")
-	// "token=" + token: this quote closes a string, so what follows it is no value.
-	for from := 0; ; {
-		m := afterEnd.FindStringIndex(line[from:])
-		if m == nil {
-			break
-		}
-		sign, at := from+m[0], from+m[1]-1
-		if from = at + 1; strings.Count(line[:at], line[at:at+1])%2 == 1 {
-			line = line[:sign] + strings.Repeat(" ", at-sign) + line[at:]
-		}
-	}
-	return bareCode.ReplaceAllString(filler.ReplaceAllString(line, "${1}$$X "), "${1}$$X ") // $X is what a line of a shell has there
-}
-
-// loginInLines looks at each line of a script as at a command line. It gives a name that --not-a-login takes.
-func loginInLines(file string, pass func(name, value string) bool) (string, error) {
-	b, err := os.ReadFile(file) // no larger than maxScript
-	if err != nil {
-		return "", err
-	}
-	text := strings.NewReplacer("\\\r\n", " ", "\\\n", " ").Replace(string(b)) // one command over several lines
-	for l := range strings.Lines(text) {
-		if _, field := loginAs([]string{withoutCode(strings.TrimRight(l, "\r\n"))}, pass); field != "" {
-			return field, nil
-		}
-	}
-	return "", nil
 }

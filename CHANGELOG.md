@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.6.0 — 2026-12-28
+
+> **Before you upgrade:** hand over the files you only pointed at (`put --pointer`), while they are still
+> there: `keep` no longer knows pointers, their citations stop opening, and an arrival with only pointers
+> whose file is gone no longer rings.
+> **After:** delete every `logins:` line from a `source.yaml`, or that source is refused (exit 4).
+> `places.yaml` is no longer read: give each of those projects a `.keep`, and say tasks whole.
+
+- A project can carry its own source: `keep declare NAME --here --what ... --who ...` makes `.keep/`. Several
+  computers may store at once, and git holds the rules and hashes. New in its `config.yaml`: `was`, `large`,
+  `closed`. See [format.md](docs/format.md#a-projects-own-keep).
+- A task is said whole, `--under ledger:W-0129`. A number alone is never stored: exit 2, with lines to copy.
+- `sources.yaml` takes `~`, relative paths, `look-in` and `{folder: ..., large: ...}`; `source.yaml` takes
+  `stays: here` or `only-here`.
+- What cannot be read now (disk away, only in the cloud) is "not read", neither good nor lost; in a project
+  a problem after 31 days (`not-read`).
+- A record says its `format`, and one from a newer `keep` is not guessed at (`newer-format`). Marks are codes.
+  `--nothing` is always written down.
+- A name that could not be cited is refused. `--taken file` dates old files by their own time.
+- `ls --json` and `check --json`: new `in_project`, `outside`, `not_read`, `stays`; `latest --json`:
+  `same_bytes_failed`. `check --refs-in` names the files that are no text.
+- **`keep` no longer looks for logins in what it is handed**: `logins` and `--not-a-login` are gone. Run a
+  scanner. The command line of `run`, `--must-say` and `--note` are still looked at.
+- `put --pointer` and `--until` are gone, and the codes `pointer-gone` and `pointer-changed` with them.
+- `run --ok` is gone: any exit code but 0 is a failure. Where 1 is an answer:
+  `keep run notes -- sh -c 'diff a b; [ $? -le 1 ]'`. What was stored with `--ok` is read as before.
+- `--must-say` takes joined words as one (`known` is not in `un_known`), and shows the line it found.
+- Bytes that only a failed command printed say so under any name.
+- A missing file, a missing source or a command without `--` is answered with the line to write.
+
 ## 0.5.7 — 2026-12-27
 
 > **`keep` no longer refuses private keys, cookies and tokens by itself.** A source without `logins` in its `source.yaml` stores what it is handed and does not look for logins, so it does not

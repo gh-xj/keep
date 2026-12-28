@@ -157,8 +157,8 @@ func TestQuietIsDeclaredWithADay(t *testing.T) { // INV-13, INV-32
 	out := w.nothing("bank", 2)
 	w.has(out, "quiet: 3d")
 	w.has(out, "does not show that 2026-12-02 is there")
-	if b, _ := os.ReadFile(w.p("root/bank/arrivals/000002/record.json")); strings.Contains(string(b), "nothing") {
-		t.Error("a source without quiet has another record than before")
+	if b, _ := os.ReadFile(w.p("root/bank/arrivals/000002/record.json")); !strings.Contains(string(b), `"nothing": true`) {
+		t.Error("what was said is not written down")
 	}
 	w.december(3)
 	w.putDay("bank", 3)
@@ -291,48 +291,4 @@ func TestDeclareAnswersInJSON(t *testing.T) {
 	out, _ = w.keep(0, "--help")
 	w.has(out, "KEEP_ROOT")
 	w.has(out, "KEEP_SOURCES")
-}
-
-func TestDoorAfterTheScan(t *testing.T) { // INV-17
-	w := newWorld(t)
-	w.strict()
-	w.papers()
-	made := "Zx9Qw2" + "Er7Ty4Ui8Op"
-	for text, want := range map[string]int{
-		"ticket=ST-9f2c7a1b" + "4d5e6f70\n":                                                             1,
-		`{"service_ticket":"TGT-12-` + made + `-cas"}`:                                                  1,
-		"ticket=ST-12345\n":                                                                             0,
-		"ticket: ST-123456789\n":                                                                        0,
-		`{"ticket":"ABC-12345678"}`:                                                                     0,
-		"ticket=2026-04-06-T05-q1-estimated\n":                                                          0,
-		"<br/>password = \"" + made + "\"\n":                                                            1,
-		"<p>x<br>Pass" + "word: " + made + "<br>\n":                                                     1,
-		"<br/>password: see-the-letter\n":                                                               0,
-		`{"token":{"region":"` + made + `"}}`:                                                           1,
-		`{"token":{"region":"abcdefgh12345678"}}`:                                                       0,
-		`{"token":{"address":"0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B"}}`:                            0,
-		`{"token":{"text":"Hello2World is a sentence"}}`:                                                0,
-		"authorization: not_sent\n":                                                                     0,
-		`{"password":"not_sent"}`:                                                                       0,
-		`{"token":"1password"}`:                                                                         0,
-		`<td>api_key = &quot;sk-your-openai-key&quot;</td>` + "\n":                                      0,
-		"  api_key: &quot;sk-your-openai-api-key&quot;\n":                                               0,
-		"  api_key: &quot;" + made + "&quot;\n":                                                         1,
-		`x --api-key \u003cspan class=\"s\"\u003e` + made + `\u003c/span\u003e` + "\n":                  1,
-		`x --api-key \u003cspan class=\"s\"\u003e$API_KEY\u003c/span\u003e` + "\n":                      0,
-		`x --api-key \u0026quot;$KEY\u0026quot; or --api-key \u0026quot;` + made + `\u0026quot;` + "\n": 1,
-		"password = &quot;ab&lt;" + made + "&quot;\n":                                                   1,
-		"password: ab\\nK8x" + made + "\n":                                                              1,
-		`{"api_key":"fc-YOUR_API_KEY"}`:                                                                 0,
-		"<!doctype html><p>one, token, two</p>\n":                                                       0,
-		"name,token,x\n1,2,3\n":                                                                         1,
-		`{"password":"1password"}`:                                                                      1,
-		`{"token":"example` + made + `"}`:                                                               1,
-	} {
-		out, e := w.keep(want, "put", "work", "--dry-run", w.write("d.txt", text))
-		_ = out
-		if strings.Contains(e, made) {
-			t.Error("a value was printed")
-		}
-	}
 }

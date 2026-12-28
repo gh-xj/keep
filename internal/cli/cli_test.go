@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,12 +22,11 @@ import (
 // world is a throwaway home with its own list of sources and its own clock.
 type world struct {
 	*testing.T
-	dir    string
-	logins string // what every source is declared with; newWorld says sure, since most tests of the door want one
+	dir string
 }
 
 func newWorld(t *testing.T) *world {
-	w := &world{T: t, dir: t.TempDir(), logins: "sure"}
+	w := &world{T: t, dir: t.TempDir()}
 	t.Setenv("KEEP_SOURCES", w.p("cfg/sources.yaml"))
 	t.Setenv("KEEP_ROOT", w.p("root"))
 	store.Localtime = filepath.Join(w.dir, "localtime") // the tests speak of the days of one zone, wherever they run
@@ -60,19 +60,17 @@ func (w *world) write(name, body string) string {
 	return p
 }
 
-// strict declares every source from here on with logins: strict, so that what is only named like a login is refused too.
-func (w *world) strict() { w.logins = "strict" }
+// unstored is keep run with a command after which the source cannot be locked, so what it printed cannot be stored.
+func (w *world) unstored(source string, args ...string) (stdout, stderr string) {
+	w.Helper()
+	folder, at := w.p("root/"+source), slices.Index(args, "--")+1
+	defer os.Chmod(folder+"/.lock", 0o600)
+	all := slices.Concat([]string{"run", source}, args[:at], []string{"sh", "-c", `: >> "$0/.lock"; chmod 0 "$0/.lock"; exec "$@"`, folder}, args[at:])
+	return w.keep(1, all...)
+}
 
 func (w *world) keep(want int, args ...string) (stdout, stderr string) {
 	w.Helper()
-	if w.logins != "" && args[0] == "declare" {
-		defer func() {
-			f := w.p("root/" + args[1] + "/source.yaml")
-			if b, err := os.ReadFile(f); err == nil && !strings.Contains(string(b), "logins:") {
-				w.rewrite("root/"+args[1]+"/source.yaml", "zone: ", "logins: "+w.logins+"\nzone: ")
-			}
-		}()
-	}
 	var o, e bytes.Buffer
 	if got := Execute(args, &o, &e); got != want {
 		w.Fatalf("keep %s: exit %d, want %d\n%s%s", strings.Join(args, " "), got, want, o.String(), e.String())
@@ -227,7 +225,7 @@ func TestAccidentsShow(t *testing.T) { // INV-5
 			_ = os.Chmod(p, 0o600)
 			return os.WriteFile(p, bytes.Replace(b, []byte(`"handed": 1`), []byte(`"handed": 9`), 1), 0o600)
 		}, "arrival 1: its record was changed"},
-		"folder gone": {func(w *world) error { return os.RemoveAll(w.p("root/chat")) }, "its folder or source.yaml is gone"},
+		"folder gone": {func(w *world) error { return os.RemoveAll(w.p("root/chat")) }, "its folder or its declaration is gone"},
 		"off the list": {func(w *world) error {
 			return os.WriteFile(w.p("cfg/sources.yaml"), []byte("bank: "+w.p("root/bank")+"\n"), 0o600)
 		}, "chat: it is not in the list of sources"},
@@ -519,44 +517,6 @@ func TestNothingPrivateIsPrinted(t *testing.T) { // INV-15
 	}
 }
 
-func TestCredentials(t *testing.T) { // INV-17
-	w := newWorld(t)
-	w.strict()
-	w.chat()
-	w.set("31d")
-	value := strings.Repeat("z9", 8)
-	for i, body := range []string{
-		`{"rows":[1],"session":{"accessToken":"` + value + `"}}`, `[{"name":"Cookie","value":"` + value + `"}]`, `{"cookies":[{"n":1}]}`,
-		"# Netscape HTTP Cookie File\n.example.org\tTRUE\t/\tTRUE\t0\tsid\t" + value + "\n", "GET /\nSet-Cookie: " + value + "\n", "export API_KEY=" + value + "\n", "title,username,password\nx,y,z\n",
-	} {
-		_, e := w.keep(1, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/%d", i), body))
-		w.has(e, "login")
-		if strings.Contains(e, value) {
-			t.Fatalf("the value was printed: %s", e)
-		}
-	}
-	for i, v := range []string{`$2b$10$` + value, "your" + value, "hunter2.hunter2", value + "(", "xx" + value, "<" + value, value + "+" + value, "'" + value + "' + x"} {
-		w.keep(1, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/v%d", i), "# a manual\npassword = "+v+"\n"))
-	}
-	w.keep(1, "put", "chat", w.write("in/a.jsonl", `{"id":1,"ts":1798300000,"refresh_token":"`+value+`"}`))
-	if got, _ := filepath.Glob(w.p("root/*/arrivals/*")); len(got) != 0 {
-		t.Fatalf("something was stored: %v", got)
-	}
-	w.keep(0, "put", "chat", w.write("in/a.jsonl", msg(1, "2026-12-26T19:00:00Z", `my password: `+value+` and "token":"`+value+`"`)))
-	w.keep(0, "put", "bank", "--covers", "none", w.write("in/ok.json", `{"next_page_token":"`+value+`","token":3,"password":""}`))
-	w.keep(0, "put", "bank", "--covers", "none", w.write("in/book.md", "# a book about programs\n"+ // what stands for a login and is none
-		"    client_secret=os.getenv('CLIENT_SECRET'),\n    client_secret=client_secret)\n  api_key=self.openai_api_key)\n"+
-		"export API_KEY=${MY_API_KEY}\nTOKEN=$MY_TOKEN\nAPI_KEY='your_key_here'\ntoken: <your-token-here>\napi_key=os.environ[\"KEY\"])\nsecret: xxxxxxxxxxxx\n"+
-		"  cookie = settings.read()\n  cookie = theName + '=' + theValue + '; expires=' + when + '; path=/'\n  cookie = theName + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'\n"))
-	w.keep(0, "put", "bank", "--covers", "none", w.write("in/page.html", "api_key = 'xxxx-xxx-xxx'\nTOKEN: XXXXXXXX-XXXX-XXXX\n"))
-	w.keep(0, "put", "bank", "--covers", "none", w.write("in/page.json", `{"api_key":"xxxx-xxx-xxx","headers":[{"name":"Cookie","value":"xxxxxxxx"}]}`))
-	for i, v := range []string{"xxxx-xxx-xx7", "xxxx-" + value, "sk-xxxx-abcdefgh"} { // one other character, and it may be real
-		w.keep(1, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/x%d.md", i), "api_key = '"+v+"'\n"))
-		w.keep(1, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/x%d.json", i), `{"api_key":"`+v+`"}`))
-	}
-	w.keep(1, "put", "bank", "--covers", "none", w.write("in/book2.md", "client_secret=os.getenv('CLIENT_SECRET')\nclient_secret="+value+"\n"))
-}
-
 func TestPlainTextInGit(t *testing.T) { // INV-18
 	w := newWorld(t)
 	repo := w.p("root")
@@ -708,114 +668,4 @@ func TestOnlineOnlyFileSaysWhatToDo(t *testing.T) {
 	if other := errors.New("x"); onlineOnly(other) != other || onlineOnly(nil) != nil {
 		t.Fatal("other errors stay as they are")
 	}
-}
-
-// What stands in the place of a login is no login, in text and in JSON alike; what may be one still is.
-func TestNoLoginAfterAll(t *testing.T) { // INV-17
-	w := newWorld(t)
-	w.strict()
-	w.set("31d")
-	for i, l := range []string{
-		"password: changeme", "password: CHANGE_ME", "password: ********", "token: ••••••••••••", "token: xxxxxxxx...", "token: sk-xxxxxxxxxxxx",
-		"secret: REDACTED", "secret: [redacted]", "password: required,", "token: q3_cross_pane_collaboration", "token: next-page-cursor",
-	} {
-		w.keep(0, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/%d.md", i), l+"\n"))
-		name, v, _ := strings.Cut(l, ": ")
-		w.keep(0, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/%d.json", i), fmt.Sprintf(`{%q:%q,"headers":[{"name":%q,"value":%q}]}`, name, v, name, v)))
-	}
-	w.keep(0, "put", "bank", "--covers", "none", w.write("in/code.json", `{"token":"${API_TOKEN}","password":"<your password>","secret":"{{ vault.secret }}","api_key":"your_key_here"}`))
-	for i, l := range []string{
-		"pass" + "word: correct-horse-battery-staple", "secret: q3_cross_pane_collaboration", // words can be a password
-		"tok" + "en: Zq_16C7e42F292c6912E7710c838347Ae", "tok" + "en: a8f3k2_q9x7m1", "tok" + "en: 123e4567-e89b-12d3-a456-426614174000",
-		"pass" + "word: changeme2026!", "pass" + "word: redacted-Zx81pq", "tok" + "en: sk-xxxx9fQ2", "tok" + "en: abcdefghijklmnop",
-	} {
-		w.keep(1, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/real%d.md", i), l+"\n"))
-		name, v, _ := strings.Cut(l, ": ")
-		w.keep(1, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/real%d.json", i), fmt.Sprintf(`{%q:%q}`, name, v)))
-	}
-}
-
-// A login in a header: its scheme, or a short cookie before it, does not hide it.
-func TestLoginInAHeader(t *testing.T) { // INV-17
-	w := newWorld(t)
-	w.strict()
-	w.set("31d")
-	v := strings.Repeat("Zq7", 8) // made up
-	put := func(want int, i int, body string) {
-		t.Helper()
-		_, e := w.keep(want, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/%d-%d", want, i), body))
-		if strings.Contains(e, v) {
-			t.Fatalf("the value was printed: %s", e)
-		}
-	}
-	for i, l := range []string{
-		"Authorization: Bearer " + v, "authorization: bearer " + v, "> Authorization: Bearer " + v, "Authorization: Basic " + v + "==", "Authorization: token " + v,
-		`"Authorization": "Bearer ` + v + `",`, "Proxy-Authorization: Basic " + v, "x-api-key: " + v, "> x-api-key: " + v, "Cookie: a=1; sid=" + v, "> cookie: sid=" + v,
-		"< Set-Cookie: s=" + v + "; Path=/",
-	} {
-		put(1, i, "GET / HTTP/1.1\n"+l+"\n")
-	}
-	put(1, 90, `{"headers":{"Authorization":"Bearer `+v+`"}}`)
-	for i, l := range []string{
-		"Authorization: Bearer authentication is what most services use.", "Authorization: Bearer <access token>", "Authorization: Bearer ${ACCESS_TOKEN}",
-		"Authorization: Bearer $ACCESS_TOKEN", "Authorization: Bearer YOUR_ACCESS_TOKEN", "Authorization: Bearer xxxxxxxxxxxxxxxx", "Authorization: Bearer [REDACTED]",
-		`"Authorization": f"Bearer {access_token}",`, `"Authorization": "Bearer {access_token}"`, `'Authorization': 'Bearer ' + accessToken,`, "Authorization: Bearer",
-		"The header Authorization: Bearer " + "carries the token.", "Cookie: a small file that a site leaves behind; see page=12",
-		"> Authorization: a quoted remark about it", "Authorization: Basic ESTA/visa-waiver", "authorization: basic 2026-03-01", "Authorization: Bearer (JWT-based)",
-		"Authorization: Bearer eyJhbGci...", "Cookie: used for x; duration=13 months; purpose=analytics", "Cookie: a=b; expires=2026-12-31",
-	} {
-		put(0, i, "# how it works\n"+l+"\n")
-	}
-	for i, l := range []string{ // in JSON a value is a value, not prose
-		`{"authorization":"Bearer correcthorsebattery"}`, `{"name":"Authorization","value":"Bearer abcdefghijklmnop"}`, `{"password":"your_real_pw_99"}`,
-		`{"password":"${not a placeholder}hunter2"}`, `{"Authorization":"ApiKey ` + v + `"}`,
-	} {
-		put(1, 200+i, l)
-	}
-	put(0, 90, `{"headers":{"Authorization":"Bearer <access token>","X":1},"more":[{"authorization":"Bearer {access_token}"}]}`)
-}
-
-func TestLoginsInMoreFiles(t *testing.T) { // INV-17
-	w := newWorld(t)
-	w.strict()
-	w.papers()
-	v := "Zq7mK2p" + "Rt9wXv4b"
-	n := 0
-	put := func(want int, text string) {
-		t.Helper()
-		n++
-		out, e := w.keep(want, "put", "work", w.write(fmt.Sprintf("in/%d.txt", n), text))
-		if strings.Contains(out+e, v) {
-			t.Fatal("the value was printed")
-		}
-	}
-	long := strings.Repeat("Ab1+", 16)
-	for _, text := range []string{
-		"HTTP/2 200\r\ncontent-type: application/json\r\n\r\n{\"access_token\":\"" + v + "\"}\n", // curl -i
-		"\ufeff{\"password\":\"" + v + "\"}",
-		"{\"n\":1}\n{broken\n{\"a\":{\"password\":\"" + v + "\"}}\n",
-		"{'user': 'me', 'password': '" + v + "'}\n",
-		"users:\n  - password: " + v + "\n",
-		`{"header":[{"key":"Authorization","value":"Bearer ` + v + `"}]}`,
-		"Authorization: Bot " + v + "\n", `{"name":"password","key":"f1","value":"` + v + `"}`,
-		"notes\n-----BEGIN RSA PRIVATE" + " KEY-----\n" + long + "\n",
-		"https://me:" + v + "@example.org\n",
-	} {
-		put(1, text)
-	}
-	for _, text := range []string{
-		"- Token: 每百万0.5美元\n- cookie: 有效期30天\n- password: 6-20位，区分大小写\n- password: 2026-12-27 changed\n- password: 2026-12-27T10:00\n- token: 1,234,567\n- cookie: https://example.org/2024/policy\n- secret: db-creds-v2\n- secret: /etc/app1/secret.txt\n- cookie: cookies-2026.txt\n",
-		"<p>\n{\"cookie\":{\"consent\":true},\"a\":1}\n{\"cookies\":[\"necessary\",\"stats\"]}\n{\"password\":\"Enter your password\"}\n{\"level\":\"info\",\"token\":\"next page 12\"}\n</p>\n",
-		"<script>var t={\"password\":\"Enter your password\",\"csrfToken\":\"" + v + "\"}</script>\n", // a saved page
-		"- Password: something you know\n- Cookies: necessary\n",
-		"-----BEGIN RSA PRIVATE" + " KEY-----\n...\n", "-----BEGIN CERTIFICATE-----\n" + long + "\n",
-		`{"list":[{"key":"token","value":"next_page_cursor"}]}`,
-		"see https://user:password@example.org for the form\n", "https://user:password@example.org\n",
-		"{'password': get_password(x)}\n", "{\"n\":1}\n{broken\n{\"password\":\"${PASSWORD_OF_ALL}\"}\n",
-	} {
-		put(0, text)
-	}
-	cells := w.write("in/cells.csv", "id,password\n1,correct horse battery staple\n")
-	w.keep(2, "put", "work", "--not-a-login", "password=correct horse battery staple is a famous example", cells)
-	w.keep(0, "put", "work", "--not-a-login", "password=the password column has the example of a comic", cells)
 }

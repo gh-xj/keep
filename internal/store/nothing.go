@@ -19,7 +19,7 @@ type said struct {
 
 func (s *Source) nothings(all []*arrival) (out []said) {
 	for _, a := range all {
-		if a.void || a.raw == nil || !a.Nothing || a.Covers == "" || a.Partial || len(a.Failed) > 0 {
+		if a.void || a.raw == nil || !a.Nothing || a.Declared.Quiet == "" || a.Covers == "" || a.Partial || len(a.Failed) > 0 {
 			continue
 		}
 		if from, to, err := ParsePeriod(a.Covers, a.zone(s)); err == nil {

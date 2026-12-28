@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf16"
 )
@@ -28,7 +29,7 @@ func readNotes(given []string) (map[string]string, error) {
 			return nil, ErrUsage{"--note " + k + ": a login is never kept. " + nothingStored}
 		}
 		out[k] = cleanAddress(v)
-		if label := formOf(out[k], false, func(_, _ string) bool { return false }); label != "" {
+		if label := formOf(out[k]); label != "" {
 			return nil, fmt.Errorf("--note %s has a %s in it, and a login is never written down with where something came from. %s", k, label, nothingStored)
 		}
 	}
@@ -128,4 +129,22 @@ func addresses(b []byte) (out []string) {
 
 func reference(source, name, sum string) string {
 	return fmt.Sprintf("keep:%s/%s sha256:%s", source, strings.NewReplacer("\n", " ", "\r", " ").Replace(name), sum[:16])
+}
+
+// citable says that the line keep prints for this name is read back as that name, by ParseRef and by the reader of texts.
+func citable(source, name string) bool {
+	const sum, blanks = "0123456789abcdef", " \t\u00a0"
+	same := func(r Ref) bool {
+		return r.Source == source && r.Sum == sum && strings.TrimRight(r.Name, blanks) == strings.TrimRight(name, blanks)
+	}
+	line := reference(source, name, sum)
+	one, ok := ParseRef(line)
+	in, err := RefsIn(strings.NewReader(line))
+	return ok && same(one) && err == nil && slices.ContainsFunc(in, func(r Ref) bool { // a longer name can hold a mention of its own
+		return same(r) || slices.ContainsFunc(r.Longer, same)
+	})
+}
+
+func uncitable(name string) error {
+	return ErrUsage{fmt.Sprintf("%q: the line keep would print to cite it cannot be read back, as with \" sha256:\" or a line break in a name. Call it something else with --name. %s", name, nothingStored)}
 }

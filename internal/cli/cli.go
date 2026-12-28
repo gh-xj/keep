@@ -2,11 +2,13 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,7 +20,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.5.7"
+var version = "0.6.0"
 
 const (
 	exitOK = iota
@@ -62,11 +64,12 @@ func (g *cli) cannot(args []string, text string, err error) {
 }
 
 type declareCmd struct {
-	Name  string   `arg:"" help:"Short name, a-z 0-9 and -."`
-	What  string   `required:"" help:"What it is, in a few words."`
-	Who   string   `required:"" help:"Who fetches it and gets asked when it breaks."`
-	Kind  string   `required:"" enum:"files,rows" help:"files: an export, a statement or a folder that comes again from time to time. rows: something that keeps growing (chats), one JSON object per line."`
-	Every string   `required:"" help:"Somebody looks at least this often: 1d, 31d; or none."`
+	Name  string   `arg:"" optional:"" help:"Short name, a-z 0-9 and -. With --here it can be left out where a .keep is already."`
+	Here  bool     `help:"In the .keep of the project in the current folder: its rules and originals then go where the project goes. Files only; needs NAME, --what and --who, or nothing when the .keep came with the project."`
+	What  string   `help:"What it is, in a few words."`
+	Who   string   `help:"Who fetches it and gets asked when it breaks."`
+	Kind  string   `placeholder:"files|rows" help:"files: an export, a statement or a folder that comes again from time to time. rows: something that keeps growing (chats), one JSON object per line."`
+	Every string   `help:"Somebody looks at least this often: 1d, 31d; or none."`
 	Due   string   `help:"files with periods: how long after the end of a period the next one may take to arrive, such as 45d for a monthly statement that comes two weeks later; or none (default: every and a day)."`
 	Quiet string   `help:"files: for how long put --nothing --covers PERIOD may stand for its period, such as 3d; longer rings, because a collector that no longer gets in says it too. rows, required: the longest silence of the whole source that is still normal, such as 30h; or none. One chat or account that falls silent among others does not ring; what must ring alone is declared as a source of its own."`
 	ID    []string `help:"rows, required: the fields that make two rows the same item, such as local_id,timestamp."`
@@ -79,41 +82,58 @@ type declareCmd struct {
 
 func (c *declareCmd) Run(g *cli) error {
 	s := &store.Source{Name: c.Name, What: c.What, Who: c.Who, Kind: c.Kind, Every: c.Every, Due: c.Due, Quiet: c.Quiet, ID: c.ID, Time: c.Time, From: c.From, Zone: c.Zone, Folder: c.At}
+	if c.Here {
+		if c.At != "" || c.Kind != "" && c.Kind != store.Files {
+			return store.ErrUsage{Text: "--here is the folder .keep in this one, for files; leave out --at and --kind"}
+		}
+		at, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		s.Folder = filepath.Join(at, ".keep")
+	} else {
+		for _, f := range [][2]string{{"NAME", c.Name}, {"--what", c.What}, {"--who", c.Who}, {"--kind", c.Kind}, {"--every", c.Every}} {
+			if f[1] == "" {
+				return store.ErrUsage{Text: "missing: " + f[0] + ". A source needs NAME, --what, --who, --kind and --every; the .keep of a project needs --here, NAME, --what and --who"}
+			}
+		}
+	}
 	if err := g.home.Declare(s); err != nil {
+		if c.Here && errors.Is(err, store.ErrBack) { // nothing to complain about: it is what --here is for
+			fmt.Fprintf(g.out, "%s: %s is on the list of this computer\n", s.Name, s.Folder)
+			return nil
+		}
 		return err // also store.ErrBack: nothing given now was used
 	}
 	if c.JSON {
 		return g.json(map[string]any{"source": s.Name, "folder": s.Folder, "zone": s.Zone, "kind": s.Kind})
 	}
-	if text := s.Never(); text != "" {
+	if text := s.Never(); text != "" && !c.Here {
 		fmt.Fprintf(g.err, "%s: note: %s\n", c.Name, text)
 	}
-	fmt.Fprintf(g.out, "%s: declared in %s/source.yaml; days and months are counted in %s\n", c.Name, s.Folder, s.Zone)
+	fmt.Fprintf(g.out, "%s: declared in %s; days and months are counted in %s\n", c.Name, s.Yaml(), s.Zone)
 	return nil
 }
 
 type putCmd struct {
-	Source  string   `arg:"" help:"Can be left out where places.yaml names it, for files that are there."`
+	Source  string   `arg:"" help:"Can be left out inside a project that has a .keep, for files that are there."`
 	Paths   []string `arg:"" optional:"" name:"path" help:"Files or folders. For rows: one OBJECT.jsonl per chat or account, or a folder of them."`
 	Covers  string   `help:"files: the period this covers, such as 2026-03 or 2026-03-05..2026-03-31, or none. Missing months are found by it. Not needed for a source declared with --every none."`
-	Taken   *string  `help:"When this was read at the source, if not now. For old exports. Without an offset it is a time in the zone of the source."`
+	Taken   *string  `help:"When this was read at the source, if not now. For old exports. Without an offset it is a time in the zone of the source. file: when the newest of the files was last changed, for old files that nobody knows more about; each file also keeps its own time."`
 	Failed  []string `sep:"none" placeholder:"PART" help:"A part (a chat, a file) that could not be read this time; repeat for each. Needs no PATH if nothing else was read. It rings until the next put without it, which says that everything was read, also what this one missed."`
 	Partial bool     `help:"You did not look at everything, so this does not count as a look at the whole source."`
 	Nothing bool     `help:"You looked and there was nothing to hand over. With --covers PERIOD it stands for that period, in a source of files that declares quiet."`
 	Saw     string   `type:"path" placeholder:"LIST" help:"A file, or - for standard input, with the name of everything that is at the source now, one a line; also what is neither new nor due. Files: the path as latest lists it. Rows: OBJECT#ID. latest --gone then tells what is gone."`
 	Of      []string `sep:"none" placeholder:"PART" help:"The list has this part, and all of it: an object, a folder, or raw__* for the names that begin with raw__; repeat for each. Each is then compared by itself. Add --partial when these are not all parts of the source."`
-	Pointer *string  `placeholder:"WHY" help:"files: do not keep the bytes, only write down where they are and their hash; for what is too large or will not last. Say why. The file can then be lost: when in doubt leave this out."`
-	Until   string   `placeholder:"DAY" help:"With --pointer: after this day it is no problem when the file is gone."`
 	Name    string   `help:"What the one file is to be called, or the content of standard input, when PATH is - (default for that: a name made from its address, or from the time). Rows: OBJECT.jsonl."`
-	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as one for each piece of research. Where places.yaml has a line for the current folder: TASK goes below the folder named there, and what has a / in it is taken as it stands."`
+	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as one for each piece of research. Inside a project that has a .keep it can be left out when the branch or the current folder names one task. PROJECT:TASK is a task of another project."`
 	Note    []string `sep:"none" placeholder:"KEY=VALUE" help:"Something worth knowing about this arrival that nobody can find out later, such as from=https://example.org/page; repeat for more. What may be a login is taken out of an address."`
 	List    string   `type:"path" placeholder:"LIST" help:"files: more files, each with its own address. A file, or - for standard input; on each line a PATH, a tab and the address, or KEY=VALUE, with a tab before each."`
 	By      string   `env:"KEEP_BY" help:"Who hands this over (default: $KEEP_BY)."`
 	Refs    bool     `help:"Print only the lines by which to cite each file or row; without it they follow the answer, for up to three files. Paste the line into the report; keep latest opens it, keep check --refs-in verifies it."`
 	JSON    bool     `help:"Answer with one JSON object."`
 
-	DryRun    bool     `help:"Store nothing, only say what this would do, with the exit code it would have; with --refs also what each file would be called."`
-	NotALogin []string `name:"not-a-login" sep:"none" placeholder:"FIELD=WHY" help:"Only in a source with logins: sure or strict, and for a value that is no login: after a refusal let this field through, in these files, and say why; repeat for more. Kept on record and shown at every check, in place of a warning. A cookie file is never let through."`
+	DryRun bool `help:"Store nothing, only say what this would do, with the exit code it would have; with --refs also what each file would be called."`
 }
 
 // onlineOnly explains what macOS says when a program reads a file of iCloud or Dropbox that is not on this machine.
@@ -145,32 +165,26 @@ func (c *putCmd) Run(g *cli) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(c.Source); here.Source != "" && (err == nil && (len(c.Paths) == 0 || g.home.Alike(c.Source) == "") || c.Source == "-") && !g.home.Finder().Known(c.Source) { // put FILE, where places.yaml names the source
-		c.Source, c.Paths = here.Source, append([]string{c.Source}, c.Paths...)
+	if _, err := os.Stat(c.Source); (here.Source != "" || here.Whose(c.Under)) && (err == nil && (len(c.Paths) == 0 || g.home.Alike(c.Source) == "") || c.Source == "-") && !g.home.Finder().Known(c.Source) { // put FILE, and the source is worked out
+		c.Source, c.Paths = "", append([]string{c.Source}, c.Paths...)
 	}
-	how := ""
-	if len(c.Paths) > 0 || c.List != "" || c.Under != "" {
-		if c.Under, how, err = here.Folder(g.home, c.Source, c.Under); err != nil {
-			return err
-		}
+	place, err := here.Place(c.Source, c.Under, len(c.Paths) > 0 || c.List != "")
+	if err != nil {
+		return here.NoSource(err, false)
 	}
+	c.Source, c.Under = place.Source, place.Under
 	r, err := g.home.Put(c.Source, store.PutOptions{Paths: c.Paths, Covers: c.Covers, Taken: c.Taken, Failed: c.Failed, Partial: c.Partial, Nothing: c.Nothing,
-		Under: c.Under, Notes: c.Note, List: list, By: c.By, Saw: saw, Of: c.Of, Name: c.Name, In: os.Stdin, Pointer: c.Pointer, Until: c.Until, NotALogin: c.NotALogin, DryRun: c.DryRun})
+		Under: c.Under, Notes: c.Note, List: list, By: c.By, Saw: saw, Of: c.Of, Name: c.Name, In: os.Stdin, DryRun: c.DryRun})
 	if r == nil {
-		return onlineOnly(err)
+		return onlineOnly(here.NoSource(err, false))
 	}
-	g.folder(r, c.Under, how)
+	g.folder(place)
 	it, arrival := fmt.Sprintf("arrival %d", r.Arrival), any(r.Arrival)
 	if c.DryRun { // nothing that could be cited: it is not there. The names are for whoever asks for lines
 		if c.Refs && !c.JSON {
 			names := []string{}
 			for _, m := range r.Set {
 				names = append(names, m.Path)
-			}
-			if r.Pointers != nil {
-				for _, p := range r.Pointers.Files {
-					names = append(names, p.Path)
-				}
 			}
 			for _, n := range names {
 				fmt.Fprintf(g.err, "%s: it would be called %s\n", r.Source, n)
@@ -190,30 +204,24 @@ func (c *putCmd) Run(g *cli) error {
 	}
 	for _, d := range r.Doubts {
 		if c.DryRun {
-			fmt.Fprintf(g.err, "%s: this would be marked: %s: %d\n", r.Source, d.What, d.Count)
+			fmt.Fprintf(g.err, "%s: this would be marked: %s: %d\n", r.Source, d.Text(), d.Count)
 		} else {
-			fmt.Fprintf(g.err, "%s: %s is stored but marked: %s: %d. keep check stays red until source.yaml explains or voids it\n", r.Source, it, d.What, d.Count)
+			fmt.Fprintf(g.err, "%s: %s is stored but marked: %s: %d. keep check stays red until %s explains or voids it\n", r.Source, it, d.Text(), d.Count, r.Yaml)
 		}
 		g.code = exitMarked
 	}
 	if r.Unread != "" {
 		fmt.Fprintf(g.err, "%s: the first row like that: %s\n", r.Source, r.Unread)
 	}
-	through := []string{}
-	for _, x := range r.NotALogin {
-		through = append(through, x.Field)
-		fmt.Fprintf(g.err, "%s: %s: let through as no login: %s\n", r.Source, it, x.Field)
+	if r.Doubtful != "" {
+		fmt.Fprintf(g.err, "%s: note: %s\n", r.Source, r.Doubtful)
 	}
-	g.mayHold(r, c.DryRun)
 	if n := len(r.Unshown); n > 0 && !c.DryRun {
 		x, more := r.Unshown[0], ""
 		if n > 1 {
 			more = fmt.Sprintf(" and %d more", n-1)
 		}
-		fmt.Fprintf(g.err, "%s: these bytes were kept before, and latest goes on showing the notes of arrival %d, not yours: %s%s. If those are wrong: void that arrival in source.yaml, and put all of its files again\n", r.Source, x.Arrival, x.Path, more)
-	}
-	if len(r.Unwaived) > 0 {
-		fmt.Fprintf(g.err, "%s: %s: --not-a-login was not needed, nothing was let through for: %s\n", r.Source, it, strings.Join(r.Unwaived, ", "))
+		fmt.Fprintf(g.err, "%s: these bytes were kept before, and latest goes on showing the notes of arrival %d, not yours: %s%s. If those are wrong: void that arrival in %s, and put all of its files again\n", r.Source, x.Arrival, x.Path, more, r.Yaml)
 	}
 	lines := r.Refs
 	if !c.Refs {
@@ -224,7 +232,7 @@ func (c *putCmd) Run(g *cli) error {
 		fmt.Fprintf(g.err, "%s: the bytes were kept before under another name, %s; the new name is on record too%s\n", r.Source, r.Before, others(r.Renamed-1))
 	}
 	if c.JSON {
-		out := map[string]any{"source": r.Source, "arrival": arrival, "dry_run": c.DryRun, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "only_pointers": r.Pointers != nil, "not_a_login": through, "may_hold_login": append([]string{}, r.MayHold...)}
+		out := map[string]any{"source": r.Source, "arrival": arrival, "dry_run": c.DryRun, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs}
 		if r.Covers != "" {
 			out["covers"], out["counts_up_to"] = r.Covers, r.Filled // null: check does not count it
 		}
@@ -233,13 +241,6 @@ func (c *putCmd) Run(g *cli) error {
 	status := g.out
 	if c.Refs { // L=$(keep put ... --refs) is to hold the lines and nothing else
 		status = g.err
-	}
-	if r.Pointers != nil {
-		fmt.Fprintf(status, "%s: %s: only pointers, the bytes are not kept: %d files\n", r.Source, it, len(r.Pointers.Files))
-		for _, l := range r.Refs {
-			fmt.Fprintln(g.out, l)
-		}
-		return err
 	}
 	unit := "files"
 	if r.Declared.Kind == store.Rows {
@@ -257,9 +258,9 @@ func (c *putCmd) Run(g *cli) error {
 	case r.Covers == "" || r.Partial:
 	case len(r.Failed) > 0:
 		fmt.Fprint(status, "; not all of it was read, so it fills no period")
-	case r.Nothing && r.TooLong:
+	case r.Counts && r.TooLong:
 		fmt.Fprintf(status, "; for longer than quiet %s there was only \"nothing\", so keep check rings: look at the source yourself, a collector that no longer gets in says it too", r.Declared.Quiet)
-	case r.Nothing:
+	case r.Counts:
 		fmt.Fprintf(status, "; on record: nothing new for %s. After more than %s of that in a row it rings (quiet %s)", r.Covers, r.Declared.Quiet, r.Declared.Quiet)
 	case r.Filled == nil && c.Nothing && r.Declared.Quiet == "":
 		fmt.Fprintf(status, "; \"nothing\" does not show that %s is there, so check will miss it. If days without anything are normal here, say for how long: a line quiet: 3d in source.yaml, and under changed: {what: quiet, from: none, to: 3d, on: FIRST-SUCH-DAY, why: ...}; then say this again. Or the next file holds both: --covers FROM..TO", r.Covers)
@@ -281,9 +282,9 @@ func (c *putCmd) Run(g *cli) error {
 }
 
 // folder says which folder was worked out, so that a wrong one is seen at once.
-func (g *cli) folder(r *store.Record, under, how string) {
-	if how != "" {
-		fmt.Fprintf(g.err, "%s: folder %s (%s)\n", r.Source, under, how)
+func (g *cli) folder(p store.Goes) {
+	if p.How != "" {
+		fmt.Fprintf(g.err, "%s: folder %s (%s)\n", p.Source, cmp.Or(p.Under, "none"), p.How)
 	}
 }
 
@@ -294,22 +295,6 @@ func others(n int) string {
 		return ""
 	}
 	return fmt.Sprintf("; the same for %d more", n)
-}
-
-// mayHold warns of fields that are named like a login and were stored. The value is not said.
-func (g *cli) mayHold(r *store.Record, dry bool) {
-	if len(r.MayHold) == 0 {
-		return
-	}
-	files, more := r.MayIn, ""
-	if n := len(files) - 3; n > 0 {
-		files, more = files[:3], fmt.Sprintf(" and %d more", n)
-	}
-	it := fmt.Sprintf("WARNING: stored as arrival %d, and it may hold a login", r.Arrival)
-	if dry {
-		it = "WARNING: this would be stored, and it may hold a login"
-	}
-	fmt.Fprintf(g.err, "%s: %s: the field %s in %s%s is named or formed like one. Look at the value without printing it. If it is one, change that login where it is used, for keep deletes nothing; SECURITY.md says how to take it out by hand. If it is none, there is nothing to do\n", r.Source, it, strings.Join(r.MayHold, ", "), strings.Join(files, ", "), more)
 }
 
 func readList(p string) ([]byte, error) {
@@ -366,9 +351,6 @@ func (c *latestCmd) Run(g *cli) error {
 				}
 				return noScreen(size)
 			}
-			if err == nil && f.Pointed(ref) {
-				fmt.Fprintln(g.err, "only a pointer: these bytes are not kept, they were read from where they are")
-			}
 			e, named, _ := f.Look(ref)
 			if err == nil && !named {
 				fmt.Fprintln(g.err, "note: it is kept under that name only in an arrival that source.yaml calls void")
@@ -420,19 +402,8 @@ func (c *latestCmd) Run(g *cli) error {
 			fmt.Fprintln(g.out, e.Name)
 		}
 	}
-	if l.Pointed > 0 {
-		left := ""
-		if c.To != "" {
-			left, g.code = ", so they were left out", exitProblem
-		}
-		fmt.Fprintf(g.err, "%s: files that are not kept, only pointed at%s: %d\n", c.Source, left, l.Pointed)
-	}
-	for i, p := range l.Aside {
-		if i == 20 {
-			fmt.Fprintf(g.err, "%s: and %d more; keep latest %s --json has them all, as only_pointer_to\n", c.Source, len(l.Aside)-i, c.Source)
-			break
-		}
-		fmt.Fprintf(g.err, "%s: %s\n", c.Source, p)
+	if l.Warning != "" {
+		fmt.Fprintf(g.err, "%s: note: %s\n", c.Source, l.Warning)
 	}
 	for _, f := range l.Failed {
 		fmt.Fprintf(g.err, "%s: printed by a command that failed %s\n", c.Source, f)
@@ -552,7 +523,11 @@ func (c *checkCmd) Run(g *cli) error {
 			fmt.Fprintln(g.out, problemLine(r, p))
 		}
 		if len(r.Problems) == 0 {
-			fmt.Fprintf(g.out, "%s: ok%s\n", r.Name, reach(r))
+			if text := notRead(r); text != "" { // which is neither good nor lost
+				fmt.Fprintf(g.out, "%s: %s; the rest is ok%s\n", r.Name, text, reach(r))
+			} else {
+				fmt.Fprintf(g.out, "%s: ok%s\n", r.Name, reach(r))
+			}
 		}
 		for _, n := range append(noteLines(r, len(r.Problems) > 0), hintLines(r)...) {
 			fmt.Fprintln(g.err, n)
@@ -569,19 +544,19 @@ func (g *cli) json(v any) error {
 	return e.Encode(v)
 }
 
-// reach says what an ok covers, so that nobody reads more into it.
-func reach(r *store.Report) string { return covered(r) + pointed(r) }
-
-func pointed(r *store.Report) string {
-	s := ""
-	if r.Pointed > 0 {
-		s = fmt.Sprintf("; not kept, only pointed at: %d files", r.Pointed)
+func notRead(r *store.Report) string {
+	out := []string{}
+	if r.NotRead > 0 {
+		out = append(out, fmt.Sprintf("not read: %d files (%s)", r.NotRead, strings.Join(r.Why, "; ")))
 	}
-	if r.Away > 0 {
-		s += fmt.Sprintf(", of which %d could not be looked at", r.Away)
+	if r.Coming > 0 {
+		out = append(out, fmt.Sprintf("not here whole yet: %d arrivals of another computer", r.Coming))
 	}
-	return s
+	return strings.Join(out, "; ")
 }
+
+// reach says what an ok covers, so that nobody reads more into it.
+func reach(r *store.Report) string { return covered(r) }
 
 func covered(r *store.Report) string {
 	if !r.InPart.IsZero() {

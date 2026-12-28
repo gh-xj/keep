@@ -30,7 +30,6 @@ func (w *world) everything() string {
 
 func TestDryRun(t *testing.T) { // INV-2: it says what put would say, and leaves everything as it was
 	w := newWorld(t)
-	w.strict()
 	w.papers()
 	a, big := w.write("in/a.txt", "one"), w.write("in/big.txt", strings.Repeat("long ", 50))
 	w.keep(0, "put", "work", a, big)
@@ -49,12 +48,9 @@ func TestDryRun(t *testing.T) { // INV-2: it says what put would say, and leaves
 	if strings.Contains(e, "is stored") {
 		t.Fatal(e)
 	}
-	w.keep(1, "put", "work", "--dry-run", w.write("in/s.env", "API_KEY="+strings.Repeat("z9", 8)))
 	out, _ = w.keep(0, "put", "work", "--dry-run", "--json", a)
 	w.has(out, `"arrival":null`)
 	w.has(out, `"dry_run":true`)
-	out, _ = w.keep(0, "put", "work", "--dry-run", "--pointer", "too large", w.p("in/b.txt"))
-	w.has(out, "nothing was stored")
 	if after := w.everything(); after != before {
 		t.Fatalf("before:\n%s\nafter:\n%s", before, after)
 	}

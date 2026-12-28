@@ -59,7 +59,7 @@ func troubled(t *testing.T) *world {
 // A program that reads these names today must read them in ten years: only ever add a name at the end.
 func TestNamesInJSON(t *testing.T) { // INV-26
 	want := []string{"source", "kind", "who", "folder", "every", "due", "quiet", "last_look", "part_look", "next_look", "oldest", "newest",
-		"items", "arrivals", "bytes", "known_holes", "problems", "notes", "hints", "checked"}
+		"items", "arrivals", "bytes", "known_holes", "problems", "notes", "hints", "checked", "in_project", "outside", "not_read", "stays"}
 	w := troubled(t)
 	list, _ := os.ReadFile(w.p("cfg/sources.yaml"))
 	w.write("cfg/sources.yaml", string(list)+"film: /Volumes/no such disk of keep/film\n")

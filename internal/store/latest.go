@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -105,9 +106,9 @@ type Entry struct {
 	Notes      map[string]string `json:"notes,omitempty"`
 	Origin     string            `json:"origin,omitempty"`
 	Downloaded []string          `json:"downloaded_from,omitempty"`
-	Pointer    string            `json:"only_pointer_to,omitempty"` // its bytes are not kept
-	Until      *time.Time        `json:"until,omitempty"`
 	Run        *Run              `json:"run,omitempty"` // the command that printed it
+
+	Same string `json:"same_bytes_failed,omitempty"` // it was handed over by itself, and all that is known of its bytes is a command that failed like this
 
 	ScriptOf string `json:"script_of,omitempty"` // it was run, and this is what it printed
 
@@ -115,15 +116,34 @@ type Entry struct {
 }
 
 // Failure says how the command failed that printed it, or "".
-func (e *Entry) Failure() string { return failure(e.Run, e.Notes) }
+func (e *Entry) Failure() string { return cmp.Or(failure(e.Run, e.Notes), e.Same) }
+
+// onlyFailed gives, by hash, how the command failed that printed bytes which came from nowhere else: under another name they are
+// no better. They are once they were there before it, a command that went well printed them, or explained says that it was an answer.
+func (s *Source) onlyFailed(all []*arrival) map[string]string {
+	bad, good := map[string]string{}, map[string]bool{}
+	for _, a := range all {
+		for _, m := range a.Set {
+			how := failure(a.Run, a.Notes)
+			switch {
+			case a.void || m.Bytes == 0 || good[m.SHA256]:
+			case how != "" && !s.explains(a.Arrival):
+				bad[m.SHA256] = cmp.Or(bad[m.SHA256], how)
+			case how != "" || a.Run != nil || bad[m.SHA256] == "":
+				good[m.SHA256] = true
+				delete(bad, m.SHA256)
+			}
+		}
+	}
+	return bad
+}
 
 type Latest struct {
 	List           []Entry
-	Newest         int // the newest arrival; give it to Since next time
+	Warning        string // what is current may be known better on another computer
+	Newest         int    // the newest arrival; give it to Since next time
 	Objects, Items int
 	Left           int      // lines that are not JSON, which a reader cannot use
-	Pointed        int      // files that are only pointed at
-	Aside          []string // where each of them is, when everything was to be written out
 	Failed         []string // files that were printed by a command that failed, and there is nothing better
 	Since          string   // what was asked for has failed since, and that was handed over
 	Passed         int      // files whose newest version is doubtful, so an older one was given
@@ -140,11 +160,21 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 	if err != nil {
 		return l, err
 	}
+	if s.project && o.Since > 0 {
+		return l, ErrUsage{"--since counts the arrivals of one computer, and several computers store into " + name + "; leave it out"}
+	}
 	all, bad, err := s.load()
 	if err != nil {
 		return l, ErrUnreached{err}
 	}
-	if why := s.unsure(all, bad); why != "" {
+	if err := s.understood(all); err != nil {
+		return l, err
+	}
+	why, others := s.troubles(all, bad)
+	if others != "" {
+		l.Warning = others + ", so something newer may have been stored there"
+	}
+	if why != "" {
 		return l, fmt.Errorf("%s, so what is current is not known; run keep check", why)
 	}
 	if to != "" {
@@ -203,7 +233,7 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 	found := false
 	list := (object == "" || o.Cite && s.Kind == Files) && to == ""
 	if s.Kind == Files {
-		now := s.current(all)
+		now, failed := s.current(all), s.onlyFailed(all)
 		at := map[string]*arrival{}
 		newest := map[string]Member{}
 		for _, a := range all {
@@ -218,12 +248,6 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 		for p := range now {
 			paths = append(paths, p)
 		}
-		aside := s.pointedAt(all, now)
-		for p := range aside {
-			if _, ok := now[p]; !ok {
-				paths = append(paths, p)
-			}
-		}
 		asked := func(p string) bool {
 			return object != "" && p == object || folder != "" && strings.HasPrefix(p, folder)
 		}
@@ -237,34 +261,6 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 		}
 		sort.Strings(paths)
 		for _, path := range paths {
-			if p, ok := aside[path]; ok {
-				if object != "" && path != object || !strings.HasPrefix(path, folder) {
-					continue
-				}
-				if found = true; p.by.Arrival <= o.Since {
-					continue
-				}
-				if p.at == "" {
-					l.Pointed++
-					if to != "" {
-						l.Aside = append(l.Aside, p.whereabouts(s))
-					}
-				}
-				if list {
-					l.List = append(l.List, p.entry(s))
-				} else if p.at != "" {
-					n, in, _ := strings.Cut(p.at, "/")
-					if err := h.handOn(s, at[n], in, Member{At: p.at, SHA256: p.SHA256, Bytes: p.Bytes}, func(r io.Reader) error { return put(path, r) }); err != nil {
-						return l, err
-					}
-					l.Objects++
-				} else if to == "" {
-					if err := p.give(h.Now(), w); err != nil {
-						return l, err
-					}
-				}
-				continue
-			}
 			m := now[path]
 			n, p, _ := strings.Cut(m.At, "/")
 			came := firstWith(all, path, m.SHA256)
@@ -279,7 +275,8 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			if came.Arrival <= o.Since {
 				continue
 			}
-			if how := failure(came.Run, came.Notes); how != "" && !script {
+			own := failure(came.Run, came.Notes)
+			if how := cmp.Or(own, failed[m.SHA256]); how != "" && !script {
 				l.Failed = append(l.Failed, fmt.Sprintf("(%s): %s", how, path))
 			}
 			if k, ok := now[failedFolder+"/"+path]; ok && path == object && later(all, k.by, m.by) {
@@ -292,11 +289,15 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				continue
 			}
 			if list {
-				l.List = append(l.List, s.entry(came, path, m.SHA256))
+				e := s.entry(came, path, m.SHA256)
+				if own == "" {
+					e.Same = failed[m.SHA256]
+				}
+				l.List = append(l.List, e)
 				continue
 			}
 			if at[n] == nil || at[n].sums[p] != m.SHA256 {
-				return l, errors.New("a kept file is missing or was changed; run keep check")
+				return l, s.notThere(m.At)
 			}
 			if err := h.handOn(s, at[n], p, m.Member, func(r io.Reader) error { return put(path, r) }); err != nil {
 				return l, err
@@ -407,8 +408,12 @@ func (s *Source) entry(a *arrival, path, sum string) Entry {
 // handOn gives the bytes of a kept file. It reads them twice: once before the first byte is handed on,
 // because damaged bytes must not leave, and once more while they are, because they may change under it.
 func (h *Home) handOn(s *Source, a *arrival, path string, m Member, to func(io.Reader) error) error {
-	kept := filepath.Join(a.dir, filepath.FromSlash(path))
+	at := number(a.Arrival) + "/" + path
+	kept := s.kept(at)
 	if sum, err := hashFile(kept); err != nil || sum != m.SHA256 {
+		if why := s.away(at); err != nil && why != "" {
+			return ErrNotHere{fmt.Errorf("%s keeps it, but it cannot be read now: %s", s.Name, why)}
+		}
 		return errors.Join(errDamaged(a.Arrival), h.found(s, m.At, m.Bytes))
 	}
 	f, err := os.Open(kept)
@@ -460,9 +465,6 @@ func (s *Source) alike(all []*arrival, asked string) string {
 		seen := map[string]bool{}
 		for p := range s.current(all) {
 			seen[p] = true
-		}
-		for _, p := range pointers(all) {
-			seen[p.Path] = true
 		}
 		paths = slices.Sorted(maps.Keys(seen))
 	}

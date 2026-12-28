@@ -19,15 +19,18 @@ cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test)
 - `internal/cli/table.go`: columns, also with Chinese letters.
 - `internal/cli/refs.go`: `check --refs-in`, many texts and their references.
 - `internal/store/source.go`: `source.yaml`, the list of sources, `declare`.
+- `internal/store/project.go`: the `.keep` of a project: its rules, numbers per computer, `look-in`,
+  `stays`, large files, its `.gitignore` and `README.md`.
+- `internal/store/here.go`: where something goes, the nearest `.keep`, names for what has none.
 - `internal/store/put.go`: one arrival, from files handed over to one rename.
 - `internal/store/list.go`: `put --list`, files that each have their own address.
 - `internal/store/rows.go`: when two rows are the same item, and what is new.
-- `internal/store/door.go`: credential fields, plain text in git.
+- `internal/store/door.go`, `login.go`: what a login on a command line or in a note looks like; plain
+  text in git.
 - `internal/store/latest.go`: the only place that merges versions.
 - `internal/store/check.go`: everything `check` can say.
 - `internal/store/cite.go`: one row by its id, its reference; standard input.
 - `internal/store/saw.go`: which names were at the source: `--saw`, `latest --gone`.
-- `internal/store/pointer.go`: `--pointer`, files that are not kept, only pointed at.
 - `internal/store/problem.go`: the code of each kind of problem; `due.go`: how late a
   period may be.
 - `internal/store/known.go`: when `ls` may answer from the last check.

@@ -37,7 +37,7 @@ type Run struct {
 	TimedOut bool      `json:"timed_out,omitempty"`
 	Stopped  string    `json:"stopped,omitempty"`   // keep was told to stop by this signal, and passed it on
 	NoAnswer bool      `json:"no_answer,omitempty"` // it said that it went well, and printed nothing but something on standard error
-	OK       []int     `json:"ok,omitempty"`        // the exit codes that whoever ran it takes for an answer; left out: 0
+	OK       []int     `json:"ok,omitempty"`        // until 0.5.7 run --ok wrote down which exit codes were an answer; those still are
 	MustSay  []string  `json:"must_say,omitempty"`  // what standard output had to have in it
 	NotSaid  []string  `json:"not_said,omitempty"`  // and what of that it did not
 	Script   *Script   `json:"script,omitempty"`    // the file with the commands, as it was before it ran
@@ -111,9 +111,7 @@ type RunOptions struct {
 	Notes   []string
 	By      string
 	MustSay []string // each has to be in standard output, or the command failed
-	OK      []int    // exit codes that are an answer too
 
-	NotALogin []string // as for put, and only for the script: neither the command line nor what it prints
 }
 
 // captured is what a command said, on its way into an arrival.
@@ -122,8 +120,6 @@ type captured struct {
 	files  []input
 	script *input // nil when there is none, or only its place and hash are kept
 	stop   chan os.Signal
-	waived *waivers
-	maybe  []string // fields of the script that are named like a login
 }
 
 func (c *captured) record() *Run {
@@ -135,41 +131,26 @@ func (c *captured) record() *Run {
 
 // ErrRan is a refusal that came after the command ran. What it printed is not stored; it lies in Output, for this user only.
 type ErrRan struct {
-	Why, How, Field string
+	Why, How        string
 	Output, NotKept string // the folder, or why there is none
 	Put, Delete     string // commands to copy
 	Failed          bool   // it is no answer, and goes to failed/ when it is handed over
-	Never           bool   // that field is never let through, so it has to be taken out of the file first
 	Nothing         bool   // it printed nothing, so there is no folder
 }
 
 func (e ErrRan) Error() string {
-	text := fmt.Sprintf("the command did run (%s): %s %s ", e.How, e.Why, nothingStored)
+	text := fmt.Sprintf("the command did run (%s): %s. %s ", e.How, strings.TrimSuffix(e.Why, "."), nothingStored)
 	if e.Nothing {
 		return text + "It printed nothing, neither output nor an error, so nothing is lost."
 	}
 	if e.NotKept != "" {
 		return text + "What it printed could NOT be set aside either, so it is gone: " + e.NotKept
 	}
-	may := "What it printed"
-	if e.Field != "" {
-		may += " may have a login in it, and"
-	}
-	text += may + " is set aside in " + e.Output + ", for you only, so do not run the command again just for this."
+	text += "What it printed is set aside in " + e.Output + ", for you only, so do not run the command again just for this."
 	if e.Failed {
 		text += " It is no answer, so handed over it goes to the folder " + failedFolder + "/ and does not take the place of a good one."
 	}
-	if e.Field != "" {
-		text += "\n  if it is a login, and in the end:  " + e.Delete
-	}
-	switch {
-	case e.Field == "":
-		text += "\n  when that is mended:               " + e.Put + "\n  and in the end:                    " + e.Delete
-	case !e.Never:
-		text += "\n  only if it is no login, say why:   " + e.Put
-	default:
-		text += "\n  that field is never let through; to keep the rest, take it out of the file, then: " + e.Put
-	}
+	text += "\n  when that is mended:               " + e.Put + "\n  and in the end:                    " + e.Delete
 	return text
 }
 
@@ -249,7 +230,7 @@ func ShellWord(s string) string {
 const stderrExt = ".stderr"
 
 // ranFile lies beside the output that setAside keeps and says which command printed it, for put. The command line is not
-// printed: the door does not know every login.
+// printed: not every login in it is recognised.
 const ranFile = "run.json"
 
 var inSetAside = regexp.MustCompile(`^(.*/keep-[0-9]+)/0/`)
@@ -328,8 +309,8 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 			_ = os.RemoveAll(dir)
 		}
 	}()
-	c := &captured{Run: Run{Command: o.Command, OK: o.OK, MustSay: o.MustSay}}
-	if err := c.takeScript(s, dir, name, o); err != nil {
+	c := &captured{Run: Run{Command: o.Command, MustSay: o.MustSay}}
+	if err := c.takeScript(dir, name, o); err != nil {
 		return nil, err
 	}
 	out, errOut := filepath.Join(dir, "stdout"), filepath.Join(dir, "stderr")
@@ -345,8 +326,8 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 		return nil, broken
 	}
 	// From here on the command has run, and it may not be one to run twice: what it printed stays, whatever goes wrong.
-	lost := func(err error, field string, never bool) error {
-		e := ErrRan{Why: strings.TrimSpace(strings.TrimSuffix(err.Error(), nothingStored)), How: c.How(), Field: field, Never: never}
+	lost := func(err error) error {
+		e := ErrRan{Why: strings.TrimSpace(strings.TrimSuffix(err.Error(), nothingStored)), How: c.How()}
 		files, err := h.setAside(dir, map[string]string{out: path.Base(name), errOut: path.Base(name) + stderrExt})
 		if err != nil {
 			e.NotKept = err.Error()
@@ -392,50 +373,37 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 			e.Put += " --partial"
 			add("note", unusedKey(notes, failedNote)+"="+how)
 		}
-		if field != "" && !never {
-			add("not-a-login", field+"=WHY")
-		}
 		for _, f := range files {
 			e.Put += " " + ShellWord(f)
 		}
 		return e
 	}
 	if broken != nil {
-		return nil, lost(broken, "", false)
+		return nil, lost(broken)
 	}
 	said := &Said{}
 	if said.Lines, said.Bytes, said.Blank, err = count(out); err == nil {
 		said.Stderr, said.Quiet, err = firstLines(errOut)
 	}
 	if err == nil {
-		c.NotSaid, err = notIn(out, o.MustSay)
+		c.NotSaid, said.Found, err = notIn(out, o.MustSay)
 		said.Zero = len(o.MustSay) == 0 && said.Bytes <= 4096 && onlyZero(out)
 	}
 	if err != nil {
-		return nil, lost(fmt.Errorf("its output cannot be read: %w.", err), "", false)
+		return nil, lost(fmt.Errorf("its output cannot be read: %w.", err))
 	}
 	c.NoAnswer = c.Ended() && said.Blank && !said.Quiet
 	for _, f := range []struct{ from, path, what string }{{out, name, "standard output"}, {errOut, name + stderrExt, "standard error"}} {
 		if i, err := os.Stat(f.from); err != nil {
-			return nil, lost(fmt.Errorf("%w.", err), "", false)
+			return nil, lost(fmt.Errorf("%w.", err))
 		} else if i.Size() == 0 && f.from == errOut {
 			continue
 		}
-		asked := s.door(&waivers{})
-		if field, never, err := asked.ask(f.from); err != nil {
-			return nil, lost(fmt.Errorf("%w.", err), "", false)
-		} else if field != "" {
-			holds := "holds a login credential."
-			if asked.doubt {
-				holds = "is named like a login, and this source is declared with logins: strict."
-			}
-			return nil, lost(fmt.Errorf("the field %q in its %s %s", field, f.what, holds), field, never)
-		}
 		c.files = append(c.files, input{from: f.from, path: f.path, piped: true})
 	}
-	r, err := h.Put(source, PutOptions{Under: o.Under, Covers: o.Covers, Notes: o.Notes, By: o.By, Partial: c.Failed(), NotALogin: o.NotALogin, run: c})
+	r, err := h.Put(source, PutOptions{Under: o.Under, Covers: o.Covers, Notes: o.Notes, By: o.By, Partial: c.Failed(), run: c})
 	if r == nil && err != nil {
-		return nil, lost(err, "", false)
+		return nil, lost(err)
 	}
 	if r != nil {
 		if r.good {
@@ -458,6 +426,9 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 
 // canRun checks what put would refuse, before anything is run.
 func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
+	if s.Closed != "" {
+		return "", fmt.Errorf("nothing may be stored in %s (closed in %s): %s. Nothing was run", s.Name, s.yaml(), s.Closed)
+	}
 	if s.Kind == Rows {
 		return "", ErrUsage{"run is for files; a rows source takes <object>.jsonl files, with put"}
 	}
@@ -479,16 +450,6 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 	}
 	if slices.Contains(o.MustSay, "") {
 		return "", ErrUsage{"--must-say takes a text that has to be in the output; an empty one is in any. Nothing was run"}
-	}
-	for _, code := range o.OK {
-		if code < 0 || code > 255 {
-			return "", ErrUsage{fmt.Sprintf("--ok takes exit codes, 0 to 255, such as --ok 0,1; not %d. Nothing was run", code)}
-		}
-	}
-	if len(o.OK) > 0 {
-		o.OK = append(o.OK[:len(o.OK):len(o.OK)], 0) // it always is one
-		slices.Sort(o.OK)
-		o.OK = slices.Compact(o.OK)
 	}
 	if o.Timeout <= 0 {
 		return "", ErrUsage{"--timeout takes a time above zero, such as 30s or 10m"}
@@ -523,18 +484,36 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 	if err != nil {
 		return "", ErrUnreached{err}
 	}
+	if err := s.understood(all); err != nil {
+		return "", err
+	}
 	if _, _, err := s.next(all); err != nil {
 		return "", fmt.Errorf("%w Nothing was run", err)
 	}
-	kept := filepath.Join(s.arrivalsDir(), number(0), "files", filepath.FromSlash(path.Join(under, name)))
+	full := path.Join(under, name)
+	if !citable(s.Name, full) {
+		return "", uncitable(full)
+	}
+	if s.project {
+		if _, err := h.staying(); err != nil {
+			return "", fmt.Errorf("%w. Nothing was run", err)
+		}
+	}
+	if err := h.movedAway(s, []string{full}); err != nil {
+		return "", fmt.Errorf("%w. Nothing was run", err)
+	}
+	kept := filepath.Join(s.arrivalsDir(), number(0), "files", filepath.FromSlash(full))
 	places := []string{kept}
 	if file := scriptOf(o.Command); file != "" {
+		if script := full + scriptExt + "/" + filepath.Base(file); !citable(s.Name, script) {
+			return "", uncitable(script)
+		}
 		places = append(places, filepath.Join(kept+scriptExt, filepath.Base(file)))
 	}
 	if n, err := inPlainGit(s.Folder, places); err != nil {
 		return "", fmt.Errorf("%w. Nothing was run", err)
 	} else if n > 0 {
-		return "", fmt.Errorf("git would hold the files in plain text. Add %s to the encryption rules in .gitattributes, or put the source outside the repository. Nothing was run", s.Folder)
+		return "", fmt.Errorf("git would hold the files in plain text. %s. Nothing was run", s.outOfGit())
 	}
 	return name, nil
 }
@@ -644,36 +623,21 @@ var (
 	inAddress = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@"']*:([^@/\s"']+)@`)
 )
 
-// loginIn gives the name of the first listed field that the command line gives a value, or "". The names
-// and what is no login are those of the door for files. It never changes the line.
+// loginIn gives the name of the first listed field that the command line gives a value, or "". It never changes the line.
 func loginIn(command []string) string {
 	for _, arg := range command {
 		if isKeyIn(arg) {
 			return "private key"
 		}
-		if label := formOf(arg, true, func(_, _ string) bool { return false }); label != "" {
+		if label := formOf(arg); label != "" {
 			return label
 		}
 	}
-	where, _ := loginAs(command, func(_, _ string) bool { return false })
-	return where
+	return findLogin(command)
 }
 
-// loginAs also gives the field as the door calls it, and passes over what pass lets through.
-func loginAs(command []string, pass func(name, value string) bool) (where, field string) {
-	where = findLogin(command, func(name, value string) bool {
-		if pass(name, value) {
-			return false
-		}
-		field = name
-		return true
-	})
-	return where, field
-}
-
-func findLogin(command []string, found func(name, value string) bool) string {
+func findLogin(command []string) string {
 	holds := func(name, value string) bool {
-		as := name // as the door for files calls it, so that one --not-a-login does for both
 		if plain := plainName(name); !isCredentialName(name) && ending.MatchString(plain) && !paging.MatchString(plain) && strings.Trim(value, "0123456789") != "" {
 			if dotted.MatchString(value) {
 				return false
@@ -681,15 +645,12 @@ func findLogin(command []string, found func(name, value string) bool) string {
 			if name = "password"; strings.HasSuffix(plain, "token") { // GITHUB_TOKEN, PGPASSWORD
 				name = "token"
 			}
-			if !canHoldLogin(as) {
-				as = name
-			}
 		}
 		if called.MatchString(value) || shellVar.MatchString(value) {
 			return false
 		}
 		filled := strings.HasPrefix(value, "$(") || strings.HasPrefix(value, "`") // up to the first space of it
-		return isCredentialName(name) && len(value) >= shortest && !filled && !filledIn.MatchString(value) && !noLogin(name, value) && found(as, value)
+		return isCredentialName(name) && len(value) >= shortest && !filled && !filledIn.MatchString(value) && !noLogin(name, value)
 	}
 	key := func(user, pass string) bool { // a key in the place of a name, as many services take it
 		return len(user) >= 12 && len(pass) < shortest && !strings.Contains(user, "@") && strings.ContainsAny(user, "0123456789") && strings.Trim(user, "0123456789") != "" && holds("token", user)
@@ -835,6 +796,7 @@ type Said struct {
 	Blank  bool     // nothing on standard output but blanks
 	Quiet  bool     // the same for standard error
 	Stderr []string // its first lines
+	Found  []string // for each text that had to be there, the line that has it
 	Read   string   // the reference by which to read what it printed, also when it is not one to cite
 	Before string   // the name, when a good version was there already
 }
@@ -876,12 +838,7 @@ func firstLines(path string) (out []string, quiet bool, err error) {
 		return nil, false, err
 	}
 	for _, l := range strings.FieldsFunc(string(b), func(r rune) bool { return r == '\n' || r == '\r' }) {
-		l = strings.TrimSpace(strings.Map(func(r rune) rune {
-			if r < ' ' && r != '\t' || r == 0x7f || r == utf8.RuneError {
-				return -1
-			}
-			return r
-		}, l))
+		l = printable(l)
 		if l == "" {
 			continue
 		}
@@ -889,7 +846,7 @@ func firstLines(path string) (out []string, quiet bool, err error) {
 			break
 		}
 		if loginIn([]string{l}) != "" {
-			l = "(a line that seems to hold a login is not shown)"
+			l = hidden
 		} else if r := []rune(l); len(r) > 200 {
 			l = string(r[:200]) + "…"
 		}
@@ -916,15 +873,31 @@ var (
 )
 
 func inWordBefore(before, text []byte) bool {
-	last, _ := utf8.DecodeLastRune(before)
+	last, n := utf8.DecodeLastRune(before)
 	first, _ := utf8.DecodeRune(text)
+	if part(first) && joint(last) { // un_known, failed-rows, sub.total
+		before = before[:len(before)-n]
+		if last, _ := utf8.DecodeLastRune(before); part(last) && !(last <= '9' && first <= '9') {
+			return !noLetter.Match(before[max(0, len(before)-16):])
+		}
+		return false
+	}
 	return spelled(last) && spelled(first) && !noLetter.Match(before[max(0, len(before)-16):])
 }
+
+func joint(r rune) bool { return r == '_' || r == '-' || r == '.' }
+
+// part is what a word is made of. A joint between two digits is one of a day or of a range; that of a number is found by its own rule.
+func part(r rune) bool { return spelled(r) || r >= '0' && r <= '9' }
 
 // inWordBehind also says it of 5k and 5MB, but not of a day with its hour behind it, nor of the beginning of a hash.
 func inWordBehind(text, behind []byte) bool {
 	last, _ := utf8.DecodeLastRune(text)
-	next, _ := utf8.DecodeRune(behind)
+	next, n := utf8.DecodeRune(behind)
+	if part(last) && joint(next) {
+		after, _ := utf8.DecodeRune(behind[n:])
+		return part(after) && !(last <= '9' && after <= '9')
+	}
 	if last >= '0' && last <= '9' {
 		return aUnit.Match(behind[:min(len(behind), 5)])
 	}
@@ -939,14 +912,14 @@ func onlyZero(file string) bool {
 	return err == nil && zeros.Match(b)
 }
 
-// says looks for a text that stands by itself where it begins or ends with a number: 0 rows is not in 10 rows, nor in 1.0 rows,
+// says gives the place of a text, or -1: that stands by itself where it begins or ends with a number: 0 rows is not in 10 rows, nor in 1.0 rows,
 // and rows: 1 is not in rows: 1,000. The same with letters: known is not in unknown. A place too near to an end of the block is left to the next one, which has it too.
-func says(b, text []byte, first, last bool) bool {
+func says(b, text []byte, first, last bool) int {
 	digit := func(i int) bool { return i >= 0 && i < len(b) && b[i] >= '0' && b[i] <= '9' }
 	for from := 0; ; {
 		at := bytes.Index(b[from:], text)
 		if at < 0 {
-			return false
+			return -1
 		}
 		at += from
 		from = at + 1
@@ -963,23 +936,23 @@ func says(b, text []byte, first, last bool) bool {
 		if digit(end-1) && (numberBehind.Match(b[end:min(len(b), end+behind)]) || end < len(b) && b[end] == ',' && digit(end+1) && digit(end+2) && digit(end+3) && !digit(end+4)) {
 			continue
 		}
-		return true
+		return at
 	}
 }
 
-// notIn gives those of the texts that a file does not have in it, byte for byte.
-func notIn(file string, texts []string) (missing []string, err error) {
+// notIn gives those of the texts that a file does not have in it, byte for byte, and for the others the line that has it.
+func notIn(file string, texts []string) (missing, lines []string, err error) {
 	if len(texts) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	f, err := os.Open(file)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
-	longest, found := 0, make([]bool, len(texts))
-	for _, t := range texts {
-		longest = max(longest, len(t))
+	longest, found, base := 0, make([]int64, len(texts)), int64(0)
+	for i, t := range texts {
+		longest, found[i] = max(longest, len(t)), -1
 	}
 	longest += before + behind + 1
 	buf, have, first := make([]byte, longest+1<<16), 0, true
@@ -987,24 +960,87 @@ func notIn(file string, texts []string) (missing []string, err error) {
 		n, err := f.Read(buf[have:])
 		have += n
 		for i, t := range texts {
-			found[i] = found[i] || says(buf[:have], []byte(t), first, err != nil)
+			if at := -1; found[i] < 0 {
+				if at = says(buf[:have], []byte(t), first, err != nil); at >= 0 {
+					found[i] = base + int64(at)
+				}
+			}
 		}
 		first = first && have < longest
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if tail := longest - 1; have > tail { // one may begin at the end of this block
 			copy(buf, buf[have-tail:have])
+			base += int64(have - tail)
 			have = tail
 		}
 	}
 	for i, t := range texts {
-		if !found[i] {
+		if found[i] < 0 {
 			missing = append(missing, t)
+		} else if l := lineAt(f, found[i], len(t)); l != "" {
+			lines = append(lines, fmt.Sprintf("%q is in the line: %s", shortened(t), l))
 		}
 	}
-	return missing, nil
+	return missing, lines, nil
+}
+
+func shortened(t string) string {
+	if r := []rune(t); len(r) > 60 {
+		return string(r[:60]) + "…"
+	}
+	return t
+}
+
+// lineAt gives the line around a place in a file, and of a long one what is next to it: "accepted" may stand in "not accepted",
+// which only a reader can tell.
+func lineAt(f io.ReaderAt, at int64, size int) string {
+	const around = 120
+	from := max(0, at-around)
+	b := make([]byte, int(at-from)+min(size, 2*around)+around)
+	n, err := f.ReadAt(b, from)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return ""
+	}
+	b, begin, end := b[:n], "…", "…"
+	if i := bytes.LastIndexAny(b[:at-from], "\r\n"); i >= 0 {
+		b, at, begin = b[i+1:], at-int64(i+1), ""
+	} else if from == 0 {
+		begin = ""
+	}
+	if i := int(at-from) + size; i > len(b) {
+	} else if j := bytes.IndexAny(b[i:], "\r\n"); j >= 0 {
+		b, end = b[:i+j], ""
+	} else if n < cap(b) && errors.Is(err, io.EOF) {
+		end = ""
+	}
+	l := printable(strings.ToValidUTF8(string(b), ""))
+	if l == "" {
+		return ""
+	}
+	if loginIn([]string{l}) != "" {
+		return hidden
+	}
+	return begin + l + end
+}
+
+const hidden = "(a line that seems to hold a login is not shown)"
+
+var colour = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+
+// printable leaves out what a terminal would act on.
+func printable(l string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' {
+			return ' '
+		}
+		if r < ' ' && r != '\t' || r == 0x7f || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, colour.ReplaceAllString(l, "")))
 }

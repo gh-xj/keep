@@ -91,8 +91,8 @@ func TestLessQuietSaysHowTheOldDaysStay(t *testing.T) { // INV-32
 func TestOutputOfAFailedCommandIsNoAnswer(t *testing.T) { // INV-30
 	w := newWorld(t)
 	w.papers()
-	tok := w.write("in/tok", "api_key="+known()["github"]+"\n")
-	out, _ := w.keep(1, "run", "work", "--json", "--name", "q.txt", "--", "sh", "-c", "cat "+tok+"; exit 5")
+	tok := w.write("in/tok", "said\n")
+	out, _ := w.unstored("work", "--json", "--name", "q.txt", "--", "sh", "-c", "cat "+tok+"; exit 5")
 	dir := sayRan(t, out).Output
 	if err := os.WriteFile(dir+"/0/q.txt", []byte("cut\n"), 0o600); err != nil {
 		t.Fatal(err)

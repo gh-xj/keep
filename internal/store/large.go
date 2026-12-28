@@ -149,8 +149,8 @@ func (h *Home) rest(s *Source, r *Report, all []*arrival, full bool) map[string]
 				continue
 			}
 			out[m.At] = false
-			p := filepath.Join(a.dir, filepath.FromSlash(own))
-			info, err := os.Lstat(p)
+			p := s.kept(m.At)
+			info, err := os.Stat(p)
 			if err != nil || info.Size() != m.Bytes {
 				continue // known to be wrong already
 			}

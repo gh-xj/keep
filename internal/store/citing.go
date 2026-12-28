@@ -108,11 +108,6 @@ func (f *Finder) Citing(r Ref) (*Asked, error) {
 			if x.Run != nil && x.Run.Script != nil {
 				held(x.Run.Script.Path, x.Run.Script.SHA256)
 			}
-			if x.Pointers != nil {
-				for _, p := range x.Pointers.Files {
-					held(p.Path, p.SHA256)
-				}
-			}
 		}
 		if len(a.sums) == 0 {
 			return nil, ErrUnreached{s.source.nothing(r.Name)}

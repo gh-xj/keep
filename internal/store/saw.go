@@ -221,6 +221,9 @@ func (h *Home) Gone(name, of string) (out []Sight, err error) {
 	if err != nil {
 		return nil, ErrUnreached{err}
 	}
+	if err := s.understood(all); err != nil {
+		return nil, err
+	}
 	if why := s.unsure(all, bad); why != "" {
 		return nil, fmt.Errorf("%s, so what was there is not known; run keep check", why)
 	}

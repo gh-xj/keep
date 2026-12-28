@@ -2,13 +2,14 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path"
@@ -19,165 +20,285 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"gopkg.in/yaml.v3"
 )
 
 // Before something is stored somebody has to decide on a source, a folder and a name. Where a list says so once, or a name can
 // be worked out, nobody has to. What is worked out is said, and what is not sure is asked for: W-0101 of one repository is
 // another matter than W-0101 of the next.
 
-// Here is what places.yaml, beside the list of sources, says about the current folder.
+// Here is the project around the current folder: the nearest folder above it that has a .keep.
 type Here struct {
-	Source string `yaml:"source"`
-	Under  string `yaml:"under,omitempty"` // above the folders for single tasks
-	above  string // the folder it speaks of
-	at     string // the current folder
+	Source string // "" when there is none
+	s      *Source
+	home   *Home
 }
 
-// WhereAmI finds the line of places.yaml for the nearest folder above this one. Without one everything has to be said.
+// WhereAmI finds the nearest .keep. Without one everything has to be said.
 func (h *Home) WhereAmI() (*Here, error) {
-	none := &Here{}
-	file := filepath.Join(filepath.Dir(h.List), "places.yaml")
-	b, err := os.ReadFile(file)
-	if errors.Is(err, fs.ErrNotExist) {
-		return none, nil
-	}
+	s, err := h.nearest()
 	if err != nil {
-		return nil, ErrUnreached{err}
+		return nil, ErrUnreached{fmt.Errorf("%w. %s", err, nothingStored)}
 	}
-	bad := func(format string, a ...any) error {
-		return ErrUsage{file + ": " + fmt.Sprintf(format, a...) + `. A line of it is /some/folder: {source: notes, under: trips}. ` + nothingStored}
+	if s == nil {
+		return &Here{home: h}, nil
 	}
-	all := map[string]Here{}
-	d := yaml.NewDecoder(bytes.NewReader(b))
-	d.KnownFields(true)
-	if err := d.Decode(&all); err != nil && !errors.Is(err, io.EOF) {
-		return nil, bad("%v", err)
-	}
+	return &Here{Source: s.Name, s: s, home: h}, nil
+}
+
+var errHalf = errors.New("has no " + projectFile + ": it has not come here whole yet, or was deleted. What belongs to that project would go to another one")
+
+// nearest gives the .keep of the project that the current folder is in, or nil.
+func (h *Home) nearest() (*Source, error) {
 	at, err := os.Getwd()
 	if err == nil {
 		at, err = filepath.EvalSymlinks(at)
 	}
 	if err != nil {
-		return none, nil // that folder is gone
-	}
-	lines := map[string]fs.FileInfo{}
-	for folder, x := range all {
-		real := folder
-		if rest, ok := strings.CutPrefix(folder, "~/"); ok {
-			home, _ := os.UserHomeDir()
-			real = filepath.Join(home, rest)
-		}
-		if !filepath.IsAbs(real) {
-			return nil, bad("%q is no whole path", folder)
-		}
-		if _, ok := inside(x.Under); x.Source == "" || x.Under != "" && !ok {
-			return nil, bad("%q needs a source, and under is a folder inside it", folder)
-		}
-		if i, err := os.Stat(real); err == nil {
-			lines[folder] = i
-		}
+		return nil, nil // that folder is gone
 	}
 	for d := at; ; d = filepath.Dir(d) {
-		here, err := os.Stat(d) // not by its name, which can be written in capitals or not
-		var found []string
-		for folder, i := range lines {
-			if err == nil && os.SameFile(i, here) {
-				found = append(found, folder)
-			}
+		folder := filepath.Join(d, projectFolder)
+		keep, err := lasting(folder)
+		if _, none := os.Stat(declarationOf(folder)); err != nil && notThere(none) {
+			err = none
 		}
-		if len(found) > 1 {
-			slices.Sort(found)
-			return nil, bad("two lines are for one folder: %s", strings.Join(found, ", "))
+		var s *Source
+		if err == nil {
+			s, err = readSource(keep)
 		}
-		if len(found) == 1 {
-			x := all[found[0]]
-			x.above, x.at = d, at
-			return &x, nil
+		if err == nil {
+			return s, nil
+		}
+		if !notThere(err) {
+			return nil, fmt.Errorf("%s: %w", folder, err)
+		}
+		if i, none := os.Stat(folder); none == nil && i.IsDir() {
+			return nil, fmt.Errorf("%s %w", folder, errHalf)
 		}
 		if filepath.Dir(d) == d {
-			return none, nil
+			return nil, nil
 		}
 	}
 }
 
-var task = regexp.MustCompile(`(?:^|[^A-Za-z0-9])([A-Z][A-Z0-9]{0,9}-[0-9]+)(?:$|[^A-Za-z0-9])`)
+// Goes is where something goes: the source, the folder in it, and what has to be said about it.
+type Goes struct {
+	Source, Under, How string
+}
 
-// tasks gives the numbers of tasks in the name of the branch, and in the path to here from the folder that has a line.
-func (h *Here) tasks() (out []string) {
-	branch := ""
-	if top := workTree(h.at); top != "" {
-		dir := filepath.Join(top, ".git")
-		if b, err := os.ReadFile(dir); err == nil { // a second work tree has a file there
-			if to, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: "); ok {
-				if dir = to; !filepath.IsAbs(dir) {
-					dir = filepath.Join(top, dir)
+// owned is a folder that begins with the name of whose task it is: ledger/W-0137, ledger:W-0137/page.
+var owned = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*)[:/]([A-Z][A-Z0-9]{0,9}-[0-9]+(?:/.*)?)$`)
+
+// numbered is a task without saying whose. Every project counts its own from 1, and people work on one while they stand in
+// another, so nothing about the current folder shows whose it is.
+var numbered = regexp.MustCompile(`^(?:[A-Z][A-Z0-9]{0,9}-[0-9]+)(?:/|$)`)
+
+// Whose says that --under names a project by itself, or a task of which that has to be asked, so that no source is missing.
+func (h *Here) Whose(under string) bool {
+	under = path.Clean(under)
+	if m := owned.FindStringSubmatch(under); m != nil && m[1] != failedFolder {
+		return true
+	}
+	return numbered.MatchString(strings.TrimPrefix(under, failedFolder+"/")) && len(h.names()) > 0
+}
+
+// projects gives every project on the list and the one here. One that cannot be read may be the one that is meant.
+func (h *Here) projects() (all []*Source, err error) {
+	folders, err := h.home.folders()
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range slices.Sorted(maps.Keys(folders)) {
+		if !isProject(folders[n]) {
+			continue
+		}
+		s, err := h.home.Open(n)
+		if err != nil {
+			return nil, ErrUnreached{fmt.Errorf("the project %s cannot be read, and what is asked for may be there: %w. %s", n, err, nothingStored)}
+		}
+		all = append(all, s)
+	}
+	return all, nil
+}
+
+// Place settles source and folder from what was said, either of which may be "". It writes nothing. What is not sure is
+// asked for: a file in the folder of another matter is worse than a question.
+func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
+	stop := func(format string, a ...any) (Goes, error) {
+		return Goes{}, ErrUsage{fmt.Sprintf(format, a...) + " " + nothingStored}
+	}
+	if under != "" {
+		under = path.Clean(under)
+	}
+	whose, rest := "", ""
+	if m := owned.FindStringSubmatch(under); m != nil && m[1] != failedFolder {
+		whose, rest = m[1], m[2]
+	}
+	if source != "" {
+		s, err := h.home.Open(source)
+		if err != nil {
+			return Goes{}, err
+		}
+		switch {
+		case !s.project && whose != "":
+			all, err := h.projects() // it may have moved into one, and old commands go on working
+			if err != nil {
+				return Goes{}, err
+			}
+			for _, x := range all {
+				if slices.Contains(x.Was, source+"/"+whose) {
+					return x.takes(rest, fmt.Sprintf("%s in %s has moved to the source %s", whose, source, x.Name))
 				}
 			}
+			under = whose + "/" + rest
+		case s.project && whose == s.Name:
+			under = rest
+		case s.project && whose != "":
+			return stop("%s or %s? The source is given as %s, and the folder is of %s.", source, whose, source, whose)
 		}
-		head, _ := os.ReadFile(filepath.Join(dir, "HEAD"))
-		branch, _ = strings.CutPrefix(strings.TrimSpace(string(head)), "ref: refs/heads/")
+		if s.project && under == "" && files {
+			return stop("which folder of %s? Say --under %s:TASK; --under . is no folder.%s", source, source, s.lastUsed())
+		}
+		if s.project {
+			return s.takes(under, "")
+		}
+		return Goes{Source: source, Under: under}, nil
 	}
-	in, _ := filepath.Rel(h.above, h.at)
-	for _, part := range append(strings.Split(branch, "/"), strings.Split(slash(in), "/")...) {
-		for {
-			m := task.FindStringSubmatchIndex(part)
-			if m == nil {
-				break
-			}
-			if n := part[m[2]:m[3]]; !slices.Contains(out, n) {
-				out = append(out, n)
-			}
-			part = part[m[3]:]
+	if whose != "" {
+		s, err := h.home.Open(whose)
+		if err == nil && s.project {
+			return s.takes(rest, "")
 		}
+		if err != nil && !errors.As(err, new(ErrUndeclared)) {
+			return Goes{}, err
+		}
+		return stop("whose is %s? No project here is called %s. Known: %s.", under, whose, cmp.Or(strings.Join(h.names(), ", "), "none"))
+	}
+	if m := strings.TrimPrefix(under, failedFolder+"/"); numbered.MatchString(m) {
+		return stop("whose is %s? Every project has its own numbers, so say it whole: %s.", m, h.examples(m))
+	}
+	if h.s == nil {
+		return Goes{Under: under}, nil
+	}
+	if under == "" && files {
+		return stop("which folder? Say --under %s:TASK; --under . is no folder.%s", h.Source, h.s.lastUsed())
+	}
+	return h.s.takes(under, "")
+}
+
+// takes says that something goes into this project, and when its folder is new there: a wrong number shows by that.
+func (s *Source) takes(under, how string) (Goes, error) {
+	if s.Closed != "" {
+		return Goes{}, fmt.Errorf("nothing may be stored in %s (closed in %s): %s. %s", s.Name, s.yaml(), s.Closed, nothingStored)
+	}
+	if under == "." {
+		under = ""
+	}
+	if under != "" {
+		all, _, err := s.load()
+		if err != nil {
+			return Goes{}, ErrUnreached{err}
+		}
+		if len(lastFolders(all, func(f string) bool { return f == under || f == failedFolder+"/"+under })) == 0 {
+			how = strings.TrimPrefix(how+"; new folder", "; ")
+		}
+	}
+	return Goes{s.Name, under, how}, nil
+}
+
+// Enlist puts the .keep of a project that came from another computer on the list of this one.
+func (h *Home) Enlist(s *Source) error {
+	if s == nil {
+		return nil
+	}
+	m, _, err := h.list()
+	if err != nil || m[s.Name] != "" {
+		return err
+	}
+	if err := h.Declare(&Source{Name: s.Name, Folder: s.Folder}); err != nil && !errors.Is(err, ErrBack) {
+		return err
+	}
+	return nil
+}
+
+// names gives the projects, the one here first.
+func (h *Here) names() (out []string) {
+	folders, _ := h.home.folders()
+	for _, n := range slices.Sorted(maps.Keys(folders)) {
+		if isProject(folders[n]) && n != h.Source {
+			out = append(out, n)
+		}
+	}
+	if h.Source != "" {
+		out = append([]string{h.Source}, out...)
 	}
 	return out
 }
 
-// Folder completes --under for what goes into this source, and says how. A folder with a / in it is taken as it stands.
-func (h *Here) Folder(home *Home, source, under string) (folder, how string, err error) {
-	if h.Source != source || strings.Contains(under, "/") || under != "" && (h.Under == "" || under == path.Clean(h.Under)) {
-		return under, "", nil
-	}
-	s, err := home.Open(source)
-	if err != nil || s.Kind == Rows {
-		return under, "", err
-	}
-	all, _, err := s.load()
-	if err != nil {
-		return "", "", ErrUnreached{err}
-	}
-	name := under
-	if name == "" {
-		found := h.tasks()
-		known := func(n string) bool { // or UTF-8 were a task: something is there already for one that is numbered like it
-			kind := n[:strings.IndexByte(n, '-')+1]
-			return len(lastFolders(all, func(f string) bool {
-				return strings.HasPrefix(path.Base(f), kind) && task.FindString(path.Base(f)) == path.Base(f)
-			})) > 0
+// examples writes a task whole for each project it could be of, those first in which there is something for it.
+func (h *Here) examples(under string) string {
+	has, more := []string{}, []string{}
+	for _, n := range h.names() {
+		text := "--under " + n + ":" + under
+		if n == h.Source {
+			text += " (here)"
 		}
-		if len(found) != 1 || !known(found[0]) {
-			last := ""
-			if used := lastFolders(all, func(string) bool { return true }); len(used) > 0 {
-				last = " Used last: " + strings.Join(used, ", ") + "."
-			}
-			return "", "", ErrUsage{fmt.Sprintf("which folder? Neither the branch nor the current folder names one task. Say --under TASK, which gives %s, or --under with a / in it, which is taken as it stands.%s %s", path.Join(h.Under, "TASK"), last, nothingStored)}
+		s, err := h.home.Open(n)
+		if err != nil || s.Closed != "" {
+			continue
 		}
-		name, how = found[0], "from the branch or the current folder"
-	}
-	folder = path.Join(h.Under, name)
-	if h.Under != "" {
-		if how = fmt.Sprintf("%s is added because of where you are", h.Under) + strings.Replace(", "+how, ", from", ", and "+name+" is from", 1); under != "" {
-			how = strings.TrimSuffix(how, ", ")
+		all, _, _ := s.load() // only for the order
+		number, _, _ := strings.Cut(under, "/")
+		if len(lastFolders(all, func(f string) bool { return f == number })) > 0 {
+			has = append(has, text)
+		} else {
+			more = append(more, text)
 		}
 	}
-	if len(lastFolders(all, func(f string) bool { return f == folder })) == 0 {
-		if other := lastFolders(all, func(f string) bool { return path.Base(f) == name && !strings.HasPrefix(f, failedFolder+"/") }); len(other) > 0 {
-			return "", "", ErrUsage{fmt.Sprintf("which folder? There is no %s yet, but there is %s. Say --under with the whole of it. %s", folder, strings.Join(other, ", "), nothingStored)}
+	if out := append(has, more...); len(out) > 0 {
+		return strings.Join(out, ", ")
+	}
+	return "--under PROJECT:" + under + " (no project is known here)"
+}
+
+// lastUsed names the folders in which files are, not those above them.
+func (s *Source) lastUsed() string {
+	all, _, _ := s.load()
+	direct := map[string]bool{}
+	for _, a := range all {
+		for _, m := range a.Set {
+			direct[path.Dir(m.Path)] = true
 		}
 	}
-	return folder, how, nil
+	if last := lastFolders(all, func(f string) bool { return direct[f] }); len(last) > 0 {
+		return " Used last: " + strings.Join(last, ", ") + "."
+	}
+	return ""
+}
+
+// NoSource says what put or run should have been, where a name that is no source is most likely something else.
+func (h *Here) NoSource(err error, run bool) error {
+	var none ErrUndeclared
+	if !errors.As(err, &none) {
+		return err
+	}
+	mine := ""
+	if h.Source != "" {
+		mine = fmt.Sprintf(" The source of this folder is %s (%s), and can be left out.", h.Source, h.s.Folder)
+	}
+	_, missing := os.Stat(none.Name)
+	switch {
+	case run && mine != "":
+		none.Instead = mine[1:] + " The command comes after --: keep run --under PROJECT:TASK -- COMMAND ARGS..."
+	case run:
+	case missing == nil:
+		none.Instead = "That is a file or a folder, and the source comes before it: keep put SOURCE " + ShellWord(none.Name) + "."
+	case !nameRule.MatchString(none.Name):
+		none.Instead = "And there is no file " + none.Name + " here." + mine
+	case mine != "":
+		none.Instead = mine[1:]
+	}
+	return ErrUnreached{none}
 }
 
 // lastFolders gives up to five folders in which something is, the one used last first.
@@ -186,11 +307,6 @@ func lastFolders(all []*arrival, wanted func(folder string) bool) (out []string)
 		paths := []string{}
 		for _, m := range all[i].Set {
 			paths = append(paths, m.Path)
-		}
-		if p := all[i].Pointers; p != nil {
-			for _, f := range p.Files {
-				paths = append(paths, f.Path)
-			}
 		}
 		for _, p := range paths {
 			for f := path.Dir(p); f != "."; f = path.Dir(f) {
@@ -262,6 +378,8 @@ func contentHash(file string) string {
 	return hex.EncodeToString(h.Sum(nil))[:6]
 }
 
+var beginPage = regexp.MustCompile(`(?i)^\x{feff}?\s*(?:(?:<!--(?:[^-]|-[^-])*-->|<\?xml[^>]*>)\s*)*<(?:!doctype\s+html|html)[\s>]`)
+
 // kindOf looks at how a file begins.
 func kindOf(file string) string {
 	const most = 8 << 20 // of a larger one only the beginning is looked at
@@ -320,4 +438,41 @@ func nameOfRun(command []string) string {
 	at, _ := os.Getwd()
 	name := []rune(strings.Join(words, "-"))
 	return string(name[:min(len(name), 60)]) + "-" + hash([]byte(strings.Join(append([]string{at}, command...), "\x00")))[:6] + ".txt"
+}
+
+// movedAway refuses what would go where a folder of this source was before it moved into a project, however it is written.
+func (h *Home) movedAway(s *Source, paths []string) error {
+	if s.project || s.Kind != Files || len(paths) == 0 {
+		return nil
+	}
+	folders, err := h.folders()
+	if err != nil {
+		return err
+	}
+	fold := func(p string) string { return strings.ToLower(cleanName(p)) }
+	for _, n := range slices.Sorted(maps.Keys(folders)) {
+		if !isProject(folders[n]) {
+			continue
+		}
+		x, err := h.Open(n)
+		for _, p := range paths {
+			p = strings.TrimPrefix(p, failedFolder+"/")
+			if first, _, _ := strings.Cut(p, "/"); err != nil && fold(first) == n {
+				return ErrUnreached{fmt.Errorf("the project %s cannot be read, and what is asked for may be there: %w", n, err)}
+			}
+			if err != nil {
+				continue
+			}
+			for _, w := range x.Was {
+				if strings.HasPrefix(fold(s.Name+"/"+p), fold(w)+"/") {
+					rest := strings.Join(strings.Split(s.Name+"/"+p, "/")[strings.Count(w, "/")+1:], "/")
+					if rest = path.Dir(rest); rest == "." {
+						rest = "TASK"
+					}
+					return fmt.Errorf("%s has moved to the source %s: say --under %s:%s", w, n, n, rest)
+				}
+			}
+		}
+	}
+	return nil
 }

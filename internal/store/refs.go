@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -235,11 +234,10 @@ var ErrNoBytes error = ErrUnreached{errors.New("nothing that is kept has that ha
 
 // Finder opens references. It remembers what it hashed, so a report with many of them is read once.
 type Finder struct {
-	home    *Home
-	loaded  map[string]*shelf
-	pointed map[string]bool  // hashes that were found only by a pointer
-	moved   map[string]Moved // references that hold, but elsewhere than they say
-	known   map[string]bool
+	home   *Home
+	loaded map[string]*shelf
+	moved  map[string]Moved // references that hold, but elsewhere than they say
+	known  map[string]bool
 }
 
 type shelf struct {
@@ -252,6 +250,8 @@ type shelf struct {
 	now    map[string]kept
 	good   map[string]map[string]bool // object -> rows of arrivals that are not void
 	whole  bool                       // nothing is missing or unreadable
+	failed map[string]string          // see onlyFailed
+	newer  int                        // an arrival that a later keep stored, or 0
 }
 
 type heldAs struct {
@@ -260,7 +260,7 @@ type heldAs struct {
 }
 
 func (h *Home) Finder() *Finder {
-	return &Finder{h, map[string]*shelf{}, map[string]bool{}, map[string]Moved{}, map[string]bool{}}
+	return &Finder{h, map[string]*shelf{}, map[string]Moved{}, map[string]bool{}}
 }
 
 // Where finds what somebody wrote as one path, with the source as its first part or left out. It gives "" when
@@ -321,8 +321,11 @@ func (f *Finder) shelf(name string) (*shelf, error) {
 	if err != nil {
 		return nil, ErrUnreached{err}
 	}
-	s := &shelf{src, all, map[string][]heldAs{}, map[string][]string{}, map[string]map[string][][]byte{}, map[string]map[string]string{}, nil, map[string]map[string]bool{}, src.unsure(all, bad) == ""}
+	s := &shelf{src, all, map[string][]heldAs{}, map[string][]string{}, map[string]map[string][][]byte{}, map[string]map[string]string{}, nil, map[string]map[string]bool{}, src.sure(all, bad), nil, 0}
 	for _, a := range all {
+		if a.newer {
+			s.newer, s.whole = a.Arrival, false
+		}
 		for _, m := range a.Set {
 			if len(m.SHA256) == 64 {
 				s.sets[m.SHA256[:16]] = append(s.sets[m.SHA256[:16]], heldAs{m, a.void})
@@ -371,18 +374,22 @@ func (f *Finder) Look(r Ref) (e *Entry, named, newer bool) {
 			e := s.source.scriptEntry(*mine)
 			return &e, true, !strings.HasPrefix(newestScripts(s.all)[r.Name].SHA256, r.Sum)
 		}
-		for _, p := range pointers(s.all) { // it vouches for the name, also when the bytes came in under another
-			if cleanName(p.Path) == cleanName(r.Name) && strings.HasPrefix(p.SHA256, r.Sum) {
-				e := p.entry(s.source)
-				return &e, true, false
-			}
-		}
 		return nil, false, false
 	}
 	if s.now == nil {
 		s.now = s.source.current(s.all)
 	}
 	x := s.source.entry(a, r.Name, r.Sum)
+	if s.failed == nil {
+		s.failed = s.source.onlyFailed(s.all)
+	}
+	if _, sum, _ := strings.Cut(x.Ref, " sha256:"); failure(x.Run, x.Notes) == "" {
+		for k, how := range s.failed {
+			if strings.HasPrefix(k, sum) {
+				x.Same = how
+			}
+		}
+	}
 	return &x, true, !strings.HasPrefix(s.now[r.Name].SHA256, r.Sum)
 }
 
@@ -421,7 +428,7 @@ func (f *Finder) called(r Ref) (there, sure bool) {
 			return true, true
 		}
 	}
-	return slices.ContainsFunc(pointers(s.all), func(p Pointer) bool { return cleanName(p.Path) == cleanName(r.Name) }), s.whole
+	return false, s.whole
 }
 
 func (s *shelf) readRows(h *Home, object string) map[string][][]byte {
@@ -431,7 +438,7 @@ func (s *shelf) readRows(h *Home, object string) map[string][][]byte {
 	out := map[string][][]byte{}
 	s.rows[object] = out
 	for _, a := range s.all {
-		if _, ok := a.sums[rowsPath(object)]; !ok {
+		if _, ok := a.sums[rowsPath(object)]; !ok || a.newer {
 			continue
 		}
 		b, err := a.readKept(rowsPath(object))
@@ -462,11 +469,14 @@ func (r Ref) key() string { return r.Source + "/" + r.Name + " " + r.Sum }
 type Moved struct {
 	Source  string // another one, or its own when a row is in another object by now; "" when it is where it says
 	Renamed bool   // the file has another name there
+	Went    bool   // its folder moved into that project
 }
 
 // How says it without the name.
 func (m Moved) How(r Ref) string {
 	switch {
+	case m.Went:
+		return "it has moved to " + m.Source
 	case m.Source == r.Source:
 		return "its object has another name by now"
 	case m.Renamed:
@@ -497,9 +507,16 @@ func (f *Finder) Open(r Ref, w io.Writer) error {
 			return nil
 		}
 		if errors.As(last, new(ErrMisnamed)) {
+			if f.opensElsewhere(r, w) {
+				return nil
+			}
 			return last
 		}
 		named = own.source.Kind == Files && own.has(r)
+	}
+
+	if f.opensElsewhere(r, w) {
+		return nil
 	}
 	var elsewhere error
 	never := own != nil && own.whole && !named // it can tell, and it never had them
@@ -522,7 +539,7 @@ func (f *Finder) Open(r Ref, w io.Writer) error {
 			return ErrMisnamed{reference(n, x.Name, r.Sum)}
 		case err == nil:
 			if !named {
-				f.moved[r.key()] = Moved{n, x.Name != r.Name}
+				f.moved[r.key()] = Moved{Source: n, Renamed: x.Name != r.Name}
 			}
 			return nil
 		case errors.As(err, new(ErrMisnamed)):
@@ -531,34 +548,72 @@ func (f *Finder) Open(r Ref, w io.Writer) error {
 			last = err
 		}
 	}
-	if own != nil { // only when no source has kept the bytes
-		for _, p := range pointers(own.all) {
-			if p.at == "" && strings.HasPrefix(p.SHA256, r.Sum) && cleanName(p.Path) == cleanName(r.Name) {
-				if last = p.give(f.home.Now(), w); last == nil {
-					f.pointed[r.Sum] = true
-					return nil
-				}
-			}
-		}
-	}
 	if last != nil && !errors.Is(last, ErrNoBytes) && !errors.As(last, new(ErrUndeclared)) {
 		return last
 	}
 	if elsewhere != nil {
 		return elsewhere
 	}
+	if own != nil && len(own.source.coming) > 0 {
+		return ErrNotHere{fmt.Errorf("it cannot be checked now: something that another computer stored in %s is not here whole yet", r.Source)}
+	}
+	if errors.As(last, new(ErrUndeclared)) {
+		return ErrNotHere{fmt.Errorf("this computer knows no source %q, and nothing that is kept here has that hash", r.Source)}
+	}
 	return ErrNoBytes
 }
 
-// has says that a source of files kept, or points at, these bytes under this name, void or not.
-func (s *shelf) has(r Ref) bool {
-	if slices.ContainsFunc(s.sets[r.Sum[:16]], func(m heldAs) bool {
-		return cleanName(m.Path) == cleanName(r.Name) && strings.HasPrefix(m.SHA256, r.Sum)
-	}) {
-		return true
+// ErrNotHere says that nobody can tell now, on this computer, whether a reference holds.
+type ErrNotHere struct{ Err error }
+
+func (e ErrNotHere) Error() string { return e.Err.Error() }
+func (e ErrNotHere) Unwrap() error { return ErrUnreached{e.Err} }
+
+// opensElsewhere tries the project that a file moved into. The source it was cited from may still be there, and may never have
+// had the bytes.
+func (f *Finder) opensElsewhere(r Ref, w io.Writer) bool {
+	x, ok := f.went(r)
+	if !ok {
+		return false
 	}
-	return slices.ContainsFunc(pointers(s.all), func(p Pointer) bool {
-		return strings.HasPrefix(p.SHA256, r.Sum) && cleanName(p.Path) == cleanName(r.Name)
+	s, err := f.shelf(x.Source)
+	if err == nil {
+		_, err = s.open(f.home, x, w, false)
+	}
+	if err == nil {
+		f.moved[r.key()] = Moved{Source: x.Source, Went: true}
+	}
+	return err == nil
+}
+
+// went gives the reference by which a file is cited since it moved into a project.
+func (f *Finder) went(r Ref) (Ref, bool) {
+	names, _ := f.home.Names()
+	for _, n := range names {
+		s, err := f.shelf(n)
+		if err != nil || !s.source.project {
+			continue
+		}
+		for _, m := range s.sets[r.Sum[:16]] {
+			if m.Was != "" && cleanName(m.Was) == cleanName(r.Source+"/"+r.Name) && strings.HasPrefix(m.SHA256, r.Sum) {
+				return Ref{Source: n, Name: m.Path, Sum: r.Sum}, true
+			}
+		}
+		for _, w := range s.source.Was {
+			if rest, ok := strings.CutPrefix(r.Source+"/"+r.Name, w+"/"); ok {
+				if x := (Ref{Source: n, Name: rest, Sum: r.Sum}); s.has(x) {
+					return x, true
+				}
+			}
+		}
+	}
+	return r, false
+}
+
+// has says that a source of files kept these bytes under this name, void or not.
+func (s *shelf) has(r Ref) bool {
+	return slices.ContainsFunc(s.sets[r.Sum[:16]], func(m heldAs) bool {
+		return cleanName(m.Path) == cleanName(r.Name) && strings.HasPrefix(m.SHA256, r.Sum)
 	})
 }
 
@@ -578,14 +633,21 @@ func (s *shelf) open(h *Home, r Ref, w io.Writer, all bool) (object string, err 
 	if s.source.Kind == Rows {
 		return s.openRow(h, r, w, all)
 	}
+	// A later keep may have given these bytes that name; one that another source cannot have is not asked about.
+	if s.newer > 0 && !s.has(r) && (all || len(s.files[r.Sum[:16]]) > 0) {
+		return "", s.source.newerError(s.newer)
+	}
 	if name := s.called(r.Sum); name != "" && !s.has(r) {
 		return "", ErrMisnamed{reference(s.source.Name, name, r.Sum)}
 	}
 	bad := false
 	var forgot error
 	for _, at := range s.files[r.Sum[:16]] {
-		p := filepath.Join(s.source.arrivalsDir(), filepath.FromSlash(at))
+		p := s.source.kept(at)
 		if sum, err := hashFile(p); err != nil || !strings.HasPrefix(sum, r.Sum) {
+			if why := s.source.away(at); err != nil && why != "" {
+				return "", ErrNotHere{fmt.Errorf("%s keeps it, but it cannot be checked now: %s", s.source.Name, why)}
+			}
 			bad = true
 			if i, e := os.Stat(p); e == nil {
 				forgot = errors.Join(forgot, h.found(s.source, at, i.Size()))
@@ -643,6 +705,9 @@ func (s *shelf) openRow(h *Home, r Ref, w io.Writer, all bool) (object string, e
 				return o, err
 			}
 		}
+	}
+	if all && s.newer > 0 {
+		return "", s.source.newerError(s.newer)
 	}
 	if wrong != "" {
 		return "", ErrMisnamed{wrong}

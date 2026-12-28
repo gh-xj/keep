@@ -30,8 +30,8 @@ func (c *diffCmd) Run(g *cli) error {
 	if err != nil {
 		return err
 	}
-	if d.Old.Pointed || d.New.Pointed {
-		fmt.Fprintln(g.err, "only a pointer: these bytes are not kept, they were read from where they are")
+	if d.Warning != "" {
+		fmt.Fprintf(g.err, "%s: note: %s\n", c.Source, d.Warning)
 	}
 	for _, side := range []store.Side{d.Old, d.New} {
 		if side.Failure != "" {

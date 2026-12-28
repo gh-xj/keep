@@ -26,7 +26,7 @@ func sayRan(t *testing.T, out string) (j ranJSON) {
 
 func pasted(t *testing.T, command string) {
 	t.Helper()
-	c := exec.Command("sh", "-c", `keep() { "$KEEP" "$@"; }; `+strings.Replace(command, "=WHY'", "=made up for a test'", 1))
+	c := exec.Command("sh", "-c", `keep() { "$KEEP" "$@"; }; `+command)
 	c.Env = append(program().Env, "KEEP="+program().Path)
 	if b, err := c.CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v %s", command, err, b)
@@ -180,16 +180,4 @@ func TestCitingWhereSomethingIsWrong(t *testing.T) { // INV-20
 	w.has(e, "damaged or missing")
 	_, e = w.keep(4, "check", "--citing", "keep:work/a.txt", "--refs-in", w.write("r.md", "keep:work/other.txt "+sum))
 	w.has(e, "a version may be left out")
-}
-
-// What a password can look like by chance does not make it a place, a type or a piece of a program.
-func TestALoginThatLooksLikeSomethingElse(t *testing.T) { // INV-17
-	_, put := doorOf(t)
-	for _, first := range []string{"email,pass" + "word,How did you hear about us?", "No.,user,pass" + "word,Remarks etc.", "id;tok" + "en;OK?"} {
-		put(1, "csv", first+"\n1,2,3,4\n")
-	}
-	for _, v := range []string{"`" + madeUp, "a1?." + madeUp + "+", "./" + madeUp + "!", "~/" + madeUp + "?", madeUp + "...!x", "a1****" + madeUp + "!", madeUp + "xxxx", "env:" + madeUp + "!", "$env:" + madeUp + "!", `C:\` + madeUp + "!", "Vec<" + madeUp + "!"} {
-		put(1, "txt", "x\ndb_pass"+"word: "+v+"\n")
-	}
-	put(1, "txt", "x\nservice_api"+"_key: "+"ABCDE-12"+"-34-FGHIJ-56\n")
 }

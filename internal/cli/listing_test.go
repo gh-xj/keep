@@ -55,7 +55,6 @@ func TestTimesOfTheSource(t *testing.T) { // the zone of a source is where its d
 
 func TestJSONWhenItCannot(t *testing.T) { // INV-26
 	w := newWorld(t)
-	w.strict()
 	w.papers()
 	for _, c := range []struct {
 		code int
@@ -64,7 +63,7 @@ func TestJSONWhenItCannot(t *testing.T) { // INV-26
 		{4, []string{"latest", "nobody", "--json"}},
 		{4, []string{"latest", "work", "nothing", "--json"}},
 		{4, []string{"put", "nobody", "--json", w.write("in/a", "1")}},
-		{1, []string{"put", "work", "--json", w.write("in/s.env", "API_KEY="+strings.Repeat("z9", 8))}},
+		{1, []string{"put", "work", "--json", w.p("in/gone")}},
 		{2, []string{"latest", "work", "--json", "--since", "9"}},
 		{2, []string{"ls", "--json", "--colour"}},
 	} {

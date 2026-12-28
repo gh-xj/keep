@@ -1,11 +1,10 @@
 # What is on disk
 
 This is the contract. Any program may read it; only `keep` creates files in it,
-and only a person or an agent edits `source.yaml`.
+and only a person or an agent edits `source.yaml` and `config.yaml`.
 
 ```
-~/.config/keep/sources.yaml            name: folder, one line per source
-~/.config/keep/places.yaml             optional, written by hand; see below
+~/.config/keep/sources.yaml            name: folder, one line per source; and look-in
 <folder>/source.yaml                   what the source declares; edited by hand
 <folder>/arrivals/000007/record.json   what this arrival was
 <folder>/arrivals/000007/SHA256SUMS    the files below, for `shasum -a 256 -c`
@@ -13,25 +12,143 @@ and only a person or an agent edits `source.yaml`.
 <folder>/arrivals/000007/seen/...      rows: which kept lines were handed over again
 <folder>/arrivals/000007/saw.txt       which names came to the source or left it, see below
 <folder>/.last                         number and record hash of the newest arrival
+<at>/arrivals/NUMBER/files/...         large files of a project, see below; <at>/source names it
+
+<project>/.keep/config.yaml            a source that a project carries: its rules, edited by hand
+<project>/.keep/.gitignore             written by keep
+<project>/.keep/README.md              written by keep: what this is, and how to read it without keep
+<project>/.keep/arrivals/4170000012/   as above; see "A project's own .keep" for the number
+<project>/.keep/.last-4170             as .last, one for each computer, with that computer's id
+
 ~/.local/state/keep/read-<name>        when each large file was last read; can be thrown away
 ~/.local/state/keep/check-<name>       what the last check found, for `ls`; can be thrown away
+~/.local/state/keep/computer           the four digits of this computer, and an id
+~/.local/state/keep/unread-<name>      since when each file of a project could not be read
+~/.local/state/keep/incoming-<hex>/    where an arrival of a project is built
 ```
 
 `KEEP_SOURCES` (a file) and `KEEP_ROOT` (a folder) put the list and the default
-folder elsewhere, for trying things out; `read-<name>` and `check-<name>` then go
+folder elsewhere, for trying things out; what is under `~/.local/state/keep` then goes
 into `state/` beside that list. `KEEP_NOW` pretends it is another moment.
 
 An arrival is one folder. It is built under `<folder>/.incoming/` and moved into
-place with one rename, so it is there whole or not at all. Numbers go up by one,
+place with one rename, so it is there whole or not at all. An arrival of a project is
+built in `incoming-<hex>` of the state folder, so that half of one is never synced;
+only where that is on another disk, under `.keep/.incoming/`. Numbers go up by one,
 so a missing arrival shows. Files are read-only, and nothing in `arrivals/` is
-opened for writing again. `.last` is the one thing in the folder that `keep`
-rewrites: nothing after the newest arrival vouches for it, so without `.last` its
+opened for writing again. `.last` (in a project `.last-NNNN`) is what `keep`
+rewrites in the folder: nothing after the newest arrival vouches for it, so without it its
 loss would not show. It is written just before the arrival is moved into place;
-after a kill in between, the arrival is still under `.incoming/`, so an interrupted put is not taken for a
+after a kill in between, the arrival is still where it was built, so an interrupted put is not taken for a
 loss. A whole folder put back from an old copy looks fine: nothing outside it
 remembers. The folder may sit on any disk; the default is
 `~/.local/share/keep/<name>`; a source kept elsewhere has a link there, so that a
 line lost from `sources.yaml` is noticed.
+
+## sources.yaml
+
+```yaml
+bank: /Volumes/disk/keep/bank
+trips: ~/projects/trips/.keep
+house: {folder: ~/projects/house/.keep, large: /Volumes/other/house}
+look-in: [~/projects]
+```
+
+A path may begin with `~`, the home folder of this computer. One that is not whole starts
+from the folder of `sources.yaml`, not from the current folder. A project can be written as
+`{folder: ..., large: ...}`: `large` is where this computer has its large files, in place of
+`large: at` of the project, or `none` when it has none of them. `look-in` is no source:
+below each of its folders `check` and `ls` look for every `.keep` with a `config.yaml`, and
+report one that the list does not have (`not-listed`), and a folder they cannot look into
+(`unreadable`). `.git` and `node_modules` are passed over.
+
+## A project's own .keep
+
+A folder `.keep` with `config.yaml` in it is a source of files that goes where the project
+goes. `keep declare NAME --here --what ... --who ...` makes one in the current folder; `put`
+never does.
+
+```yaml
+name: trips                       # the name in citations
+what: pages the plans rest on
+who: me
+zone: America/Los_Angeles
+was: [notes/trips]                # optional: the SOURCE/FOLDER this had before
+large: {over: 50MB, at: /Volumes/disk/keep/trips}   # optional; MB or GB
+closed: the repository is public  # optional: why nothing may be stored here; every put is refused
+```
+
+`kind` is `files` and `every` is `none` unless written; rows, such as chats, belong into a
+source outside of a project. The fields of `source.yaml` for files (`every`, `due`, `quiet`,
+`explained`, `void`, `changed`, `from`) work here too; `stays` does not.
+
+**A new computer.** The `.keep` that one stands in counts also when the list does not have it:
+`check`, `latest` and `ls` work there, and `--under NAME:TASK` finds it. The first `put` or
+`run` that stores puts it on the list, as `keep declare --here` does. A refusal and
+`--dry-run` write nothing. No two sources of one computer have one name.
+
+**Where something goes.** A task is always said whole, `--under PROJECT:TASK` (or
+`PROJECT/TASK`), from any folder. Every project counts its own tasks, so a number alone
+(`W-0040`, `failed/W-0040`) with no source named is never stored: exit 2, and the answer
+has the lines to copy, the project of the current folder marked `(here)`. (Outside every project, `put FILE` says first that the source is missing, exit 4.) A source that is
+named says whose it is: `keep put trips FILE --under W-0040`. With no number to say, the
+nearest `.keep` above the current folder, links followed, gives the source: `--under firms` is
+a folder of it, and `--under .` is no folder. With no `--under` at all, files are not put into
+a project. Nothing is worked out from a branch, a path or what another project holds. A new
+folder is said, so that a wrong number shows.
+
+**was.** After a folder of a source has moved into a project (`was: [notes/trips]`),
+`keep put notes --under trips/TASK` stores into the project and says so. Old citations are
+opened by the `was` of a member in `record.json` (below).
+
+**Numbers per computer.** An arrival of a project has a number of ten digits: four for the
+computer, six for its own count. `4170000012` is the 12th of computer 4170. The digits are
+drawn at its first put into a project, none that the project has seen, and are kept in the
+state file `computer` with an id. When another computer turns out to have the same digits, this
+one draws new ones; what it stored stays under the old. So two computers never write to one
+place, and a missing number of one still shows. `1000` is no computer: behind it stands what
+was moved into the project from another source, in the order it had there. `latest --since` is
+refused in a project: one number cannot say what is new of several.
+
+**Several computers.** Their arrivals are read in the order in which they were stored, those of
+one computer as it counted them. As everywhere, an arrival with `--taken` goes where its time
+puts it. Two clocks that differ can decide which version is current by as much as they differ.
+What another computer stored may be here only in part. For 24 hours it is passed over: `check`
+says `not here whole yet: N arrivals of another computer`, and a citation that needs one
+cannot be checked now (exit 4). After that what is missing is lost, and `check` rings. What is
+missing or damaged of another computer blocks nothing: `latest` and `diff` answer, and say that
+something newer may have been stored there. What this computer stored itself is lost at once,
+and then `latest` refuses. Bytes that only another computer has stored are stored again here.
+A second copy of `config.yaml` that a sync leaves behind is reported (`foreign`), as is anything
+else in `.keep` that `keep` did not put there.
+
+**git.** The `.gitignore` of `.keep` leaves everything out but `config.yaml`, `README.md`, itself
+and each `SHA256SUMS`. So git has the rules, the names of the files and their hashes. The originals
+and `record.json` (command lines, notes, addresses, paths) stay out. Who has only git sees what is
+missing. A file of `files/` or a `record.json` that git would hold is refused and reported
+(`plain-in-git`); `keep declare --here` writes a lost or changed `.gitignore` again.
+`git clean -x` deletes the originals: back up the folder like any other.
+
+**Too large for the project.** With `large`, a file above `over` is stored below `at`, as
+`<at>/arrivals/NUMBER/files/...`, and a link stands at its place in the project. Its member in
+`record.json` has `outside: true` and no path: `config.yaml`, or `large` in `sources.yaml`,
+says where it is, and the link is only a convenience. `check` notes a link that leads elsewhere;
+`keep declare --here` makes the links again. The folder `at` has to be there: `keep` does not
+make it, because an empty mount point looks the same. It serves one project, named in
+`<at>/source`. While it is not there, or when nothing says where it is, `put` refuses such a
+file and stores nothing.
+
+## Not read
+
+A file is **not read** when the disk of its large files is not attached, when those are on a
+disk of another computer (`large: none`), or when it is only in the cloud (macOS says so of a
+file of Dropbox that is online-only). That is neither good nor lost. A plain `check` says it in
+one line per source, `not read: N files (why)`, adds `the rest is ok` when nothing else is
+wrong, and exits 0. It downloads nothing to look; `check --full` reads what is in the cloud,
+and so downloads it. In a project, a file that could not be read for more than 31 days is a
+problem (`not-read`, exit 1); what is on a disk of another computer never is. A citation, or
+`latest`, that needs such a file exits 4: it cannot be checked now. A whole source on a disk
+that is not attached is `not-attached`, as before.
 
 ## Two kinds of source
 
@@ -52,23 +169,9 @@ file handed over and says in which arrival its bytes are. Each one says which
 period it covers (or `none`), and missing months are found by that. A source with
 `every: none` expects nothing, so there it can be left out.
 
-## places.yaml
-
-Which source and folder belong to a place on this machine, so that nobody has to think of it at every `put`:
-
-```yaml
-~/projects/taxes: {source: evidence, under: ledger}
-~/projects/trips: {source: evidence, under: life}
-```
-
-The line for the nearest folder above the current one counts, links followed. There `keep put page.html --under W-0137` stores in
-`evidence` as `ledger/W-0137/page.html`, and says that `ledger` was added. `--under` with a `/` in it is taken as it stands (`./x` for `x`).
-Without `--under` the number of the task (`W-0137`, `ABC-12`) is taken from the name of the branch or from the path between that folder and the current one, when
-there is exactly one, and the source has a folder for one that is numbered like it (`W-...`) already; else nothing is stored and the folders used last are named. Two lines for one folder are an error. Nothing is stored either when `ledger/W-0137` is new and there is a `life/W-0137`.
-A source that is named is always the one that is meant; the line only counts when it is of that source. The file lies beside `sources.yaml`, so with `KEEP_SOURCES` set too.
-
 ## source.yaml
 
+The same fields are in the `config.yaml` of a project, which has some of its own (above).
 An older `keep` calls a file with a field or a value that it does not know invalid, stores nothing there and exits 4.
 
 ```yaml
@@ -79,11 +182,11 @@ kind: rows
 every: 1d                         # somebody looks at least this often
 due: 45d                          # files, optional: how long after a period ends the next one may take to arrive
 quiet: 30h                        # rows: its longest normal silence, or none; files, optional: for how long "nothing" may stand for its period
-logins: sure                      # optional: refuse what is a login beyond doubt, warn of what is named like one; strict: refuse both; without it nobody looks
 zone: America/Los_Angeles         # its days and months are counted here, wherever you are
 id: [local_id, timestamp]         # rows: what makes two rows the same item
 time: timestamp                   # rows: when the item happened
 from: 2025-01-01                  # optional: silences before this are not reported
+stays: here                       # optional: nothing of it may go into a project; or only-here
 
 explained:                        # one hole each; start and end as `check` prints them
   - {from: 2026-07-22T06:20-07:00, to: 2026-07-25T17:59-07:00, why: ...}
@@ -97,43 +200,60 @@ changed:                          # needed when every, due or quiet grows, from 
 ```
 
 An unknown field is an error, and so are a second `---` document and a line for an
-arrival that does not exist. `kind` cannot change; declare a new source.
+arrival that does not exist. `kind` cannot change; declare a new source. A `logins`
+line, which 0.5 knew, is an unknown field now: delete it.
+
+With `stays: here`, a `put` or `run` into any project is refused for a file that lies in this
+source's folder, and for one of 64 bytes or more with the same bytes as a file kept in it. With
+`stays: only-here` the same, and it is to go into no second copy either: `keep` makes none, and
+`ls --json` says it in `stays` for whatever does. When any source cannot be read, nothing goes
+into a project.
+
+**What this does not catch.** Whole files are compared. Rows of a rows source are not compared
+one by one, so some of its lines in a new file go through. Text that was changed on the way (by
+`jq`, or copied by hand) cannot be recognised, and neither can what was never stored there.
 
 ## record.json
 
 `arrival`, `source`, `put` (when it was stored), `taken` (when the data was
 read at the source; earlier than `put` for a backfill; `--taken` with only a day
-means the end of it), `declared` (the
-declaration in force), `covers` (files: the period this claims), `nothing` (files of a source with `quiet`:
-`put --nothing --covers` said that there was nothing in that period), `failed`
+means the end of it, and `--taken file` the time of the newest file handed over), `declared` (the
+declaration in force), `covers` (files: the period this claims), `nothing`
+(`put --nothing` was said; `check` counts it only where `declared` has `quiet`), `failed`
 (parts the collector could not read), `partial` (it did not look at everything;
 such an arrival is no look and fills no period or silence, but its data is kept
 and read; when every part has been read, one put without it, `--nothing` if all is
 in, says so), `folders` (files: the folders handed over, also empty ones),
-`handed`, `kept`, `new_versions` (counts; the same bytes again are a look all the same), `doubts` (why it was marked),
+`handed`, `kept`, `new_versions` (counts; the same bytes again are a look all the same),
+`doubts` (why it was marked: `code` and `count`),
 `set` (files: `path`, `modified`, `at`, `sha256`, `bytes`,
 `shrunk`), `sums` (hash of `SHA256SUMS`),
-`previous` (hash of the record before it).
+`previous` (hash of the record before it). A member of `set` in a project can have `outside`
+(too large, see above) and `was`, the `SOURCE/NAME` it was cited by before it moved in: a
+citation of that name is opened here, also on a computer that never had that source.
 
-`not_a_login` is there only when `put --not-a-login FIELD=WHY` let a listed field through
-the door: one `{field, why}` each, never the value. The files were stored with that value
-in them. `check` shows it as a note at every run, also for a void arrival. Older programs
-pass over it.
+The codes of `doubts` are `shrunk`, `emptied`, `period-taken`, `old-parts`, `unreadable-rows`,
+`future-rows` and `id-twice`. A record from before 0.6.0 has a sentence in `what` instead,
+and is read the same.
 
-`may_hold_login` has the names of fields that are only named like a login (INV-17), and that were stored. Never a value.
+`format` says how to read a record: 1, and 2 in a project, whose numbers have a computer in
+them. A record with a higher one is from a newer `keep` and nothing in it is guessed at:
+`check` says `newer-format` and exits 4, and `latest`, `diff`, `put` and `run` on that source
+exit 4. References to other arrivals still open.
 
 Since 0.3.0 it also says where things came from, because nobody can find that out
-later: `format` (1), `program` (name and version), `machine`, `by` (`--by`,
+later: `program` (name and version), `machine`, `by` (`--by`,
 `$KEEP_BY`), `notes` (`--note key=value`; use `from` for an
-address, `for` for what it is needed for), `declaration` (the text of `source.yaml`, when it
+address, `for` for what it is needed for), `declaration` (the text of the declaration, when it
 is not the one an earlier arrival wrote down), and in `set`, for new bytes,
 `origin` (the path they were read from) and `downloaded_from` (the addresses macOS
 noted on the file). Since 0.3.2 a file in `set` can have `notes` of its own, from
 `--list`; where both have one, its own counts and not that of the arrival. Addresses lose what may be a login: a name before the host,
 what follows `#`, and parameters that are long or sound like one. An arrival
 without these fields is from an older program and means the same. A reader passes
-over fields it does not know. One source is written by one machine: numbers and
-hashes of two cannot be joined.
+over fields it does not know. A source with `source.yaml` is written by one machine:
+numbers and hashes of two cannot be joined. In the `.keep` of a project each computer
+has its own numbers and its own chain of `previous`.
 
 `looks` is there only after `--saw`: for each part (`of`; left out: the whole source)
 how many names were `seen`.
@@ -155,7 +275,7 @@ earlier version is from no failed run, until `explained` names the arrival. Its 
 open like any other. A program older than 0.5.0 knows it only as `partial`, and gives the
 failed output as the newest. Output of a run is never marked for being small, and may be empty.
 
-Since 0.5.2: `ok` (the exit codes the caller takes for an answer, 0 always among them; left out: only 0),
+From 0.5.2 to 0.5.7, and read as before: `ok` (the exit codes the caller takes for an answer, 0 always among them; left out: only 0),
 `must_say` (texts that had to be in standard output, byte for byte), `not_said` (those that were not), and
 `script`, the file with the commands as it was before it ran: `path` (its name in the source, NAME`.script/`FILE),
 `origin`, `modified`, `at`, `sha256`, `bytes`. Its bytes are in `files/` and in `SHA256SUMS`, and never in
@@ -163,17 +283,6 @@ Since 0.5.2: `ok` (the exit codes the caller takes for an answer, 0 always among
 Without `path` and `at` only its place and hash are known: it was above 1 MB or no text. What the script itself
 loads is not looked at. A program before 0.5.2 passes over these fields: it takes a run with a code from `ok` as failed
 and cannot open the script by name.
-
-## Pointers: what was not kept
-
-`put --pointer WHY` keeps no bytes. The arrival has an empty `files/`, is `partial`, and
-its `record.json` has `pointers`: `why`, `until` (from this moment on nobody expects the
-files to be there; left out: no end), and `files`, each with `path` (its name in the source),
-`where` (the path it was read at), `modified`, `sha256` and `bytes`. It is never in `set`
-or `SHA256SUMS`. A reference to it looks like any other; to follow one without `keep`,
-look for the hash in `record.json` and hash the file at `where`. When the same bytes are
-handed over later, those count and the pointer is passed over. Programs before 0.4.0 do not
-know the field: they do not find the reference, and do not ring when the file is gone.
 
 ## What was at the source
 
@@ -244,7 +353,7 @@ cat <folder>/arrivals/*/files/ann.jsonl | grep -F 'v1' | while IFS= read -r row;
 done | grep '^4a67fd1506934744'
 ```
 
-`<folder>` is the folder of the source, the one with `source.yaml` in it;
+`<folder>` is the folder of the source, the one with `source.yaml` or `config.yaml` in it;
 `~/.local/share/keep/*` in its place looks through all sources there. The file is
 then `<folder>/arrivals/<arrival>/<path>` (its time there is the one the original had; when it was stored is `put` in the record); hash it before you trust it. (A path with
 a backslash or a line break in it is printed escaped, after a backslash.) No row?
@@ -282,10 +391,12 @@ copy is gone.
   everything was read. In a backfill it is a mark instead, because later arrivals
   say nothing about old data. An arrival with a failed part fills no period.
 - When an arrival is missing or cannot be read, nobody can say what is current,
-  and `latest` refuses. Put it back from a copy, or say with `void` that it is lost.
+  and `latest` refuses (in a project: one of this computer; see above). Put it back from a copy, or say with `void` that it is lost.
 - A void arrival is still looked after; damage to it is a note, not a problem.
 - A row that is not valid JSON or lacks an `id` or `time` field is kept, marked
   in `doubts`, and its bytes are its identity.
+- A name whose line to cite it could not be read back (`" sha256:"` or a line break in a file
+  name or row id) is refused, exit 2; `--name` calls a file something else.
 - Two files with the same path are one file. The one read last is the current
   one. A file that is no longer at the source is still current.
 - `covers` counts only when at least one file of the arrival was not already the
@@ -380,7 +491,10 @@ is then `null`), `next_look` (by then somebody has to look), `oldest` and `newes
 (rows: an item; files: the first and the last second that a period covers), `items`
 (rows or files as `latest` gives them), `arrivals`, `bytes`, `known_holes` (holes that
 `source.yaml` explains), `problems`, `notes`, `hints` (what to write where), `checked`
-(when all of this was found).
+(when all of this was found), `in_project` (it is the `.keep` of a project), `outside`
+(where this computer has the large files, or `null`), `not_read` (how many files were not read),
+`stays` (`here`, `only-here` or `null`). A `.keep`
+that is not on the list has `folder`, `in_project` and a `not-listed` problem.
 
 `text` of a problem, and each of `notes` and `hints`, is the line that `check` prints;
 where that has no line of its own, how many large files were not read is a note.
@@ -400,24 +514,24 @@ last moment; without `to` it still goes on), `arrival` and `count`:
 | `changed` | files, the record or the list of files are not what was stored |
 | `unreadable` | the arrivals, or files of one arrival, cannot be read |
 | `foreign` | something was not put there by keep |
-| `last-behind` | `.last` is gone or behind; the next put writes it again |
-| `gone` | the folder or its `source.yaml` is gone |
+| `last-behind` | `.last` or `.last-NNNN` is gone or behind; the next put writes it again |
+| `gone` | the folder or its declaration is gone |
 | `not-attached` | the disk it is on is not attached |
-| `not-listed` | it is not in the list of sources, so nobody checks it |
+| `not-listed` | it is not in the list of sources, so nobody checks it; also a `.keep` found below `look-in` |
 | `no-source` | no source is called that |
-| `bad-declaration` | `source.yaml` or the list cannot be used as it is |
+| `bad-declaration` | `source.yaml`, `config.yaml` or the list cannot be used as it is |
 | `kind-changed` | `kind` was changed, which is never right |
 | `unexplained-change` | the declaration was loosened, or `id` or `time` changed, without a `changed` line |
 | `explained-too-wide` | an `explained` line covers more than one hole |
 | `from-too-late` | `from` is later than the last look, so nothing is checked |
-| `no-such-arrival` | `source.yaml` has a line for an arrival that does not exist |
+| `no-such-arrival` | the declaration has a line for an arrival that does not exist |
 | `id-not-unique` | different rows share the `id` declared now |
 | `plain-in-git` | git would hold the files in plain text |
 | `git-unknown` | git could not say whether it would |
 | `large-not-read` | `count` large files were not read for more than 90 days |
 | `state-not-written` | which large files were read cannot be remembered |
-| `pointer-gone` | `count` files that were only pointed at are no longer there |
-| `pointer-changed` | `count` files that were only pointed at have other bytes now |
+| `not-read` | `count` files of a project have not been read for more than 31 days |
+| `newer-format` | an arrival is stored by a newer `keep`; the source was not fully looked at |
 
 A code keeps its meaning too. A new kind of problem gets a new one, so treat one you do
 not know as a problem.
@@ -432,22 +546,30 @@ what can be read of those is searched. The text is searched as it stands and wit
 Markdown, TeX and git undone, also when the name itself looks like one (`page=10.html`). Not found: a name that is cut short without dots or put together by a program (`{a,b}.html`, `keep:talks/ann#v1, #v2`),
 source and name in two fields, a hash in groups or of fewer than 12 characters without the name, what is in base64 outside of mail, and a name in letters outside ASCII in quoted-printable mail that is not UTF-8. `.git` is not looked into, and that is not said. A hidden file that was not named is only named in `not_read` when it cites something.
 
+`check --refs-in` does not look into a file that is no text (or is UTF-16), and names it: with
+`--json` in `not_text` of a last object.
+
 `check --refs-in --json` prints one object per text instead: `file`, `references`, `bad`,
-`older`, `pointed`, `examples` (lines that only show how to write one), `without_hash` (lines that
+`older`, `examples` (lines that only show how to write one), `without_hash` (lines that
 name something without a hash, which is not looked at), `error` (only when
 the text could not be read) and `refs`, each with `line`, `source`, `sha256`, `ok`, `older`,
-`pointed`, `failed_command` (what a command printed that failed) and, when it does not hold,
+`failed_command` (how the command failed that printed these bytes) and, when it does not hold,
 `problem`. No name of a kept file is in it. When hidden folders, or hidden files with `keep:` in them, were passed over, a last object has
 `hidden_not_read`, their paths. When only folders were named and nothing in them cites anything, the last object has `references`, 0, and a `note` that says so; the exit code is 1 then as for a citation that does not hold, so a script tells the two apart by this.
 
 Whatever else takes `--json` and cannot answer prints one object with `error`, the text that
 is also on standard error; the exit code says which kind it is.
 
+`latest --json` has `same_bytes_failed` on a file that was handed over by itself when all
+that is known of its bytes is a command that failed; its value says how it failed. The bytes
+are no better for another name, until they were there before that command, a command that
+went well printed them, or `explained` names the failed arrival.
+
 `ls SOURCE --arrivals --json` prints one object per arrival, oldest first: `source`,
 `arrival`, `put`, `taken`, `handed`, `kept`, `new_versions`, and only where there is
 something to say `by`, `covers`, `failed` (how many parts), `partial`, `marked`,
-`explained`, `void`, `nothing`, `only_pointers`, `pointers` (how many),
-`run` (how the command ended, without its command line and folder), `not_a_login`, `may_hold_login`. No name of a file.
+`explained`, `void`, `nothing`,
+`run` (how the command ended, without its command line and folder). No name of a file.
 
 Exit codes, of every command:
 

@@ -14,7 +14,8 @@ form and characters that are not valid UTF-8.
 **INV-2  Created once.** An arrival only creates new files, and they are
 read-only from then on. This holds for rows that keep growing and for `keep`'s
 own records too: there is no append to an existing file. The one exception is
-`.last`, which names the newest arrival and is replaced as a whole.
+`.last` (in a project `.last-NNNN`), which names the newest arrival and is replaced as a whole;
+`declare --here` also writes a changed `.gitignore` of `.keep` again.
 *Test:* hash, size and modification time of everything old are equal before and
 after every command, including failed ones.
 
@@ -111,38 +112,18 @@ can ring on new lines only, so an old hole does not cover a new one.
 
 ## At the door
 
-**INV-17  Logins are looked for where a source asks for it, and on every command line.** Without `logins` in its `source.yaml` a source stores what it is handed, private keys, cookies and tokens too, and says nothing: that is for a scanner of what is stored. The command line of `run` and every `--note` are always looked at, for `keep` writes them down itself. With `logins: sure` a login beyond doubt is refused, and what is only named like one is stored and said. The value is never named.
-*Refused*, the whole arrival: a private key (PEM, also inside a string, and age); a browser's cookies; a header `Authorization`, `Cookie`, `Set-Cookie`,
-`x-api-key` or `X-Auth-Token` with a value that no one writes by hand (16 characters or more, letters and digits, not words and numbers; for `Basic` a password with letters and digits), also behind `-H` and `-b` of `curl`; an address with a password as a line of `.git-credentials`, `curl -u NAME:PASSWORD`, `auth` of docker and npm, the secret key of AWS, the key data of a kubeconfig; and
-behind the name of a login a token whose form is known: GitHub, GitLab, Slack, npm, Stripe (live), Hugging Face, SendGrid, AWS access keys, Google `ya29.` and `AIza`, a JSON web token, `sk-...` of OpenAI, Anthropic and
-OpenRouter. A Google `AIza` key in a web page, which is a file that begins as HTML, is only warned of there: the page gives it to every visitor. Elsewhere it can be one of Gemini, which costs money. An example (`ghp_xxxx...`, one with `example`, `test-` or `your` in it, one that counts up), a password for `localhost` and a cookie that a server gives to every visitor (`__cf_bm`, `_ga`) are none. A browser's cookies in JSON are objects with a name, a site, a path, `httpOnly` and such a value.
-*Stored, with a warning at `put` and `run`*, the names on record (`may_hold_login`), and one note per source at every `check`, exit code unchanged: a field that is only named like a login, by the rules below; a token of
-those forms in the middle of a text, but for `AIza` and JSON web tokens, which pages give to every visitor; an address with a password in the middle of a line; and in a source of rows also a private key in a text, and what a message in JSON has in it. One old line does not keep a mailbox or a chat out. With `logins: strict` in
-`source.yaml` these are refused too. In a git repository that would hold them in plain text nothing is stored at all (INV-18).
-The list has token, cookie, password and the like. In the headers `Authorization` (after `Bearer`, `Basic`, `token`, `ApiKey`, `Bot`, `SSWS` or `OAuth`),
-`Cookie` and `x-api-key` it is looked for behind the first word too, also as `curl -v` prints
-them; so is a line of JSON inside another text, a YAML list, a line of `.git-credentials` and a
-private key in PEM. A name that is longer than a listed one (`openai_api_key`, `X-Auth-Token`,
-`spring.datasource.password`), a switch in a text (`--token=...`, `curl -u NAME:PASSWORD`) and JSON
-inside a string of JSON, up to three deep, count too, but only with a value that looks made up: letters and
-digits, no word, date, address or piece of a program. A value under eight characters, a `.netrc`, a field with another name (`file_token`, `next_page_token`, `ticket`), an object under a listed name, a header in the
-middle of a line without `curl`, cookies in CSV, as `Set-Cookie3` or in a message in a chat, a `curl` command without quotes or in one line of a page, PuTTY and JWK keys, or anything in UTF-16 gets through without a word: the list lowers the risk and proves nothing. What a
-program or a manual writes in place of one (`api_key=os.getenv("X")`,
-`token: ${TOKEN}`, `password=your_password`, `xxxx-xxx-xxx`, `********`, `changeme`,
-`[REDACTED]`) is not a login, and neither is a name made of words under `token`
-(`next_page_cursor`); under any other listed field, words may be a password.
-`put --not-a-login FIELD=WHY` lets that one name through, or that known form (`github token`), in the files of that hand-over only, and puts the reason in place of the warning;
-the reason may not be empty or repeat the value, that of another field, or a cell of the table, what else is listed in the same files is still refused, a
-browser cookie file or a jar of cookies is never let through, the record says which field
-and why, and `check` shows it at every run without failing.
-*Test:* a source without `logins`, which takes all of it without a word; each known form in a chat, in JSON, in an address and in a page, and what looks like it and is none; both answers of `run`, of its script, and of `--dry-run`; one per listed field, each longer name, switch and depth beside one much like it that is no login, one from standard input, and a chat message that merely talks about a
-password, which must be stored. Let one field through with a second listed one behind it, in
-each form that is read; try it on a cookie file; hand the same over again without the switch.
+**INV-17  `keep` writes no login down itself.** The command line of `run`, what `--must-say` looks for and every `--note` are looked at before anything runs or is stored, for these go into the record:
+a private key, a token whose form is known (GitHub, GitLab, Slack, npm, Stripe, Hugging Face, SendGrid, AWS, Google, a JSON web token, `sk-...`), and a value behind the name of a login, as a header, a switch,
+a setting or in the shapes that common tools take. It is refused by the name of the field, and the value is never printed. The list lowers the risk and proves nothing.
+What a program or a manual writes in place of one (`${TOKEN}`, `your_password`, `xxxx-xxx-xxx`, `[REDACTED]`) is none.
+What it is handed, and what a command prints, is stored as it is and not searched: that is for a scanner of what is stored.
+*Test:* each form on a command line and in a note, beside what looks like it and is none.
 
 **INV-18  No private plain text in git.** A path inside a git work tree that is
 neither encrypted nor ignored is refused, and `check` looks again every time,
 because the rules can change after the file is stored. If git cannot answer,
-that is a failure.
+that is a failure. The `SHA256SUMS` of a project's `.keep` are meant to be in git, names and hashes
+and all.
 *Test:* a new folder outside the encryption rules; rules removed afterwards; a
 broken `git`.
 
@@ -167,7 +148,8 @@ new files say where they lay. No login is written down with it: a note or a comm
 *Test:* an address with a login in every place that can hold one.
 
 **INV-22  What is new since last time can be asked for.** `latest --since N` leaves
-out nothing that came in after arrival N, and says which number to give next.
+out nothing that came in after arrival N, and says which number to give next. In the `.keep` of
+a project, where several computers count, it is refused.
 *Test:* a new file, a new version, a new row, and nothing new.
 
 **INV-28  What is kept can be cited at any time.** Not only when it is put: for a
@@ -197,13 +179,6 @@ that counts saw in the same part is one line in `check`, the same line until a l
 sees it again or `explained` names the arrival.
 *Test:* 0, 1 and 0 of 3 on three days; explained; and a file that is there and not due.
 
-**INV-29  A pointer is never taken for something kept.** Every answer that rests on one
-says so, it fills no period and is no look, and bytes other than those it names are never
-given out. Until its day, a file that is gone or changed rings, unless the disk it is on
-is not attached. The same bytes, once handed over, take its place.
-*Test:* files that are there, changed, changed with the same size and time, gone, past
-their day, explained, void, and handed over later under another name.
-
 ## A command
 
 **INV-30  A command is kept as it spoke, and a failed one is never taken for an
@@ -212,11 +187,9 @@ with the command line and how it ended. One that exits with a code that is no an
 runs past its time, prints nothing but something on standard error, or lacks a text it had to say, is stored and said, exit 3: it is no look, fills no period, does
 not replace a good version in `latest`, and does not turn `check` red by itself. A
 command line with a login is refused before it runs, in the shapes that common tools take
-(`-u NAME:PASSWORD`, `PGPASSWORD=`, `mysql -p...`), which are not all there are, and so is what `put` would refuse
-whatever the output is; output with one is not stored,
-and it is said that the command ran (what is only named like a login is stored with a warning, as by `put`). The script that was run is kept as it was before, apart from what came in,
-and goes through the door before anything runs; only for it does `run` take `--not-a-login`.
-When its output is refused or cannot be stored, it stays in a folder for
+(`-u NAME:PASSWORD`, `PGPASSWORD=`, `mysql -p...`), which are not all there are (INV-17), and so is what `put` would refuse
+whatever the output is. The script that was run is kept as it was before, apart from what came in.
+When its output cannot be stored, it stays in a folder for
 this user only, among the temporary files and in no source, current folder or repository, and the answer says
 where it is and how to delete it: a command may not be one to run twice. The command to hand it over says when it ran,
 and gives what is no answer a name of its own, under `failed/`; the notes `failed-command` and `command` say then what `run` would have written down. The command line is not printed, since not every login in it is recognised. If it cannot stay, the answer says that too.
@@ -232,10 +205,56 @@ source without `quiet`, and what was said before it was declared, are as they we
 *Test:* a collector that says "nothing" every day; the same with a long period, with parts that failed, with the same file, and in a source that never
 had a period; `quiet` added later, dated too late, or explained; the line that `check` proposes, taken as it is; another hole explained, or a day in the middle.
 
-**INV-33  What is worked out is said, and what is not sure is asked for.** A folder comes from `places.yaml` and one number of a task, never from
-what was stored before; what was added to `--under` is said. When there is no such folder yet, but one for a task of that number elsewhere, nothing is stored and the
-folders are named. A name is made only for what has none: standard input and the output of a command.
-*Test:* two repositories with the same number, a link, two numbers, none, a folder without a line, a broken list; long addresses that differ at their end; the same command twice, and one switch more.
+**INV-33  Whose task it is has to be said, and what is worked out is said.** A task number without a
+project is never stored: not in the current project, not one that only it has. Nothing is written, no
+command runs, and the answer has a line to copy for each project, this one marked. The nearest `.keep`
+gives the source only when no number is said. `closed` refuses everything. What names the old folder in
+another way (`--name`, a folder handed over, another case) is refused, with the line to write. `put` never makes a
+`.keep`. After `was`, old commands and old citations go on working. A name is made only for what has
+none: standard input and the output of a command. A name that is no source and is most likely a file,
+or a command, is answered with the line to write, not with how to declare it.
+*Test:* from inside a project, another, a closed one and none: a whole task, a number alone (also
+under `failed/`), no `--under`; a source named; a folder that moved, on a computer with and without the
+old source; long addresses that differ at their end; the same command twice, and one switch more; old
+files with `--taken file`.
+
+**INV-34  Two computers may store at once, and what one is missing blocks nothing.** In the `.keep` of
+a project no two computers write one file but `config.yaml`, `.gitignore` and `README.md`. After a
+sync both see everything of both. What another computer stored and is not here whole is passed over
+for 24 hours, and rings after that; it never stops `latest` or `diff`, which say that something newer
+may be there. What this one stored is lost at once. Two computers that drew one number go apart, and
+nothing that was stored changes. A second copy of a file is reported.
+*Test:* two computers with a list and a copy each, synced both ways; each part of an arrival held back,
+on the first day and after it; bytes shared with an arrival on its way; one number drawn twice, before
+and after a sync; a number lost; arrivals with short numbers beside long ones; a conflicted copy of the
+rules.
+
+**INV-35  Every `.keep` is found, or reported.** Below `look-in`, a `.keep` that is not on the list, one
+that was moved, and a folder that nobody can look into are each a problem of `check` and of `ls`. A
+listed source that is not there is one too. The `.keep` that one stands in works without the list, and
+only storing puts it there. Two of one name are refused. A folder `.keep` without `config.yaml` is a project
+that is not here whole: nothing goes past it into the project around it, and `check` names it.
+*Test:* a copy on a second computer, with an empty list: `check`, `latest`, `--dry-run` and a refusal,
+then `put`; another of the same name; rules that cannot be read; a moved project; a folder without
+permission.
+
+**INV-36  What stays on a computer goes into no project.** A file of a source with `stays: here` or
+`only-here`, and the same bytes under any name, are refused by every `.keep`, and nothing of that
+hand-over is stored. A source that cannot be read is no permission: nothing goes into a project.
+Whole files are compared, the script of a run too, and of a source of rows each whole row. Text that was
+changed on the way is not recognised, nor a file under 64 bytes that lies elsewhere.
+*Test:* the same bytes under another name, the path in the source's own folder, in another case too,
+another file, what a command printed, its script, rows that came at two times and go out as one file, a
+broken declaration.
+
+**INV-37  Not read is neither good nor lost.** A large file on a disk that is not attached or is another
+computer's, and one that is only in the cloud, are counted, not taken for read and not taken for gone.
+`check` says how many and why and exits 0; nothing is fetched for it without `--full`. In a project it
+rings after 31 days, but never for a disk of another computer. What needs such a file exits 4. A large
+file is lost when its folder is gone and the one above it is there. It is never put on a disk that is not there, its place is what the rules say, not what a link says,
+and a record names no disk.
+*Test:* the disk taken away, renamed, and damaged; a broken link; `large: none`; a file made to look as
+if it were in the cloud, with and without `--full`, and one that cannot be fetched.
 
 ## Comparing
 

@@ -24,9 +24,7 @@ type PutOptions struct {
 	Failed  []string
 	Partial bool
 	Nothing bool
-	Pointer *string // files: do not keep the bytes, only say where they are; the reason
-	Until   string  // the last day they are expected to be there
-	Name    string  // files: what In is called; Paths then has a -
+	Name    string // files: what In is called; Paths then has a -
 	In      io.Reader
 	Under   string   // files: the folder they go into
 	Notes   []string // key=value
@@ -34,8 +32,6 @@ type PutOptions struct {
 	By      string
 	Saw     []byte   // the names of all that is there, one a line; nil when nobody says
 	Of      []string // the parts Saw lists, when that is not the whole source
-
-	NotALogin []string // FIELD=WHY: listed fields that are let through this once
 
 	DryRun bool // say what would happen and store nothing
 
@@ -186,6 +182,9 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.Closed != "" {
+		return nil, fmt.Errorf("nothing may be stored in %s (closed in %s): %s. %s", s.Name, s.yaml(), s.Closed, nothingStored)
+	}
 	listed, own, err := s.readFileList(o.List)
 	if err != nil {
 		return nil, err
@@ -194,7 +193,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if o.Nothing && len(o.Paths) > 0 {
 		return nil, ErrUsage{"--nothing says there was nothing to hand over, but files were given"}
 	}
-	if s.Kind == Files && !o.Nothing && o.Pointer == nil && o.Covers == "" && (s.Every != "none" || s.Due != "") && len(o.Paths) > 0 {
+	if s.Kind == Files && !o.Nothing && o.Covers == "" && (s.Every != "none" || s.Due != "") && len(o.Paths) > 0 {
 		return nil, ErrUsage{"which period does this cover? Add --covers 2026-03 or --covers 2026-03-05..2026-03-31, or --covers none if it has no period. Missing months are found by it"}
 	}
 	if o.Covers == "none" {
@@ -209,10 +208,6 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		}
 	}
 	notes, err := readNotes(o.Notes)
-	if err != nil {
-		return nil, err
-	}
-	waived, err := readWaivers(o.NotALogin)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +226,8 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 			return nil, ErrUsage{"--failed needs the name of the part"}
 		}
 	}
-	if o.Taken != nil {
+	byFile := o.Taken != nil && *o.Taken == "file" // worked out when the files are known
+	if o.Taken != nil && !byFile {
 		from, to, err := parseUnit(*o.Taken, s.Loc)
 		if err != nil {
 			return nil, ErrUsage{"--taken: " + err.Error()}
@@ -246,14 +242,8 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 			taken = now
 		}
 	}
-	if from, _, _ := ParsePeriod(o.Covers, s.Loc); o.Covers != "" && from.After(taken) {
-		return nil, ErrUsage{"--covers: that period had not started when this was read"}
-	}
-	nothing := o.Nothing && o.Covers != "" && s.Quiet != "" && !o.Partial && len(o.Failed) == 0
-	pointed, err := s.pointTo(&o, now)
-	if err != nil {
-		return nil, err
-	}
+	said := o.Nothing
+	counts := said && o.Covers != "" && s.Quiet != "" && !o.Partial && len(o.Failed) == 0
 	looks, err := o.looks()
 	if err != nil {
 		return nil, err
@@ -281,6 +271,23 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 			return nil, err
 		}
 	}
+	if byFile { // the newest of them: by then all were there
+		var newest time.Time
+		for _, i := range in {
+			if f, err := os.Stat(i.from); err == nil && !i.piped && f.ModTime().After(newest) {
+				newest = f.ModTime()
+			}
+		}
+		if newest.IsZero() {
+			return nil, ErrUsage{"--taken file is the time of the files handed over, and there is none. " + nothingStored}
+		}
+		if newest.Before(now) {
+			taken = newest
+		}
+	}
+	if from, _, _ := ParsePeriod(o.Covers, s.Loc); o.Covers != "" && from.After(taken) {
+		return nil, ErrUsage{"--covers: that period had not started when this was read"}
+	}
 	for i := range in {
 		in[i].notes = own[in[i].path]
 		if ran, run := ranThere(in[i].from, notes); ran != nil {
@@ -289,9 +296,6 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 			maps.Copy(ran, in[i].notes)
 			in[i].notes = ran
 		}
-	}
-	if o.run != nil {
-		waived = o.run.waived // it was asked before the command ran, and only about the script
 	}
 	if o.Under != "" {
 		if o.run != nil && o.run.script != nil {
@@ -305,9 +309,22 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		}
 	}
 	for _, i := range in {
+		if s.Kind == Files && !citable(s.Name, i.path) {
+			return nil, uncitable(i.path)
+		}
 		if i.ran.Failed() && !strings.HasPrefix(i.path, failedFolder+"/") {
 			return nil, fmt.Errorf("%s: the command that printed this failed (%s), and as %q it would be taken for an answer. Hand it over with --under %s. %s", i, i.ran.How(), i.path, asWritten(path.Join(failedFolder, o.Under)), nothingStored)
 		}
+	}
+	goes := slices.Clone(folders)
+	for i := range goes {
+		goes[i] += "/"
+	}
+	for _, i := range in {
+		goes = append(goes, i.path)
+	}
+	if err := h.movedAway(s, goes); err != nil {
+		return nil, fmt.Errorf("%w. %s", err, nothingStored)
 	}
 	if len(o.Paths) == 0 && len(o.Failed) > 0 {
 		o.Nothing = true // the whole message is that a part could not be read
@@ -327,20 +344,34 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		}
 		defer unlock()
 	}
+	if err := h.becomes(s, o.DryRun); err != nil {
+		return nil, fmt.Errorf("%w. %s", err, nothingStored)
+	}
 	all, _, err := s.load()
 	if err != nil {
 		return nil, ErrUnreached{err}
+	}
+	if err := s.understood(all); err != nil {
+		return nil, err
 	}
 	if looks != nil && o.Taken != nil {
 		if err := listedSince(all, taken, s.Loc); err != nil {
 			return nil, err
 		}
 	}
-	r := &Record{Nothing: nothing, Arrival: s.lastNumber + 1, Previous: s.lastSum, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers,
-		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared(), Looks: looks, Pointers: pointed,
-		Format: 1, By: o.By, Program: h.Program, Notes: notes, Run: o.run.record(), dry: o.DryRun}
+	if s.project && !o.DryRun {
+		if err := h.Enlist(s); err != nil {
+			return nil, fmt.Errorf("%w. %s", err, nothingStored)
+		}
+	}
+	r := &Record{Nothing: said, Counts: counts, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers,
+		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared(), Looks: looks,
+		Format: 1, Yaml: s.yaml(), By: o.By, Program: h.Program, Notes: notes, Run: o.run.record(), dry: o.DryRun}
 	if o.run != nil {
 		r.script = o.run.script
+	}
+	if s.project {
+		r.Format = 2
 	}
 	r.Machine, _ = os.Hostname()
 	if b, err := os.ReadFile(s.yaml()); err == nil && string(b) != lastDeclaration(all) {
@@ -349,10 +380,11 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if r.Arrival, r.Previous, err = s.next(all); err != nil {
 		return nil, err
 	}
+	r.After = s.haveSeen(all)
 	if r.backfill() {
-		r.doubt("parts of an old export that could not be read", len(r.Failed))
+		r.doubt("old-parts", len(r.Failed))
 	}
-	incoming := filepath.Join(s.Folder, ".incoming") // only ever holds an arrival that was never finished
+	incoming := s.stage // only ever holds an arrival that was never finished
 	stage := s.staged(r.Arrival)
 	if o.DryRun {
 		if incoming, err = os.MkdirTemp("", "keep-"); err != nil { // nothing in the source is touched
@@ -375,50 +407,10 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 			_ = os.RemoveAll(incoming)
 		}
 	}()
+	defer s.clearOut(r)
 	if err := os.MkdirAll(filepath.Join(stage, "files"), 0o700); err != nil {
 		return nil, err
 	}
-	if pointed != nil {
-		if err := s.point(r, in); err != nil {
-			return nil, fmt.Errorf("%w. %s", err, nothingStored)
-		}
-		in, r.Folders, o.Nothing = nil, nil, true
-	}
-	d := s.door(waived)
-	if o.run != nil { // what was waived is of the script, which was asked before it ran
-		d = s.door(&waivers{})
-		if r.MayHold = o.run.maybe; len(r.MayHold) > 0 {
-			r.MayIn = []string{o.run.Script.Path}
-		}
-	}
-	for _, i := range in {
-		d.maybe = nil
-		name, never, err := d.ask(i.from)
-		if len(d.maybe) > 0 {
-			r.MayIn = append(r.MayIn, i.path)
-		}
-		for _, f := range d.maybe {
-			if !slices.Contains(r.MayHold, f) {
-				r.MayHold = append(r.MayHold, f)
-			}
-		}
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w. %s", i, err, nothingStored)
-		} else if o.run == nil && (waived.told || waived.repeats(i.from)) { // of run it is about the script, and was asked before that ran
-			return nil, ErrUsage{"--not-a-login: a reason repeats the value itself, or a number or code from the file, and it would be written down. Say in words what the value is. " + nothingStored}
-		} else if name != "" {
-			name = strings.TrimLeft(name, "-") // or --not-a-login could not take it
-			way := ""
-			if !never {
-				way = fmt.Sprintf("Only if that value is no login at all, hand it over again with --not-a-login '%s=WHY'; that is kept on record. ", name)
-			}
-			if d.doubt {
-				return nil, fmt.Errorf("%s: the field %q is named like a login, and this source is declared with logins: strict. Take that field out in the collector and hand over the rest. %s%s", i, name, way, nothingStored)
-			}
-			return nil, fmt.Errorf("%s: the field %q holds a login credential. Take that field out in the collector and hand over the rest. %s%s", i, name, way, nothingStored)
-		}
-	}
-	r.NotALogin, r.Unwaived = waived.split()
 	sums := map[string]string{}
 	if s.Kind == Rows {
 		err = s.stageRows(r, all, in, stage, sums)
@@ -440,16 +432,24 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if empty && !o.Nothing && o.run == nil { // a command that printed nothing said so; this is what a collector that broke hands over
 		return nil, ErrUsage{"what you handed over is empty, so it does not count as a look. If you looked and there was nothing, say so with --nothing. " + nothingStored}
 	}
+	if s.project {
+		if err := h.staysOut(r, in); err != nil {
+			return nil, err
+		}
+	}
 	s.fill(r, all)
 	target := filepath.Join(s.arrivalsDir(), number(r.Arrival))
-	paths := []string{filepath.Join(target, "record.json"), filepath.Join(target, "SHA256SUMS")}
+	paths := []string{filepath.Join(target, "record.json")}
+	if !s.project { // there the hashes are meant to be in git
+		paths = append(paths, filepath.Join(target, "SHA256SUMS"))
+	}
 	for p := range sums {
 		paths = append(paths, filepath.Join(target, filepath.FromSlash(p)))
 	}
 	if n, err := inPlainGit(s.Folder, paths); err != nil {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)
 	} else if n > 0 {
-		return nil, fmt.Errorf("git would hold %d files in plain text. Add %s to the encryption rules in .gitattributes, or put the source outside the repository. %s", n, s.Folder, nothingStored)
+		return nil, fmt.Errorf("git would hold %d files in plain text. %s. %s", n, s.outOfGit(), nothingStored)
 	}
 
 	if o.DryRun {
@@ -473,6 +473,9 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	})
 	if err == nil {
 		err = os.MkdirAll(s.arrivalsDir(), 0o700)
+	}
+	if err == nil {
+		err = s.moveOut(r)
 	}
 	if err == nil {
 		err = s.setLast(r.Arrival, hash(append(b, '\n')))
@@ -511,18 +514,27 @@ func (s *Source) declared() Declared {
 }
 
 // ahead gives an arrival number that source.yaml speaks of and that is higher than any there has been.
-func (s *Source) ahead(last int) int {
+func (s *Source) ahead(all []*arrival) int {
+	tops := s.tops(all)
 	for _, v := range s.Void {
-		if v.Arrival > last {
+		if v.Arrival > tops[s.computer(v.Arrival)] {
 			return v.Arrival
 		}
 	}
 	for _, e := range s.Explained {
-		if e.Arrival > last {
+		if e.Arrival > tops[s.computer(e.Arrival)] {
 			return e.Arrival
 		}
 	}
 	return 0
+}
+
+// outOfGit says what to do when git would hold what is kept in plain text.
+func (s *Source) outOfGit() string {
+	if s.project {
+		return fmt.Sprintf("%s is gone or was changed; keep declare --here, in %s, writes it again", filepath.Join(s.Folder, ".gitignore"), filepath.Dir(s.Folder))
+	}
+	return fmt.Sprintf("Add %s to the encryption rules in .gitattributes, or put the source outside the repository", s.Folder)
 }
 
 func (s *Source) stageRows(r *Record, all []*arrival, in []input, stage string, sums map[string]string) error {
@@ -552,9 +564,12 @@ func (s *Source) stageRows(r *Record, all []*arrival, in []input, stage string, 
 			r.Refs = append(r.Refs, reference(s.Name, object+"#"+l.name(r.Declared.ID), order[n]))
 		}
 		r.Versions += versions
-		r.doubt("items handed over twice in different words, so id may not name a row", twice)
+		r.doubt("id-twice", twice)
 		var out []byte
-		for _, a := range add {
+		for _, a := range add { // rows kept before stay, whatever they are called
+			if !citable(s.Name, object+"#"+a.name(r.Declared.ID)) { // the name may be somebody's, so it is not said
+				return ErrUsage{fmt.Sprintf("file %d of %d, line %d: the line keep would print to cite this row cannot be read back: its id or the name of its object holds something such as \" sha256:\" or a line break. Change that; --name calls the object something else", which+1, len(in), a.n)}
+			}
 			if !a.whole {
 				if broken++; broken == 1 {
 					r.Unread = fmt.Sprintf("file %d of %d, line %d: %s", which+1, len(in), a.n, a.lacks(r.Declared, s.Loc))
@@ -573,8 +588,8 @@ func (s *Source) stageRows(r *Record, all []*arrival, in []input, stage string, 
 			return fmt.Errorf("%s: %w", i.from, err)
 		}
 	}
-	r.doubt("rows without a readable id or time", broken)
-	r.doubt("rows dated after they were read", future)
+	r.doubt("unreadable-rows", broken)
+	r.doubt("future-rows", future)
 	return nil
 }
 
@@ -582,26 +597,27 @@ func (s *Source) stageRows(r *Record, all []*arrival, in []input, stage string, 
 // broken clock or a misread field, and must not make the source look alive.
 func (r *Record) latestItem() time.Time { return r.Taken.Add(24 * time.Hour) }
 
-func (r *Record) doubt(what string, n int) {
+func (r *Record) doubt(code string, n int) {
 	if n == 0 {
 		return
 	}
 	for i := range r.Doubts {
-		if r.Doubts[i].What == what {
+		if r.Doubts[i].Code == code {
 			r.Doubts[i].Count += n
 			return
 		}
 	}
-	r.Doubts = append(r.Doubts, Doubt{what, n})
+	r.Doubts = append(r.Doubts, Doubt{Code: code, Count: n})
 }
-
-const shrunk = "files that came back at less than half their size"
 
 func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stage string, sums map[string]string) error {
 	where := map[string]string{} // hash -> bytes already kept, relative to arrivals/
 	checked := map[string]bool{}
 	names := namesOf(all)
 	for _, a := range all {
+		if c := s.computer(a.Arrival); c != s.own && c != movedIn { // another computer has the say over what is there
+			continue
+		}
 		for p, sum := range a.sums {
 			if where[sum] == "" {
 				where[sum] = number(a.Arrival) + "/" + p
@@ -614,13 +630,23 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
 			return Member{}, false, err
 		}
+		outside, err := s.tooLarge(i.from, r)
+		if err != nil {
+			return Member{}, false, err
+		}
+		if outside != "" {
+			to = filepath.Join(outside, filepath.FromSlash(p))
+			if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+				return Member{}, false, err
+			}
+		}
 		sum, info, err := copyWhole(i.from, to)
 		if err != nil {
 			return Member{}, false, fmt.Errorf("%s: %w", i.from, err)
 		}
 		if at := where[sum]; at != "" && !checked[at] { // point only at bytes that are still good
-			if now, err := hashFile(filepath.Join(s.arrivalsDir(), filepath.FromSlash(at))); err != nil || now != sum {
-				if !r.dry {
+			if now, err := hashFile(s.kept(at)); err != nil || now != sum {
+				if !r.dry && s.away(at) == "" {
 					_ = h.found(s, at, info.Size())
 				} // the good bytes are stored now; check says it when nothing can be written there
 				where[sum] = ""
@@ -629,13 +655,21 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 		}
 		m := Member{Path: i.path, Modified: info.ModTime().UTC(), At: where[sum], SHA256: sum, Bytes: info.Size(), Notes: i.notes}
 		if m.At != "" {
+			m.Outside = s.outside[m.At]
 			return m, false, os.Remove(to)
 		}
 		m.At = number(r.Arrival) + "/" + p
+		if outside != "" {
+			r.large, m.Outside = true, true
+			if err := os.Symlink(filepath.Join(s.Large.At, "arrivals", filepath.FromSlash(m.At)), filepath.Join(stage, filepath.FromSlash(p))); err != nil {
+				return Member{}, false, err
+			}
+		}
 		where[sum] = m.At
 		sums[p] = sum
 		return m, true, nil
 	}
+	failed := s.onlyFailed(all)
 	for _, i := range in {
 		m, fresh, err := keep(i)
 		if err != nil {
@@ -658,6 +692,9 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 			if m.Loaded = downloadedFrom(i.from); !i.aside {
 				m.Origin = i.from
 			}
+		}
+		if how := failed[sum]; how != "" && r.Run == nil && failure(nil, r.Notes) == "" {
+			r.Doubtful = fmt.Sprintf("%s: the same bytes were printed by a command that failed: %s", m.Path, how)
 		}
 		r.Set = append(r.Set, m)
 		if was := names[sum]; r.Run == nil && m.Bytes > 0 && len(was) > 0 && !slices.Contains(was, m.Path) {
@@ -683,7 +720,7 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 	for i, m := range r.Set {
 		was, ok := now[m.Path]
 		if i == 0 && r.Run != nil {
-			r.good = ok && s.sound(was.by) || slices.ContainsFunc(pointers(all), func(p Pointer) bool { return p.Path == m.Path })
+			r.good = ok && s.sound(was.by)
 		}
 		if ok && was.SHA256 != m.SHA256 {
 			if r.Versions++; r.Run == nil && r.Notes["from"]+m.Notes["from"] == "" && s.entry(was.by, m.Path, was.SHA256).Notes["from"] != "" {
@@ -703,9 +740,9 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 		}
 	}
 	r.doubt(shrunk, small)
-	r.doubt("files under a name that stands for another period already, so only the newest can be read back; void this, rename them and hand them over again", clash)
+	r.doubt("period-taken", clash)
 	if !r.Partial && len(r.Failed) == 0 {
-		r.doubt("folders that came back with less than half their files", s.emptied(r, order))
+		r.doubt("emptied", s.emptied(r, order))
 	}
 	return nil
 }
@@ -744,20 +781,20 @@ func folders(set []Member) map[string]int {
 
 // next gives the number of the arrival to come and the hash of the record before it, or why none can.
 func (s *Source) next(all []*arrival) (n int, previous string, err error) {
-	n, previous = s.lastNumber+1, s.lastSum
+	n, previous = max(s.lastNumber, s.own*perComputer)+1, s.lastSum
 	for _, a := range all {
 		if a.raw != nil && a.Declared.Kind != s.Kind {
 			return 0, "", fmt.Errorf("this source holds %s, and its declaration now says %s; that cannot change, declare a new source instead. %s", a.Declared.Kind, s.Kind, nothingStored)
 		}
-		if a.Arrival >= n { // .last is gone or behind; what is on disk wins
+		if a.Arrival >= n && s.computer(a.Arrival) == s.own { // .last is gone or behind; what is on disk wins
 			n, previous = a.Arrival+1, ""
 			if a.raw != nil {
 				previous = hash(a.raw)
 			}
 		}
 	}
-	if x := s.ahead(n - 1); x > 0 {
-		return 0, "", fmt.Errorf("source.yaml has a line for arrival %d, which does not exist yet; correct it first. %s", x, nothingStored)
+	if x := s.ahead(all); x > 0 {
+		return 0, "", fmt.Errorf("%s has a line for arrival %d, which does not exist yet; correct it first. %s", filepath.Base(s.yaml()), x, nothingStored)
 	}
 	return n, previous, nil
 }
