@@ -251,7 +251,8 @@ type shelf struct {
 	rows   map[string]map[string][][]byte // object -> the same for rows, for the objects read so far
 	latest map[string]map[string]string   // object -> id -> hash of its newest version
 	now    map[string]kept
-	whole  bool // nothing is missing or unreadable
+	good   map[string]map[string]bool // object -> rows of arrivals that are not void
+	whole  bool                       // nothing is missing or unreadable
 }
 
 type heldAs struct {
@@ -275,7 +276,7 @@ func (f *Finder) shelf(name string) (*shelf, error) {
 	if err != nil {
 		return nil, ErrUnreached{err}
 	}
-	s := &shelf{src, all, map[string][]heldAs{}, map[string][]string{}, map[string]map[string][][]byte{}, map[string]map[string]string{}, nil, src.unsure(all, bad) == ""}
+	s := &shelf{src, all, map[string][]heldAs{}, map[string][]string{}, map[string]map[string][][]byte{}, map[string]map[string]string{}, nil, map[string]map[string]bool{}, src.unsure(all, bad) == ""}
 	for _, a := range all {
 		for _, m := range a.Set {
 			if len(m.SHA256) == 64 {
@@ -304,7 +305,7 @@ func (f *Finder) Look(r Ref) (e *Entry, named, newer bool) {
 		return nil, true, false
 	}
 	if s.source.Kind == Rows {
-		return nil, true, s.outdated(r)
+		return nil, s.counts(r), s.outdated(r)
 	}
 	for _, m := range s.sets[r.Sum[:16]] { // the line has no line break in it, and no blank at the end
 		if !m.void && cleanName(m.Path) == cleanName(r.Name) && strings.HasPrefix(m.SHA256, r.Sum) {
@@ -571,7 +572,7 @@ func (s *shelf) openRow(h *Home, r Ref, w io.Writer, all bool) (object string, e
 				continue
 			}
 			for i := strings.LastIndexByte(r.Name, '#'); i >= 0; i = strings.LastIndexByte(r.Name[:i], '#') { // both may hold a #
-				if (r.Name[:i] == o || all) && s.isCalled(l, r.Name[i+1:]) {
+				if (r.Name[:i] == o || all && !s.whole) && s.isCalled(l, r.Name[i+1:]) {
 					return l
 				}
 			}
@@ -591,7 +592,7 @@ func (s *shelf) openRow(h *Home, r Ref, w io.Writer, all bool) (object string, e
 		}
 	}
 	if all {
-		for _, o := range known { // the object may have another name by now
+		for _, o := range known { // the right line for a wrong one; and in a damaged source nobody can tell what the object was called
 			if l := try(o); l != nil {
 				_, err := w.Write(append(l[:len(l):len(l)], '\n'))
 				return o, err
@@ -703,4 +704,44 @@ func (f *Finder) Known(name string) bool {
 		f.known[name] = is
 	}
 	return is
+}
+
+// counts says whether an arrival that is not void brought this row, or saw it again.
+func (s *shelf) counts(r Ref) bool {
+	if !s.whole { // the arrival that brought it again may be the one that is lost
+		return true
+	}
+	mark := r.Sum[:16]
+	for i := strings.LastIndexByte(r.Name, '#'); i > 0; i = strings.LastIndexByte(r.Name[:i], '#') {
+		o := r.Name[:i]
+		if s.good[o] == nil {
+			s.good[o] = map[string]bool{}
+			for _, a := range s.all {
+				if a.void {
+					continue
+				}
+				for _, p := range []string{rowsPath(o), seenPath(o)} {
+					if a.sums[p] == "" {
+						continue
+					}
+					b, err := a.readKept(p)
+					if err != nil {
+						s.good[o][""] = true // damaged, so nobody can tell; check says so
+						continue
+					}
+					for _, l := range bytes.Split(b, []byte{'\n'}) {
+						if p == seenPath(o) {
+							s.good[o][string(l)] = true
+						} else if len(l) > 0 {
+							s.good[o][hash(l)[:16]] = true
+						}
+					}
+				}
+			}
+		}
+		if s.good[o][mark] || s.good[o][""] {
+			return true
+		}
+	}
+	return false
 }

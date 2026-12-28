@@ -273,13 +273,13 @@ func TestRefNameAndHashBelongTogether(t *testing.T) { // INV-20
 	w.keep(0, "put", "mail", in, w.write("in/other.jsonl", `{"id":"z","n":3`+at))
 	row := firstRef(w.keep(0, "put", "mail", "--refs", in))
 	_, h, _ := strings.Cut(row, "sha256:")
-	good := []string{file, row, "keep:mail/box#7.0 " + strings.SplitN(first(w.keep(0, "latest", "mail", "box#7", "--refs")), " ", 2)[1], strings.Replace(row, "keep:mail/", "keep:oldname/", 1), strings.Replace(file, "keep:work/", "keep:oldname/", 1), strings.Replace(row, "/box#", "/renamed#", 1), "keep:nosuch/b.txt sha256:" + sum}
+	good := []string{file, row, "keep:mail/box#7.0 " + strings.SplitN(first(w.keep(0, "latest", "mail", "box#7", "--refs")), " ", 2)[1], strings.Replace(row, "keep:mail/", "keep:oldname/", 1), strings.Replace(file, "keep:work/", "keep:oldname/", 1), "keep:nosuch/b.txt sha256:" + sum}
 	for _, bad := range []string{
-		"keep:nosuch/x.md sha256:" + h, "keep:mail/box#0000000000000000 sha256:" + h, "keep:mail/box#7 sha256:" + h, "keep:mail/box sha256:" + h, "keep:mail/other#z sha256:" + h,
+		"keep:nosuch/x.md sha256:" + h, strings.Replace(row, "/box#", "/renamed#", 1), "keep:mail/box#0000000000000000 sha256:" + h, "keep:mail/box#7 sha256:" + h, "keep:mail/box sha256:" + h, "keep:mail/other#z sha256:" + h,
 		"keep:bank/a.txt sha256:" + sum, "keep:work/b.txt sha256:" + sum, "keep:work/a.txt sha256:" + h,
 	} {
 		w.has(first(w.keep(1, "check", "--refs-in", w.write("one.md", bad))), "of which 1 do not hold")
-		w.has(first(w.keep(1, "check", "--refs-in", w.write("all.md", strings.Join(good, "\n")+"\n"+bad+"\n"))), "references: 8, of which 1 do not hold")
+		w.has(first(w.keep(1, "check", "--refs-in", w.write("all.md", strings.Join(good, "\n")+"\n"+bad+"\n"))), "references: 7, of which 1 do not hold")
 		c := program("latest", bad)
 		if b, err := c.Output(); err == nil || len(b) > 0 {
 			t.Fatalf("latest gives %q for %s", b, bad)
@@ -291,9 +291,8 @@ func TestRefNameAndHashBelongTogether(t *testing.T) { // INV-20
 	}
 	_, e := w.keep(1, "latest", "keep:mail/box#7 sha256:"+h) // to whoever asks for it, the right line
 	w.has(e, row)
-	_, e = w.keep(0, "check", "--refs-in", w.write("moved.md", good[3]+"\n"+good[5]))
+	_, e = w.keep(0, "check", "--refs-in", w.write("moved.md", good[3]))
 	w.has(e, `moved.md:1: note: the source it names cannot be read here; found in "mail"`)
-	w.has(e, "moved.md:2: note: its object has another name by now")
 	_, e = w.keep(0, "latest", good[3])
 	w.has(e, `found in "mail"`)
 

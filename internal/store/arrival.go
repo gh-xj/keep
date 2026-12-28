@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -85,8 +86,10 @@ type Record struct {
 	Refs    []string `json:"-"` // how to cite what was handed over
 	Renamed int      `json:"-"` // files among them that were kept first under another name, and are cited by it
 
-	Unshown  []Unshown `json:"-"` // files that came with a note latest will not show
-	Unwaived []string  `json:"-"` // put --not-a-login: names that nothing needed
+	Unshown  []Unshown  `json:"-"` // files that came with a note latest will not show
+	Filled   *time.Time `json:"-"` // put: up to when check will count its period, nil if not at all
+	Unread   string     `json:"-"` // put: where the first row without a readable id or time is, and what it lacks
+	Unwaived []string   `json:"-"` // put --not-a-login: names that nothing needed
 }
 
 type arrival struct {
@@ -277,6 +280,18 @@ func (s *Source) edited(all []*arrival) (out []int) {
 // covering gives the periods that count. An arrival fills its period only when it was read whole and
 // at least one of its files was not already the proof of another period.
 func (s *Source) covering(all []*arrival) (out []span) {
+	for _, a := range s.proofs(all) {
+		out = append(out, a.span)
+	}
+	return out
+}
+
+type proof struct {
+	*arrival
+	span
+}
+
+func (s *Source) proofs(all []*arrival) (out []proof) {
 	used := map[string]bool{}
 	for _, a := range all {
 		if a.void || a.raw == nil || a.Covers == "" || a.Partial || len(a.Failed) > 0 {
@@ -296,9 +311,24 @@ func (s *Source) covering(all []*arrival) (out []span) {
 		if to.After(a.Taken) {
 			to = a.Taken
 		}
-		out = append(out, span{from, to})
+		out = append(out, proof{a, span{from, to}})
 	}
 	return out
+}
+
+// fill says in the record up to when its period will count, by the rule of check itself.
+func (s *Source) fill(r *Record, all []*arrival) {
+	if r.Covers == "" {
+		return
+	}
+	now := &arrival{Record: *r, raw: []byte{'{'}}
+	p := s.proofs(append(slices.Clone(all), now))
+	from, _, err := ParsePeriod(r.Covers, s.Loc)
+	for i, x := range p { // the same again: an earlier arrival shows that period already
+		if err == nil && (x.arrival == now || !r.Partial && len(r.Failed) == 0 && !x.from.After(from) && x.to.After(from)) && (r.Filled == nil || x.to.After(*r.Filled)) {
+			r.Filled = &p[i].to
+		}
+	}
 }
 
 // backfill says that the moment of reading was given with --taken.
@@ -395,4 +425,16 @@ func parseSums(b []byte) map[string]string {
 		m[p] = h
 	}
 	return m
+}
+
+// Early says when the source was read, if the period was not over by then: what came later cannot be in it.
+func (r *Record) Early() string {
+	zone, err := time.LoadLocation(r.Declared.Zone)
+	if err != nil || r.Filled == nil {
+		return ""
+	}
+	if _, to, err := ParsePeriod(r.Covers, zone); err != nil || !r.Filled.Before(to) || to.Sub(*r.Filled) <= time.Second { // --taken DAY is the last second of it
+		return ""
+	}
+	return r.Filled.In(zone).Format("2006-01-02 15:04")
 }

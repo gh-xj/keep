@@ -86,6 +86,9 @@ func (h *Home) DiffRefs(a, b Ref) (d Diff, err error) {
 
 // unreached: whatever stops a comparison means that it was not made, never that the two differ.
 func unreached(err error) error {
+	if err == nil {
+		return nil
+	}
 	if errors.As(err, new(ErrUnreached)) {
 		return err
 	}

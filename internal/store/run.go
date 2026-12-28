@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -105,6 +107,7 @@ type captured struct {
 	Run
 	files  []input
 	script *input // nil when there is none, or only its place and hash are kept
+	stop   chan os.Signal
 	waived *waivers
 }
 
@@ -115,7 +118,117 @@ func (c *captured) record() *Run {
 	return &c.Run
 }
 
+// ErrRan is a refusal that came after the command ran. What it printed is not stored; it lies in Output, for this user only.
+type ErrRan struct {
+	Why, How, Field string
+	Output, NotKept string // the folder, or why there is none
+	Put, Delete     string // commands to copy
+	Never           bool   // that field is never let through, so it has to be taken out of the file first
+	Nothing         bool   // it printed nothing, so there is no folder
+}
+
+func (e ErrRan) Error() string {
+	text := fmt.Sprintf("the command did run (%s): %s %s ", e.How, e.Why, nothingStored)
+	if e.Nothing {
+		return text + "It printed nothing, neither output nor an error, so nothing is lost."
+	}
+	if e.NotKept != "" {
+		return text + "What it printed could NOT be set aside either, so it is gone: " + e.NotKept
+	}
+	may := "What it printed"
+	if e.Field != "" {
+		may += " may have a login in it, and"
+	}
+	text += may + " is set aside in " + e.Output + ", for you only, so do not run the command again just for this."
+	switch {
+	case e.Field == "":
+		text += "\n  when that is mended:              " + e.Put
+	case !e.Never:
+		text += "\n  only if it is no login, say why:  " + e.Put
+	default:
+		text += "\n  that field is never let through: take it out of the file, then: " + e.Put
+	}
+	return text + "\n  then, or if it is a login:        " + e.Delete
+}
+
+// setAside gives the output its names and leaves nothing else in the folder. It may hold a login, so it is never left where
+// it would be copied along: in a source, in the folder where people work, or in a git repository.
+func (h *Home) setAside(dir string, names map[string]string) (files []string, err error) {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	var above []os.FileInfo // compared as folders and not by their paths: WORK is work on most Macs, and a disk can have two paths
+	for d := real; d != filepath.Dir(d); d = filepath.Dir(d) {
+		i, err := os.Stat(d)
+		if err != nil {
+			return nil, err
+		}
+		above = append(above, i)
+	}
+	top, err := os.Stat("/")
+	if err != nil {
+		return nil, err
+	}
+	within := func(folder string) bool {
+		i, err := os.Stat(folder)
+		return err == nil && !os.SameFile(i, top) && slices.ContainsFunc(above, func(a os.FileInfo) bool { return os.SameFile(a, i) })
+	}
+	apart := []string{h.Root}
+	if cwd, err := os.Getwd(); err == nil {
+		apart = append(apart, cwd)
+	}
+	all, err := h.folders()
+	if err != nil {
+		return nil, err
+	}
+	apart = slices.AppendSeq(apart, maps.Values(all))
+	if slices.ContainsFunc(apart, within) || workTree(real) != "" {
+		return nil, errors.New("the folder for temporary files (TMPDIR) is in a source, in the current folder or in a git repository")
+	}
+	there, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range there {
+		p := filepath.Join(dir, f.Name())
+		if info, err := f.Info(); names[p] == "" || err == nil && info.Size() == 0 {
+			err = os.RemoveAll(p)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return nil, err
+	}
+	for _, from := range slices.Sorted(maps.Keys(names)) { // stderr, then stdout: r.txt.stderr is no name of the other
+		if _, err := os.Stat(from); err != nil {
+			continue
+		}
+		to := filepath.Join(dir, "0", names[from])
+		if err := errors.Join(os.MkdirAll(filepath.Dir(to), 0o700), os.Rename(from, to), os.Chmod(to, 0o600)); err != nil {
+			return nil, err
+		}
+		files = append(files, to)
+	}
+	slices.Sort(files)
+	return files, nil
+}
+
+// shellWord writes a word so that a shell takes it as one.
+func shellWord(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:,+@") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 const stderrExt = ".stderr"
+
+// failedFolder is where the output of a failed command goes when it is handed over: put does not know how the command ended, and
+// under its own name it would be the newest version of a good answer.
+const failedFolder = "failed"
 
 // Run runs a command and stores what it said, also when it failed. Everything that can be refused
 // without the command is refused before it runs.
@@ -138,14 +251,90 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(dir)
+	if dir, err = filepath.Abs(dir); err != nil { // it is printed, for use from anywhere
+		return nil, err
+	}
+	leave := false
+	defer func() {
+		if !leave {
+			_ = os.RemoveAll(dir)
+		}
+	}()
 	c := &captured{Run: Run{Command: o.Command, OK: o.OK, MustSay: o.MustSay}}
 	if err := c.takeScript(dir, name, o); err != nil {
 		return nil, err
 	}
 	out, errOut := filepath.Join(dir, "stdout"), filepath.Join(dir, "stderr")
-	if err := h.execute(&c.Run, o.Timeout, out, errOut); err != nil {
-		return nil, err
+	c.stop = make(chan os.Signal, 4) // heard until all is stored or set aside, so that nothing is left behind unsaid
+	for _, sig := range []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT} {
+		if !signal.Ignored(sig) { // as nohup has it
+			signal.Notify(c.stop, sig)
+		}
+	}
+	defer signal.Stop(c.stop)
+	ran, broken := h.execute(&c.Run, c.stop, o.Timeout, out, errOut)
+	if !ran {
+		return nil, broken
+	}
+	// From here on the command has run, and it may not be one to run twice: what it printed stays, whatever goes wrong.
+	lost := func(err error, field string, never bool) error {
+		e := ErrRan{Why: strings.TrimSpace(strings.TrimSuffix(err.Error(), nothingStored)), How: c.How(), Field: field, Never: never}
+		files, err := h.setAside(dir, map[string]string{out: path.Base(name), errOut: path.Base(name) + stderrExt})
+		if err != nil {
+			e.NotKept = err.Error()
+			return e
+		}
+		if len(files) == 0 {
+			e.Nothing = true
+			return e
+		}
+		leave, e.Output = true, dir
+		e.Delete = "rm -r " + shellWord(dir)
+		failed := c.Failed() || broken != nil // put cannot see that, and would take it for an answer
+		add := func(flag, value string) {     // in one word, since the value can begin with -
+			e.Put += " --" + flag + "=" + shellWord(value)
+		}
+		e.Put = "keep put " + s.Name
+		under := path.Join(o.Under, path.Dir(name))
+		if failed {
+			under = path.Join(failedFolder, under)
+		}
+		if under != "." {
+			add("under", under)
+		}
+		if o.Covers != "" {
+			add("covers", o.Covers)
+		}
+		add("taken", c.Start.Format("2006-01-02T15:04:05Z")) // it is as old as the run, not as the handing over
+		if o.By != "" {
+			add("by", o.By)
+		}
+		notes, _ := readNotes(o.Notes) // without the login that an address may have
+		for _, k := range slices.Sorted(maps.Keys(notes)) {
+			add("note", k+"="+notes[k])
+		}
+		if failed {
+			how := e.How
+			if broken != nil {
+				how += ", and what it printed is cut short"
+			}
+			k := "failed-command"
+			for notes[k] != "" {
+				k += "-"
+			}
+			e.Put += " --partial"
+			add("note", k+"="+how)
+		}
+		if field != "" && !never {
+			add("not-a-login", field+"=WHY")
+		}
+		for _, f := range files {
+			e.Put += " " + shellWord(f)
+		}
+		return e
+	}
+	if broken != nil {
+		return nil, lost(broken, "", false)
 	}
 	said := &Said{}
 	if said.Lines, said.Bytes, said.Blank, err = count(out); err == nil {
@@ -155,26 +344,25 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 		c.NotSaid, err = notIn(out, o.MustSay)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("the command did run, but its output cannot be read: %w. %s", err, nothingStored)
+		return nil, lost(fmt.Errorf("its output cannot be read: %w.", err), "", false)
 	}
 	c.NoAnswer = c.ended() && said.Blank && !said.Quiet
-	const ran = "The command did run, and what it printed was not stored"
 	for _, f := range []struct{ from, path, what string }{{out, name, "standard output"}, {errOut, name + stderrExt, "standard error"}} {
 		if i, err := os.Stat(f.from); err != nil {
-			return nil, fmt.Errorf("%w. %s", err, ran)
+			return nil, lost(fmt.Errorf("%w.", err), "", false)
 		} else if i.Size() == 0 && f.from == errOut {
 			continue
 		}
-		if field, _, err := credentialIn(f.from, func(_, _ string) bool { return false }); err != nil {
-			return nil, fmt.Errorf("%w. %s", err, ran)
+		if field, never, err := credentialIn(f.from, func(_, _ string) bool { return false }); err != nil {
+			return nil, lost(fmt.Errorf("%w.", err), "", false)
 		} else if field != "" {
-			return nil, fmt.Errorf("the command did run, and the field %q in its %s holds a login credential. If it is none, write the output to a file and hand that over with keep put --not-a-login. %s", field, f.what, nothingStored)
+			return nil, lost(fmt.Errorf("the field %q in its %s holds a login credential.", field, f.what), field, never)
 		}
 		c.files = append(c.files, input{from: f.from, path: f.path, piped: true})
 	}
 	r, err := h.Put(source, PutOptions{Under: o.Under, Covers: o.Covers, Notes: o.Notes, By: o.By, Partial: c.Failed(), NotALogin: o.NotALogin, run: c})
 	if r == nil && err != nil {
-		err = fmt.Errorf("the command did run. %w", err)
+		return nil, lost(err, "", false)
 	}
 	if r != nil {
 		if r.good {
@@ -203,6 +391,12 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 	name, ok := inside(o.Name)
 	if !ok {
 		return "", ErrUsage{"--name takes a name inside the source, such as page.txt"}
+	}
+	if parts := strings.Split(name, "/"); len(path.Base(name)+stderrExt) > 255 || slices.ContainsFunc(parts, func(p string) bool { return len(p) > 255 }) {
+		return "", ErrUsage{"--name is too long for a file; the last part can have 248 bytes. Nothing was run"}
+	}
+	if litter(path.Base(name)) {
+		return "", ErrUsage{"--name: keep passes over files called " + path.Base(name) + ". Nothing was run"}
 	}
 	if len(o.Command) == 0 {
 		return "", ErrUsage{"there is no command; keep run " + s.Name + " --name page.txt -- COMMAND ARGS..."}
@@ -244,6 +438,11 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 			return "", ErrUsage{"--covers: that period had not started when this was read"}
 		}
 	}
+	for _, d := range []string{s.Folder, s.arrivalsDir()} {
+		if err := syscall.Access(d, 2); err != nil && !errors.Is(err, fs.ErrNotExist) { // 2: to write
+			return "", fmt.Errorf("%s cannot be written to: %w. Nothing was run", d, err)
+		}
+	}
 	all, _, err := s.load()
 	if err != nil {
 		return "", ErrUnreached{err}
@@ -264,8 +463,9 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 	return name, nil
 }
 
-// execute runs the command in a session of its own, so that all of it can be ended. No shell.
-func (h *Home) execute(r *Run, timeout time.Duration, stdout, stderr string) error {
+// execute runs the command in a session of its own, so that all of it can be ended. No shell. It says whether the command
+// ran; an error after that is about what it printed.
+func (h *Home) execute(r *Run, signals <-chan os.Signal, timeout time.Duration, stdout, stderr string) (ran bool, err error) {
 	cmd := exec.Command(r.Command[0], r.Command[1:]...)
 	if i, err := os.Stdin.Stat(); err == nil && i.Mode()&os.ModeCharDevice == 0 {
 		cmd.Stdin = os.Stdin // a file or a pipe; never a terminal, where nobody would see it ask
@@ -280,43 +480,39 @@ func (h *Home) execute(r *Run, timeout time.Duration, stdout, stderr string) err
 	for _, p := range []string{stdout, stderr} {
 		f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
-			return err
+			return false, err
 		}
 		files = append(files, f)
 		pr, pw, err := os.Pipe() // our own, so that whatever still writes to it is waited for, as by a pipe in a shell
 		if err != nil {
-			return err
+			return false, err
 		}
 		read, write = append(read, pr), append(write, pw)
 	}
 	cmd.Stdout, cmd.Stderr = write[0], write[1]
 
-	signals := make(chan os.Signal, 4)
-	for _, sig := range []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
-		if !signal.Ignored(sig) { // as nohup has it
-			signal.Notify(signals, sig)
-		}
-	}
-	defer signal.Stop(signals)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	r.Cwd, _ = os.Getwd()
 	r.Start = h.Now().UTC()
 	if err := cmd.Start(); err != nil {
-		return ErrUnreached{fmt.Errorf("the command could not be started, so nothing was stored: %w", err)}
+		return false, ErrUnreached{fmt.Errorf("the command could not be started, so nothing was stored: %w", err)}
 	}
 	var copying sync.WaitGroup
 	copied := make([]error, len(files))
 	for i := range files {
 		_ = write[i].Close()
-		copying.Go(func() { _, copied[i] = io.Copy(files[i], read[i]) })
+		copying.Go(func() {
+			if _, copied[i] = io.Copy(files[i], read[i]); copied[i] != nil {
+				_, _ = io.Copy(io.Discard, read[i]) // so that the command can come to its end
+			}
+		})
 	}
 	done := make(chan error, 1)
 	go func() {
 		copying.Wait() // before Wait, so that the number of the group is still ours when it is ended
 		done <- cmd.Wait()
 	}()
-	var err error
 	late := ctx.Done()
 	var abandon <-chan time.Time
 wait:
@@ -340,18 +536,18 @@ wait:
 	r.End = h.Now().UTC()
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {
-		return fmt.Errorf("the command did run, but waiting for it failed: %w. %s", err, nothingStored)
-	}
-	for _, e := range copied {
-		if e != nil && !(r.TimedOut && errors.Is(e, os.ErrClosed)) {
-			return fmt.Errorf("the command did run, but its output could not be written down: %w. %s", e, nothingStored)
-		}
+		return true, fmt.Errorf("waiting for it failed: %w.", err)
 	}
 	r.Exit = cmd.ProcessState.ExitCode()
 	if w, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && w.Signaled() {
 		r.Signal = w.Signal().String()
 	}
-	return nil
+	for _, e := range copied {
+		if e != nil && !(r.TimedOut && errors.Is(e, os.ErrClosed)) {
+			return true, fmt.Errorf("not all of its output could be written down: %w.", e)
+		}
+	}
+	return true, nil
 }
 
 // named finds NAME=value, NAME: value and "NAME": "value" anywhere in an argument, also in a script or an address.

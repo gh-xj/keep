@@ -11,7 +11,24 @@ tasks:
       - go vet ./...
 
   test:fast:
-    cmds: [go test -count=1 -skip 'Killed|TwoWriters' ./...]
+    desc: "All but test:kill, split by name because the tests set variables of the process; the last part is whatever the others leave"
+    deps:
+      - {task: test:part, vars: {NAMES: "^Test[A-C]"}}
+      - {task: test:part, vars: {NAMES: "^Test[D-K]"}}
+      - {task: test:part, vars: {NAMES: "^TestL"}}
+      - {task: test:part, vars: {NAMES: "^Test[M-R]"}}
+      - test:rest
+
+  test:part:
+    internal: true
+    cmds:
+      - go test -count=1 -run '{{.NAMES}}' -skip 'Killed|TwoWriters' ./internal/cli
+
+  test:rest:
+    internal: true
+    cmds:
+      - go test -count=1 -skip '^Test[A-R]|Killed|TwoWriters' ./internal/cli
+      - go test -count=1 $(go list ./... | grep -v '/internal/cli$')   # a new package is in it
 
   test:kill:
     desc: kill -9 at random moments, and twelve writers at once

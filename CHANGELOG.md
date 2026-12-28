@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.5.3 — 2026-12-27
+
+- `check --citing REFERENCE --refs-in FOLDER` lists every place that cites an original: file, line, text. For a correction that has
+  to reach all of them. With a hash: those bytes, also under another name. Without: every version, and all rows of an object.
+  It looks for the name and for the hash however they are written, also as JSON, HTML, links, mail or Markdown escape them, and says so when a place
+  has only one of the two, or only the folder or object it is in. A name cut short, or source and name in two fields, is not found.
+  When some of what the source keeps is damaged, it says that a version may be left out, and the exit code is 4.
+  Not found is exit 1, and is not called "cited nowhere": it says in how many files it looked and what was passed over: hidden folders, PDF, base64 mail, links. What repeats a thing without citing it is not seen.
+
+What was called good and is not:
+
+- A row cited under the wrong object (`bob#7` for a row of `ann`) passed when id and hash were right. It is bad now, also when no
+  object has that name; the answer gives the right line.
+- A row that only a void arrival holds is bad, as a file already was.
+- `latest REFERENCE` says when the bytes are only in a void arrival. It still gives them (not `--json`, which has nothing to say about it).
+
+`put` and `declare`:
+
+- About a period, `put` says what `check` will make of it: the first period that known bytes prove does count, and one that was
+  read before it was over counts up to then. The rules are the same as before; `docs/format.md` now has them in full.
+- A row without a readable id or time: `put` says which file, by its place in the line, which line, and what is missing. No name, no value.
+- Times with an offset in digits are read in all the usual forms: `-0800`, a space in place of the `T` or before the offset. Not `PST` or
+  `12/11/2026`: each has more than one reading. Rows that are stored already
+  are read this way too. An arrival that was marked for them stays marked until `explained` says why it is right; where that
+  is said already, their times count now, so `check` can show a hole or a silence that nobody saw before.
+- `declare` for a source whose folder is gone says to attach the disk or put the copy back first, and how to begin anew only when it is lost.
+
+`run`, when what a command printed is refused (a login in it) or cannot be stored:
+
+- **What it printed is no longer thrown away.** The answer says that the command did run, how it ended, that nothing was stored
+  and that there may be a login in the output, and names the folder where it lies, with a command to hand it over and one to delete it.
+  The folder is for this user only, under `TMPDIR`; when that is in a source, in the current folder or in a git repository, the
+  output is not kept, and the answer says so. **A login in it lies there in plain text until it is deleted.** Until now the output was gone,
+  and the advice was to hand it over. With `--json`: `ran`, `output`, `put` and `delete` beside `error`. The exit code is still 1, and nothing can be cited.
+  Output of a command that failed, or that could not be written down whole (a full disk), comes with a command that says so
+  (`--partial` and a note) and puts it into the folder `failed/` of the source, so that it does not become the newest version of a good answer.
+  The command also gives the time of the run (`--taken`), so what is handed over later does not count as newer. Whoever stops `keep` while it waits for another one is told as well, also with Ctrl-\.
+- A `--name` too long for a file, or one that keep passes over (`.DS_Store`), is refused before the command runs.
+- A folder that cannot be written to is found before the command runs, and a reason in `--not-a-login` is held against the
+  script only, as documented, not against the output.
+
+The login door:
+
+- Four times as fast as in 0.5.2, and faster than 0.5.1.
+- No longer refused beside a longer name: a path to a key, where a secret is kept (`arn:`, `vault:`, `env:`), one that is masked or cut short,
+  a type in a program (`Uint8Array`, `[32]byte`). Nor a first line such as `import os, token` or a sentence, which was taken for the head of a table.
+- `--not-a-login` takes a name with `_` or `-` at its end, as it is printed.
+- `--not-a-login FIELD=WHY` with the word WHY itself is refused: it asks for a reason.
+- For a longer name such as `db_password`, all of a value has to look like a path, a type or a mask; one that only begins like it is refused.
+- JSON in a string is also looked into when the string stands in a list.
+
+`docs/format.md` has the ways to say "I looked, and there was nothing new" for a source with periods.
+
 ## 0.5.2 — 2026-12-27
 
 - `check --refs-in`: a broken citation no longer passes in silence beside a good one. `Keep:`, `keep：`,

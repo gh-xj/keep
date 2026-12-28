@@ -8,7 +8,7 @@ description: Use when a conclusion rests on something from outside (a web page, 
 A conclusion is worth what it rests on. `keep` holds that, and gives a line that opens it
 again. It knows nothing of tasks, trackers or reports; the folder and the line are yours.
 
-Needs `keep --version` 0.5.2 or later. The examples use a source called `notes`; `keep ls` shows yours.
+Needs `keep --version` 0.5.3 or later. The examples use a source called `notes`; `keep ls` shows yours.
 
 ## Before you fetch
 
@@ -18,11 +18,22 @@ Name the source if you know it. If not, `keep ls` lists them and up to when each
 (`--json` for scripts). It mostly takes a second, and up to a minute when much came in
 since the last check.
 
+No source fits? Declare it once (a `put` to an unknown name prints the line, for rows too):
+
+    keep declare bank --kind files --what "monthly statements" --who me --every 31d --due 45d
+
+`--every` is how often somebody looks, not the period of a file; `none` for what is kept as it turns up.
+`--due` is how long after a period ends its file may take: without it a late monthly one is reported missing.
+
 ## When you have it, not later
 
 Save the page, the PDF, the JSON answer to a file, then, in the same step:
 
     keep put notes --under visa/fees --refs --note from=https://example.org/page page.html
+
+Where a file covers a period, name it. Read before today? Say when, or it counts as a look made now:
+
+    keep put bank --covers 2026-11 --taken 2026-12-26 --refs statement.pdf
 
 Several pages at once, each with its own address: `--list LIST` in place of `--note` and
 the files; on each line a path, a tab, and the address (`printf '%s\t%s\n' a.html https://...`).
@@ -70,11 +81,14 @@ result: the answer says how many lines came and shows the start of standard erro
 - Exit 3: **the command failed, and its output is stored all the same**. The answer says with
   which exit code and how to read it. Cite it only to show that it failed; for a result, mend it and run it again.
 - The command cannot ask you anything (no terminal). It is stopped after 10 minutes; `--timeout 1h` gives it longer.
-- A command line with a login in it is refused before it runs: it would be written down.
+- A command line with a login in it is refused before it runs: it would be written down. A login in what it printed is refused after:
+  the answer says "the command did run" and gives two commands, to hand the output over if that is no login, and to delete it.
+  What a failed command printed goes to `failed/NAME` that way; it is no answer there either.
+  Find out what the value is without printing it, use one of the two, and delete it in the end either way. Do not run it again just for this.
 
 ## When it refuses something that is no login
 
-Look at the value. A login: take it out. None: name the field and say why, without the value; it stays on record:
+Find out what the value is, without printing it into a chat or a log (the name of the field, its length and where it came from mostly tell). A login: take it out. None: name the field and say why, without the value; it stays on record:
 `keep put notes --under visa/fees --refs --not-a-login 'token=the number of a page' page.json`
 
 ## When a note was wrong
@@ -111,6 +125,14 @@ A picture or a PDF needs `> FILE` (not `2>&1`) or `--to`. To search a whole sour
 Exit 0: every line that has a hash holds; a name without one is only pointed out ("without a hash, on line 4"), so read the notes too. Exit 1 with "no citation in it" means there was nothing to check. It says so when a newer version came in since, or when what is
 cited was printed by a command that failed; neither fails the check. With `--json` they are counted
 (`older`) and named line by line. It cannot tell whether the original supports what you wrote; read that yourself.
+
+## When an original turns out wrong, or new
+
+    keep check --citing 'keep:notes/a.html sha256:4a67fd1506934744' --refs-in reports/ .work/   # file, line and text of each place
+
+Without the hash: every version. Exit 1 means not found in the files that were read, which is no proof that nothing cites it; it names the hidden folders that it
+passed over, and files that are not plain text (PDF), so see to those too. What repeats the thing without citing it, or cites it in short, is not
+found: search for the file name and the words as well.
 
 ## What changed
 

@@ -48,6 +48,7 @@ type text struct {
 	found bool // in a folder: nothing is said of one that cites nothing
 	dark  bool // in a folder: a hidden folder, or a hidden file that may cite something; not looked into
 	link  bool // in a folder: a link to another folder, which could lead anywhere
+	faint bool // in a folder: a hidden file without "keep:" in it, or a pipe; of interest only to --citing
 	err   error
 }
 
@@ -73,14 +74,21 @@ func texts(named []string) (out []text) {
 					}
 					return fs.SkipDir
 				}
-				if b, err := os.ReadFile(p); err == nil && bytes.Contains(b, []byte("keep:")) { // .DS_Store and the like are not worth a word
+				b, err := os.ReadFile(p)
+				if info, e := os.Stat(p); err != nil && (e != nil || info.Mode().IsRegular() || info.IsDir()) || bytes.Contains(b, []byte("keep:")) {
 					out = append(out, text{name: p, dark: true})
+				} else if err == nil { // .DS_Store and the like are not worth a word
+					out = append(out, text{name: p, faint: true})
 				}
 			case !d.IsDir():
-				if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() {
+				if info, err := os.Stat(p); err != nil { // a link that leads nowhere, or where nobody may look
+					out = append(out, text{name: p, dark: true})
+				} else if info.Mode().IsRegular() {
 					out = append(out, text{name: p, found: true})
-				} else if err == nil && info.IsDir() {
+				} else if info.IsDir() {
 					out = append(out, text{name: p, link: true})
+				} else {
+					out = append(out, text{name: p, link: true, faint: true})
 				}
 			}
 			return nil
@@ -128,19 +136,16 @@ func (c *checkCmd) refs(g *cli) error {
 	}
 	f := g.home.Finder()
 	total, silent := 0, []string{}
-	all := texts(append(slices.Clone(c.RefsIn), c.Sources...))
+	all := texts(c.places())
 	hidden := []string{}
-	given := map[string]bool{} // by name, so it is read after all
-	for _, n := range append(slices.Clone(c.RefsIn), c.Sources...) {
-		if p, err := filepath.EvalSymlinks(n); err == nil {
-			p, _ = filepath.Abs(p)
-			given[p] = true
-		}
-	}
+	given := c.given()
 	for _, t := range all {
+		if t.faint {
+			continue
+		}
 		name := t.name
 		if t.dark {
-			if p, _ := filepath.Abs(name); !given[p] {
+			if !given[absolute(name)] {
 				hidden = append(hidden, name)
 			}
 			continue
@@ -213,15 +218,11 @@ func (c *checkCmd) refs(g *cli) error {
 		}
 	}
 	if len(hidden) > 0 { // last, where nobody can miss it: this is where a green answer would mislead
-		slices.SortStableFunc(hidden, func(a, b string) int { return strings.Count(a, "/") - strings.Count(b, "/") })
+		someOf(hidden)
 		if c.JSON {
 			return g.json(map[string]any{"hidden_not_read": hidden})
 		}
-		some, more := hidden, ""
-		if n := len(hidden); n > 10 {
-			some, more = hidden[:10], fmt.Sprintf(" and %d more", n-10)
-		}
-		fmt.Fprintf(g.err, "note: hidden folders and files were NOT looked into: %d: %s%s. Name one to have it checked too\n", len(hidden), strings.Join(some, ", "), more)
+		fmt.Fprintf(g.err, "note: hidden folders and files were NOT looked into: %s. Name one to have it checked too\n", someOf(hidden))
 	}
 	return nil
 }
@@ -348,4 +349,33 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 	slices.Sort(j.Bare)
 	j.Bare = slices.Compact(j.Bare)
 	return j
+}
+
+// places is what the shell makes of --refs-in *.md too.
+func (c *checkCmd) places() []string { return append(slices.Clone(c.RefsIn), c.Sources...) }
+
+// given holds what was named itself, so that it is read although it is hidden.
+func (c *checkCmd) given() map[string]bool {
+	out := map[string]bool{}
+	for _, n := range c.places() {
+		out[absolute(n)] = true
+	}
+	return out
+}
+
+func absolute(p string) string {
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		p = real
+	}
+	p, _ = filepath.Abs(p)
+	return p
+}
+
+// someOf sorts the paths, the outermost first, and names ten of them.
+func someOf(paths []string) string {
+	slices.SortStableFunc(paths, func(a, b string) int { return strings.Count(a, "/") - strings.Count(b, "/") })
+	if n := len(paths); n > 10 {
+		return fmt.Sprintf("%d: %s and %d more", n, strings.Join(paths[:10], ", "), n-10)
+	}
+	return fmt.Sprintf("%d: %s", len(paths), strings.Join(paths, ", "))
 }

@@ -326,6 +326,15 @@ func (h *Home) Declare(s *Source) error {
 		return err
 	}
 	if at, ok := m[s.Name]; ok {
+		if _, err := os.Stat(filepath.Join(at, "source.yaml")); errors.Is(err, fs.ErrNotExist) { // never made anew here: an empty mount point looks the same
+			if err := attached(at); err != nil {
+				return fmt.Errorf("%s is declared already, in %s, and %w. Nothing was changed. Attach it", s.Name, at, err)
+			}
+			if there, _ := os.ReadDir(filepath.Join(at, "arrivals")); len(there) > 0 {
+				return fmt.Errorf("%s is declared already, in %s. What it holds is there, but its source.yaml is gone. Nothing was changed. Write that file again: it is the text of \"declaration\" in the newest arrivals/*/record.json that has one", s.Name, at)
+			}
+			return fmt.Errorf("%s is declared already, in %s, and nothing is there now. Nothing was changed. If that is on a disk, attach it; if there is a copy, put it back. Only when it is lost for good: take the line %s: out of %s, and declare it again", s.Name, at, s.Name, h.List)
+		}
 		return fmt.Errorf("%s is declared already. Nothing was changed. Its declaration is edited by hand: %s", s.Name, filepath.Join(at, "source.yaml"))
 	}
 	if old, err := readSource(folder); err == nil && old.Name != s.Name {
@@ -401,14 +410,32 @@ func resolved(p string) string {
 	return p
 }
 
-func lock(path string) (func(), error) {
+func lock(path string) (func(), error) { return lockUnless(nil, path) }
+
+// lockUnless waits until nobody else has the lock, or a signal comes.
+func lockUnless(stop <-chan os.Signal, path string) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		f.Close()
-		return nil, err
+	for how := syscall.LOCK_EX; ; {
+		if stop != nil {
+			how |= syscall.LOCK_NB
+		}
+		err := syscall.Flock(int(f.Fd()), how)
+		if err == nil {
+			break
+		}
+		if stop == nil || !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			return nil, err
+		}
+		select {
+		case sig := <-stop:
+			f.Close()
+			return nil, fmt.Errorf("keep was told to stop (%s) while it waited for another keep.", sig)
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 	return func() { f.Close() }, nil
 }

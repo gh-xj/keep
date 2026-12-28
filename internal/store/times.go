@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strconv"
@@ -72,9 +73,21 @@ func ParsePeriod(s string, zone *time.Location) (from, to time.Time, err error) 
 	return from, to, err
 }
 
+var offsets = func() (out []string) {
+	for _, l := range []string{"2006-01-02T15:04:05", "2006-01-02 15:04:05", "2006-01-02T15:04", "2006-01-02 15:04"} {
+		for _, z := range []string{"Z07:00", "Z0700", "Z07", " Z07:00", " Z0700", " Z07"} {
+			out = append(out, l+z)
+		}
+	}
+	return out
+}()
+
 // itemTime reads the time field of a row: unix seconds, milliseconds or microseconds, or a written time.
 func itemTime(raw string, zone *time.Location) (time.Time, bool) {
 	s := strings.Trim(raw, `"`)
+	if strings.Contains(s, `\`) {
+		_ = json.Unmarshal([]byte(raw), &s)
+	}
 	if n, err := strconv.ParseFloat(s, 64); err == nil && len(s) >= 9 {
 		switch {
 		case n >= 1e14 && n < 1e17:
@@ -87,6 +100,14 @@ func itemTime(raw string, zone *time.Location) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	t, _, err := parseUnit(s, zone)
+	if err != nil && len(s) >= 19 {
+		// With an offset in digits there is one way to read it. PST or CST is several places, and 12/11 two days.
+		for _, l := range offsets {
+			if t, err := time.Parse(l, s); err == nil {
+				return t, true
+			}
+		}
+	}
 	return t, err == nil && !strings.HasPrefix(raw, "{") && len(s) >= 10
 }
 

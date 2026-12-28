@@ -28,7 +28,7 @@ func readWaivers(given []string) (*waivers, error) {
 	w := &waivers{given: map[string]Waiver{}, used: map[string]bool{}}
 	for _, g := range given {
 		field, why, _ := strings.Cut(g, "=")
-		if why = strings.TrimSpace(why); why == "" || !canHoldLogin(ownName(field)) {
+		if why = strings.TrimSpace(why); why == "" || why == "WHY" || !canHoldLogin(ownName(field)) {
 			return nil, ErrUsage{"--not-a-login takes FIELD=WHY: a field that keep refused, and why its value is no login"}
 		}
 		w.given[plainName(ownName(field))] = Waiver{field, why}

@@ -203,7 +203,9 @@ second is a row: the source, the object (the row is in `files/ann.jsonl`), and t
 for people and says where to look, but it has to belong to the hash: a file or a row that
 the source never had under that name is no good reference. When no source has that name
 any more, others are looked through: for a file the hash alone decides, a row must have
-that id in that object, and `keep` says where it was found. A later version of the item
+that id in that object, and `keep` says where it was found. A row under the wrong
+object is no good reference either, whether there is such an object or not; `latest` gives the right line. Only
+while an arrival of the source is lost or cannot be read is it let through, because then nobody can tell. A later version of the item
 changes nothing. The hash of a file
 is that of its bytes. The hash of a row is that of its line as it is stored,
 without the line break; every other character counts.
@@ -250,7 +252,7 @@ copy is gone.
 - An arrival stored later than now is marked: the clock was wrong.
 - Rows are read by today's `id` and `time`; a row that lacks those fields is read
   by the ones it arrived under. A time without an offset is in the zone its
-  arrival recorded.
+  arrival recorded; `-0800` and `-08:00` are read, a name such as `PST` is not.
 - Two spellings of one id are one id: `"\u00e9"` and `"é"`, `7` and `7.0`.
 - Void arrivals do not count, for reading or for holes.
 - A part in `failed` rings until the next arrival without it: that one says that
@@ -263,8 +265,24 @@ copy is gone.
   in `doubts`, and its bytes are its identity.
 - Two files with the same path are one file. The one read last is the current
   one. A file that is no longer at the source is still current.
-- `covers` counts only when the arrival brought something new: the same
-  statement handed over as another month does not fill that month.
+- `covers` counts only when at least one file of the arrival was not already the
+  proof of another period: the same statement handed over as another month does
+  not fill that month. An arrival that was `partial`, had `failed` parts or held
+  no file fills none. A period counts at most up to `taken`, because what came
+  later cannot be in it: a month that was read on the 10th is there up to the 10th.
+
+  **"I looked, and there was nothing new"** is no proof of a period, so `--nothing --covers DAY` does not
+  fill one: a collector whose login has run out would turn every month green by itself. There are four ways to say it:
+
+  1. Days without anything are normal: do not name periods. The look counts, and `every` rings when nobody looks.
+     `keep put bank --covers none new.pdf`, and on an empty day `keep put bank --nothing`
+  2. The next file holds both days: `keep put bank --covers 2026-12-27..2026-12-28 both.pdf`
+  3. The source answers "none today", with the date in it: keep that answer, the best proof there is.
+     `keep put bank --covers 2026-12-27 answer-2026-12-27.json`
+  4. Afterwards, by a person, with a reason, in `source.yaml` under `explained:`
+     `- {from: 2026-12-27, to: 2026-12-27, why: "the bank was closed"}`
+
+  When something often comes a few days late, `due: 7d` keeps `check` quiet for that long.
 - For files, a whole day between two periods is a hole. The stretch after the last
   one may last as long as `due`, counted from the end of that period up to the last
   look: a monthly statement that comes two weeks after its month has `due: 45d`,
@@ -369,6 +387,15 @@ last moment; without `to` it still goes on), `arrival` and `count`:
 
 A code keeps its meaning too. A new kind of problem gets a new one, so treat one you do
 not know as a problem.
+
+`check --citing REFERENCE --refs-in ... --json` prints one object per place: `file`, `line`, `text` and
+`how`: empty for a citation of those very bytes, else `with another hash` (cut short, mistyped, or of something else), `without a hash`,
+`under another name`, `only its hash` or `the folder or object it is in`. A line is named once, for the first of these that is in it.
+A last object always comes, also when nothing was found: `places` and `files_read` (how many), with no place a `note` that this
+does not show that nothing cites it, and `not_read`, which lists the files and folders that were passed over, and the files that are not plain UTF-8 text all through:
+what can be read of those is searched. The text is searched as it stands and with the escapes of JSON, HTML, links, quoted-printable mail,
+Markdown, TeX and git undone, also when the name itself looks like one (`page=10.html`). Not found: a name that is cut short or put together by a program (`{a,b}.html`, `keep:talks/ann#v1, #v2`),
+source and name in two fields, a hash in groups or of fewer than 12 characters without the name, what is in base64 outside of mail, and a name in letters outside ASCII in quoted-printable mail that is not UTF-8. `.git` is not looked into, and that is not said. A hidden file that was not named is only named in `not_read` when it cites something.
 
 `check --refs-in --json` prints one object per text instead: `file`, `references`, `bad`,
 `older`, `pointed`, `examples` (lines that only show how to write one), `without_hash` (lines that

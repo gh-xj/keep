@@ -33,6 +33,10 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	w.clock("2026-12-26T20:00:00Z")
+	if err := os.Mkdir(w.p("tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", w.p("tmp")) // what a refused run leaves goes with the test
 	for _, v := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
 		t.Setenv(v, "")
 		os.Unsetenv(v)

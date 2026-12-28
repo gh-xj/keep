@@ -18,7 +18,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.5.2"
+var version = "0.5.3"
 
 const (
 	exitOK = iota
@@ -47,12 +47,16 @@ type cli struct {
 }
 
 // cannot says an error as JSON too, for whoever asked for JSON and has got none.
-func (g *cli) cannot(args []string, err string) {
+func (g *cli) cannot(args []string, text string, err error) {
 	if i := slices.Index(args, "--"); i >= 0 {
 		args = args[:i]
 	}
 	if slices.Contains(args, "--json") && !g.answered {
-		_ = g.json(map[string]any{"error": err})
+		out := map[string]any{"error": text}
+		if ran := (store.ErrRan{}); errors.As(err, &ran) {
+			out["ran"], out["output"], out["put"], out["delete"] = true, ran.Output, ran.Put, ran.Delete
+		}
+		_ = g.json(out)
 	}
 }
 
@@ -84,7 +88,7 @@ type putCmd struct {
 	Source  string   `arg:""`
 	Paths   []string `arg:"" optional:"" name:"path" help:"Files or folders. For rows: one OBJECT.jsonl per chat or account, or a folder of them."`
 	Covers  string   `help:"files: the period this covers, such as 2026-03 or 2026-03-05..2026-03-31, or none. Missing months are found by it. Not needed for a source declared with --every none."`
-	Taken   *string  `help:"When this was read at the source, if not now. For old exports."`
+	Taken   *string  `help:"When this was read at the source, if not now. For old exports. Without an offset it is a time in the zone of the source."`
 	Failed  []string `sep:"none" placeholder:"PART" help:"A part (a chat, a file) that could not be read this time; repeat for each. Needs no PATH if nothing else was read. It rings until the next put without it, which says that everything was read, also what this one missed."`
 	Partial bool     `help:"You did not look at everything, so this does not count as a look at the whole source."`
 	Nothing bool     `help:"You looked and there was nothing to hand over."`
@@ -160,6 +164,9 @@ func (c *putCmd) Run(g *cli) error {
 		}
 		g.code = exitMarked
 	}
+	if r.Unread != "" {
+		fmt.Fprintf(g.err, "%s: the first row like that: %s\n", r.Source, r.Unread)
+	}
 	through := []string{}
 	for _, x := range r.NotALogin {
 		through = append(through, x.Field)
@@ -181,7 +188,11 @@ func (c *putCmd) Run(g *cli) error {
 		fmt.Fprintf(g.err, "%s: kept before under another name, and cited by that one: %d\n", r.Source, r.Renamed)
 	}
 	if c.JSON {
-		return errors.Join(err, g.json(map[string]any{"source": r.Source, "arrival": arrival, "dry_run": c.DryRun, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "only_pointers": r.Pointers != nil, "not_a_login": through}))
+		out := map[string]any{"source": r.Source, "arrival": arrival, "dry_run": c.DryRun, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "only_pointers": r.Pointers != nil, "not_a_login": through}
+		if r.Covers != "" {
+			out["covers"], out["counts_up_to"] = r.Covers, r.Filled // null: check does not count it
+		}
+		return errors.Join(err, g.json(out))
 	}
 	status := g.out
 	if c.Refs { // L=$(keep put ... --refs) is to hold the lines and nothing else
@@ -206,8 +217,16 @@ func (c *putCmd) Run(g *cli) error {
 	if len(r.Failed) > 0 {
 		fmt.Fprintf(status, ", %d parts not read", len(r.Failed))
 	}
-	if r.Covers != "" && r.Kept == 0 {
-		fmt.Fprintf(status, "; nothing in it is new, so it does not show that %s is there", r.Covers)
+	switch {
+	case r.Covers == "" || r.Partial:
+	case len(r.Failed) > 0:
+		fmt.Fprint(status, "; not all of it was read, so it fills no period")
+	case r.Filled == nil:
+		fmt.Fprintf(status, "; nothing in it is new, so it does not show that %s is there. If nothing came in that time, that is --covers none; if the next one holds both, give it --covers FROM..TO", r.Covers)
+	default:
+		if early := r.Early(); early != "" {
+			fmt.Fprintf(status, "; %s counts only up to %s, when it was read", r.Covers, early)
+		}
 	}
 	if r.Partial {
 		fmt.Fprint(status, "; partial, so it does not count as a look and fills no period")
@@ -268,7 +287,11 @@ func (c *latestCmd) Run(g *cli) error {
 			if err == nil && f.Pointed(ref) {
 				fmt.Fprintln(g.err, "only a pointer: these bytes are not kept, they were read from where they are")
 			}
-			if e, _, _ := f.Look(ref); err == nil && e != nil && e.Run.Failed() {
+			e, named, _ := f.Look(ref)
+			if err == nil && !named {
+				fmt.Fprintln(g.err, "note: it is kept under that name only in an arrival that source.yaml calls void")
+			}
+			if err == nil && e != nil && e.Run.Failed() {
 				fmt.Fprintf(g.err, "printed by a command that failed: %s\n", e.Run.How())
 			}
 			return err
@@ -413,11 +436,15 @@ func (c *lsCmd) Run(g *cli) error {
 type checkCmd struct {
 	Sources []string `arg:"" optional:"" name:"source" help:"Default: every declared source."`
 	RefsIn  []string `type:"path" placeholder:"FILE" help:"Instead: open every reference in this text and say which ones do not hold. Also a folder (every text in it that cites something), or - for standard input. More texts can follow: --refs-in reports/*.md"`
+	Citing  *string  `placeholder:"REFERENCE" help:"With --refs-in FOLDER: only list where this original is cited, file, line and text, to correct every place. 'keep:SOURCE/NAME sha256:HASH' for those bytes, 'keep:SOURCE/NAME' for every version, and for all rows of an object. Exits 1 when it is not found. What repeats it without citing it is not seen."`
 	Full    bool     `help:"Read every byte. Otherwise a file of 64 MB or more that was read within 30 days passes by its size and time. A TB on a USB disk takes about 20 minutes. Do this on a copy."`
 	JSON    bool     `name:"json" help:"One JSON object per source and line, also for a source without a problem; with --refs-in, one per text. docs/format.md lists the fields and the code of each kind of problem."`
 }
 
 func (c *checkCmd) Run(g *cli) error {
+	if c.Citing != nil {
+		return c.citing(g)
+	}
 	if len(c.RefsIn) > 0 {
 		return c.refs(g)
 	}
@@ -537,7 +564,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "keep: %s\n", err)
-		g.cannot(args, err.Error())
+		g.cannot(args, err.Error(), err)
 		if slices.Contains([]string{"search", "find", "grep", "rg", "query"}, args[0]) {
 			fmt.Fprintln(stderr, "keep does not look inside what it holds. To search a source: keep latest SOURCE --to EMPTY-FOLDER, then: rg WORD EMPTY-FOLDER. keep latest SOURCE lists the names.")
 		}
@@ -560,7 +587,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 			text = strings.Replace(text, none.Error(), none.Short(), 1) // how to declare one is no help to a reader
 		}
 		fmt.Fprintf(stderr, "keep: %s\n", text)
-		g.cannot(args, text)
+		g.cannot(args, text, err)
 		var usage store.ErrUsage
 		if errors.As(err, &usage) {
 			return exitUsage

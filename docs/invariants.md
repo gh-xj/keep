@@ -149,7 +149,7 @@ is named in the code.
 **INV-20  A reference stays good, or says that it is not.** It stands for the bytes
 it was made for, whatever came in under that name since. Bytes that are gone or
 changed are never given; a text without any reference is not called fine. Name and hash
-belong together, for a row its id too, and the answer for a line does not depend on what
+belong together, for a row its id and its object too, and the answer for a line does not depend on what
 else is checked with it. What looks like a reference and cannot be read is a bad one; a
 name without a hash is pointed out. The same
 bytes in one source are cited by one name, the first that is not void; only what a command
@@ -211,6 +211,10 @@ command line with a login is refused before it runs, in the shapes that common t
 whatever the output is; output with one is not stored,
 and it is said that the command ran. The script that was run is kept as it was before, apart from what came in,
 and goes through the door before anything runs; only for it does `run` take `--not-a-login`.
+When its output is refused or cannot be stored, it stays in a folder for
+this user only, among the temporary files and in no source, current folder or repository, and the answer says
+where it is and how to delete it: a command may not be one to run twice. The command to hand it over says when it ran,
+and gives what is no answer a name of its own, under `failed/`. If it cannot stay, the answer says that too.
 *Test:* a failure after a success, only failures, a smaller and an empty output, a
 timeout with a child, only standard error with exit 0, a program that is not there, each form of a login.
 

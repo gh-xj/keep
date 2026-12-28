@@ -295,7 +295,11 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	}
 
 	if !o.DryRun {
-		unlock, err := lock(filepath.Join(s.Folder, ".lock"))
+		var stop <-chan os.Signal
+		if o.run != nil {
+			stop = o.run.stop
+		}
+		unlock, err := lockUnless(stop, filepath.Join(s.Folder, ".lock"))
 		if err != nil {
 			return nil, err
 		}
@@ -356,7 +360,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	for _, i := range in {
 		if name, never, err := credentialIn(i.from, waived.pass); err != nil {
 			return nil, fmt.Errorf("%s: %w. %s", i, err, nothingStored)
-		} else if waived.told || waived.repeats(i.from) {
+		} else if o.run == nil && (waived.told || waived.repeats(i.from)) { // of run it is about the script, and was asked before that ran
 			return nil, ErrUsage{"--not-a-login: a reason repeats the value itself, or a number or code from the file, and it would be written down. Say in words what the value is. " + nothingStored}
 		} else if name != "" {
 			name = strings.TrimLeft(name, "-") // or --not-a-login could not take it
@@ -389,6 +393,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if empty && !o.Nothing && o.run == nil { // a command that printed nothing said so; this is what a collector that broke hands over
 		return nil, ErrUsage{"what you handed over is empty, so it does not count as a look. If you looked and there was nothing, say so with --nothing. " + nothingStored}
 	}
+	s.fill(r, all)
 	target := filepath.Join(s.arrivalsDir(), number(r.Arrival))
 	paths := []string{filepath.Join(target, "record.json"), filepath.Join(target, "SHA256SUMS")}
 	for p := range sums {
@@ -483,7 +488,7 @@ func (s *Source) stageRows(r *Record, all []*arrival, in []input, stage string, 
 		sums[p] = hash(b)
 		return errors.Join(os.MkdirAll(filepath.Dir(to), 0o700), writeNew(to, b, 0o400))
 	}
-	for _, i := range in {
+	for which, i := range in { // its name may be somebody's, so it is not said
 		b, err := os.ReadFile(i.from)
 		if err != nil {
 			return err
@@ -504,7 +509,9 @@ func (s *Source) stageRows(r *Record, all []*arrival, in []input, stage string, 
 		var out []byte
 		for _, a := range add {
 			if !a.whole {
-				broken++
+				if broken++; broken == 1 {
+					r.Unread = fmt.Sprintf("file %d of %d, line %d: %s", which+1, len(in), a.n, a.lacks(r.Declared, s.Loc))
+				}
 			} else if a.at.After(r.latestItem()) {
 				future++
 			}

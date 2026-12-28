@@ -24,11 +24,51 @@ var credentialNames = func() map[string]bool {
 	return m
 }()
 
-func plainName(s string) string {
-	return strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(s))
+var joints = strings.NewReplacer("-", "", "_", "", " ", "")
+
+func plainName(s string) string { return joints.Replace(strings.ToLower(s)) }
+
+// isCredentialName is asked for every field there is, so the last letter, which is one of six, comes first.
+func isCredentialName(s string) bool {
+	if s == "" || s[len(s)-1] > ' ' && !strings.ContainsRune("nydtse-_", rune(s[len(s)-1]|0x20)) && s[len(s)-1] != '_' && s[len(s)-1] != '-' {
+		return false
+	}
+	return credentialNames[plainName(s)]
 }
 
-func isCredentialName(s string) bool { return credentialNames[plainName(s)] }
+// worthReading is a first, quick look at a line of a text: only one with a piece of a listed name, an address, or curl can hold a
+// login, and most have none. The rules that follow it are slow.
+func worthReading(line string) bool {
+	for i := 0; i+2 < len(line); i++ {
+		var words []string
+		switch line[i] | 0x20 {
+		case 't':
+			words = inT
+		case 'k':
+			words = inK
+		case 's':
+			words = inS
+		case 'p':
+			words = inP
+		case 'c':
+			words = inC
+		case 'a':
+			words = inA
+		case ':':
+			if line[i+1] == '/' && line[i+2] == '/' {
+				return true
+			}
+		}
+		for _, w := range words {
+			if len(line)-i >= len(w) && strings.EqualFold(line[i:i+len(w)], w) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var inT, inK, inS, inP, inC, inA = []string{"token"}, []string{"key"}, []string{"secret"}, []string{"pass"}, []string{"cookie", "curl"}, []string{"authorization"}
 
 // longer is a name that ends like a login: openai_api_key, disposable_login_token, X-Auth-Token, PGPASSWORD. Not every
 // name with token or secret at its end: file_token, next_page_token and the like are the number of a thing or a place.
@@ -39,7 +79,7 @@ func ownName(name string) string { return name[strings.LastIndexByte(name, '.')+
 
 // program is what stands there in a program or a setting and is no value: conf.v2.key, get_key2(x), db/creds/app1, CLIENT2_SECRET.
 // The parts of a name are short; those of a JWT are not.
-var program = regexp.MustCompile(`^[&*]?[A-Za-z_]\w{0,39}(?:\.[A-Za-z_]\w{0,39})*(?:[(\[]|\.[A-Za-z_]\w{0,39}[,;)}\]]*$)|^[a-z0-9_.-]+(?:/[a-z0-9_.-]+)+$|^[A-Z]+[0-9]?(?:[-_][A-Z]+[0-9]?)+[,;)}\]]*$`)
+var program = regexp.MustCompile(`^[&*]?[A-Za-z_]\w{0,39}(?:\.[A-Za-z_]\w{0,39})*(?:[(\[]|\.[A-Za-z_]\w{0,39}[,;)}\]]*$)|^[a-z0-9_.-]+(?:/[a-z0-9_.-]+)+$|^[A-Z]+[0-9]?(?:_(?:[A-Z]+[0-9]?|[0-9]{1,2}))+[,;)}\]]*$|^[A-Za-z_][\w.]*\?\.[A-Za-z_][\w.?]*[,;)}\]]*$|^` + "`[^`]*`" + `[,;)}\]]*$|^string[0-9]+$`)
 
 // maybeLogin judges a field that is not on the list by its whole name, and a switch in a text: there the value has to look like one too.
 func maybeLogin(name, value string) bool {
@@ -50,6 +90,7 @@ func maybeLogin(name, value string) bool {
 
 // canHoldLogin says that keep may refuse a field of this name.
 func canHoldLogin(name string) bool {
+	name = strings.TrimRight(name, "-_ ")
 	if name == "" || !strings.ContainsRune("nydtse", rune(name[len(name)-1]|0x20)) { // how all of them end; this is asked for every field
 		return false
 	}
@@ -80,13 +121,13 @@ var (
 
 // code is a value that stands for a login and is none: what a program or a manual writes there.
 // client_secret=os.getenv("X"), api_key=self.api_key, token: ${TOKEN}, password=your_password
-var code = regexp.MustCompile(`^(?:[A-Za-z_.]+[(\[]|\$[({]|\$[A-Za-z_]+[,;)]*$|<[^>]*>|\{\{|(?i:your[_-]|process\.env\.))`)
+var code = regexp.MustCompile(`^(?:[A-Za-z_.]+[(\[]|\$[({]|\$[A-Za-z_]+[,;)]*$|<[^>]*>|\{\{|(?i:your[_-]|process\.env\.)|Uint8Array(?:[;,)]|$)|\[[0-9]*\](?:byte|char|rune|string|u?int[0-9]*|u[0-9]+)\b|(?:Option|Vec|Array|List|Promise)<[\w\[\];:,.<>]*$)`) // the last ones are types
 
 // mask is what stands in the place of a login: xxxx-xxx-xxx, ********, sk-xxxxxxxxxxxx
 var mask = regexp.MustCompile(`^(?:[A-Za-z]{2,8}[-_])?[xX*•.…_-]+[,;)\]}]*$`)
 
 // standIn is a word that says there is, was or should be a value: changeme, [REDACTED], required
-var standIn = regexp.MustCompile(`^[\[({<*_]*(?i:change[_-]?me|redacted|hidden|masked|required|optional|placeholder)[\])}>*_]*[,;.]*$`)
+var standIn = regexp.MustCompile(`^[\[({<*_]*(?i:change[_-]?me[0-9]{0,3}|redacted|hidden|masked|required|optional|placeholder)[\])}>*_]*[,;.]*$`)
 
 // filledIn is a place that something else fills: ${TOKEN}, $(cat f), <your password>, {{ secret }}, your_key
 var filledIn = regexp.MustCompile(`^(?:\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_]+|<[^>]*>|\{\{.*\}\}|\{[A-Za-z_.]+\}|(?i:your[_-][a-z_-]+))$`)
@@ -135,7 +176,10 @@ var prose = regexp.MustCompile(`^(?:(?:[A-Z]?[a-z]+|[A-Z]+)(?:[-/](?:[A-Z]?[a-z]
 var day = regexp.MustCompile(`^\d{4}-\d\d(?:-\d\d\S*)?$`)
 
 // place is an address or a file.
-var place = regexp.MustCompile(`://|^(?:~|\.{1,2})?/[a-z]|^[\w./-]+\.(?:txt|json|ya?ml|toml|md|env|pem|key|html?|pdf)$`)
+var place = regexp.MustCompile(`^[(<\[]*[A-Za-z][A-Za-z0-9+.-]+://|^(?:~|\.{1,2}|\$[A-Za-z_]\w*)/[\w./@+${}-]*[,;)\]]*$|^/(?:[a-z]+[0-9]?|Users|Volumes|Library|Applications|System)/[\w./@+${}~-]*[,;)\]]*$|^[A-Za-z]:\\[\w.\\-]*$|` + // a path
+	`^(?:arn|vault|ssm|file|env):[\w./:#-]*$|^\$env:\w+[,;)]*$|^%\w+%$|` + // where it is kept
+	`^[\w.-]*(?:\.{3,}|…|\*{4,})[\w-]*[,;.)]*$|^(?:[\w-]*[-_])?[xX]{4,}$|` + // cut short, or masked
+	`^[\w./-]+\.(?:txt|json|ya?ml|toml|md|env|pem|key|html?|pdf)$`)
 
 // looksMade says that a value looks as if a machine or a careful person had made it up. The lists, and
 // the lines inside another text, are often prose or settings; there a word, a date or an address is no login.
@@ -258,10 +302,13 @@ func credentialInJSON(r io.Reader, pass func(name, value string) bool, inside bo
 			}
 			continue
 		}
+		s, isString := t.(string)
 		if top == nil || !top.object {
+			if name, never := loginInside(s, pass, deep); name != "" {
+				return name, never, true
+			}
 			continue
 		}
-		s, isString := t.(string)
 		if !top.value {
 			top.key, top.value = s, true
 			continue
@@ -270,10 +317,8 @@ func credentialInJSON(r io.Reader, pass func(name, value string) bool, inside bo
 		if !isString {
 			continue
 		}
-		if t := strings.TrimSpace(s); deep > 0 && len(t) > shortest && (t[0] == '{' && t[len(t)-1] == '}' || t[0] == '[' && t[len(t)-1] == ']') && speaks.MatchString(t) && json.Valid([]byte(t)) {
-			if name, never, _ := credentialInJSON(strings.NewReader(t), pass, true, deep-1); name != "" {
-				return name, never, true // JSON as text in a field, as many services pass on what another one said
-			}
+		if name, never := loginInside(s, pass, deep); name != "" {
+			return name, never, true
 		}
 		if maybeLogin(top.key, s) && !isCredentialName(top.key) && !pass(ownName(top.key), s) {
 			return ownName(top.key), false, true
@@ -295,61 +340,30 @@ func credentialInJSON(r io.Reader, pass func(name, value string) bool, inside bo
 	}
 }
 
+// loginInside looks into a string of JSON that is JSON itself, as many services pass on what another one said.
+func loginInside(s string, pass func(name, value string) bool, deep int) (name string, never bool) {
+	t := strings.TrimSpace(s)
+	if deep > 0 && len(t) > shortest && (t[0] == '{' && t[len(t)-1] == '}' || t[0] == '[' && t[len(t)-1] == ']') && speaks.MatchString(t) && json.Valid([]byte(t)) {
+		name, never, _ = credentialInJSON(strings.NewReader(t), pass, true, deep-1)
+	}
+	return name, never
+}
+
+// noTable is a first line with commas that heads no table: import os, token. A sentence is none either; between two commas it
+// has three words somewhere, which the head of a table seldom has.
+var (
+	noTable  = regexp.MustCompile(`^\s*(?:import\s+\S+, |from\s+\S+\s+import\s|import\s*\{)|^(?:[^,;\t]|[,;]\s)*[。！？]\s*$`)
+	sentence = regexp.MustCompile(`^(?:[^,;\t]|[,;]\s)*[.!?]\s*$`)
+	threeOf  = regexp.MustCompile(`[^\s,;]+ +[^\s,;]+ +[^\s,;]+`)
+)
+
 func credentialInText(r *bufio.Reader, pass func(name, value string) bool) (name string, never bool, err error) {
 	began := false // the line before began a private key
 	for n := 0; ; n++ {
 		line, err := r.ReadString('\n')
-		if m := assigned.FindStringSubmatchIndex(line); m != nil {
-			if name := line[m[2]:m[3]]; isCredentialName(name) && !noLogin(name, line[m[4]:m[5]]) && !isCode(line[m[4]:m[5]], line[m[5]:]) && !pass(name, line[m[4]:m[5]]) {
+		if n == 0 || began || worthReading(line) {
+			if name := credentialInLine(line, n == 0, &began, pass); name != "" {
 				return name, false, nil
-			}
-		}
-		if m := setting.FindStringSubmatch(line); m != nil && maybeLogin(m[1], m[2]) && !isCredentialName(m[1]) && !pass(ownName(m[1]), m[2]) {
-			return ownName(m[1]), false, nil
-		}
-		if strings.Contains(line, "--") {
-			for _, m := range flagged.FindAllStringSubmatch(line, -1) {
-				if maybeLogin(m[1], m[2]) && !pass(m[1], m[2]) {
-					return m[1], false, nil
-				}
-			}
-		}
-		if strings.Contains(line, "curl") {
-			if m := curlUser.FindStringSubmatch(line); m != nil && maybeLogin("password", m[1]) && !pass("password", m[1]) {
-				return "password", false, nil
-			}
-		}
-		if m := header.FindStringSubmatch(line); m != nil && loginInHeader(m[1], m[2]) && !pass(m[1], m[2]) {
-			return m[1], false, nil
-		}
-		if m := listed.FindStringSubmatch(line); m != nil && isCredentialName(m[1]) && looksMade(m[2]) && !noLogin(m[1], m[2]) && !isCode(m[2], "") && !pass(m[1], m[2]) {
-			return m[1], false, nil
-		}
-		if m := inURL.FindStringSubmatch(line); m != nil && plainName(m[1]) != "password" && holdsLogin("password", m[1]) && !pass("password", m[1]) {
-			return "password", false, nil
-		}
-		if began && keyed.MatchString(line) && !pass("private key", "") {
-			return "private key", false, nil
-		}
-		began = pem.MatchString(line)
-		if t := strings.TrimSpace(line); len(t) > 1 && (t[0] == '{' && t[len(t)-1] == '}' || t[0] == '[' && t[len(t)-1] == ']') && speaks.MatchString(t) { // the body of an answer, or one row of many
-			if json.Valid([]byte(t)) {
-				if name, never, _ := credentialInJSON(strings.NewReader(t), pass, true, 2); name != "" {
-					return name, never, nil
-				}
-			} else {
-				for _, m := range quoted.FindAllStringSubmatch(t, -1) {
-					if (holdsLogin(m[1], m[2]) && looksMade(m[2]) && !isCode(m[2], "") || maybeLogin(m[1], m[2])) && !pass(m[1], m[2]) {
-						return m[1], false, nil
-					}
-				}
-			}
-		}
-		if n == 0 { // the header of a table
-			for _, c := range strings.FieldsFunc(line, func(c rune) bool { return c == ',' || c == ';' || c == '\t' }) {
-				if c = strings.Trim(c, " \"'\r\n\ufeff"); isCredentialName(c) && strings.ContainsAny(line, ",;\t") && !pass(c, "") {
-					return c, false, nil
-				}
 			}
 		}
 		if err != nil {
@@ -421,4 +435,62 @@ func inPlainGit(folder string, paths []string) (int, error) {
 		}
 	}
 	return plain, nil
+}
+
+// credentialInLine names the listed field with a login in one line of a text. began says that the line before began a private key.
+func credentialInLine(line string, first bool, began *bool, pass func(name, value string) bool) string {
+	if m := assigned.FindStringSubmatchIndex(line); m != nil {
+		if name := line[m[2]:m[3]]; isCredentialName(name) && !noLogin(name, line[m[4]:m[5]]) && !isCode(line[m[4]:m[5]], line[m[5]:]) && !pass(name, line[m[4]:m[5]]) {
+			return name
+		}
+	}
+	if m := setting.FindStringSubmatch(line); m != nil && maybeLogin(m[1], m[2]) && !isCredentialName(m[1]) && !pass(ownName(m[1]), m[2]) {
+		return ownName(m[1])
+	}
+	if strings.Contains(line, "--") {
+		for _, m := range flagged.FindAllStringSubmatch(line, -1) {
+			if maybeLogin(m[1], m[2]) && !pass(m[1], m[2]) {
+				return m[1]
+			}
+		}
+	}
+	if strings.Contains(line, "curl") {
+		if m := curlUser.FindStringSubmatch(line); m != nil && maybeLogin("password", m[1]) && !pass("password", m[1]) {
+			return "password"
+		}
+	}
+	if m := header.FindStringSubmatch(line); m != nil && loginInHeader(m[1], m[2]) && !pass(m[1], m[2]) {
+		return m[1]
+	}
+	if m := listed.FindStringSubmatch(line); m != nil && isCredentialName(m[1]) && looksMade(m[2]) && !noLogin(m[1], m[2]) && !isCode(m[2], "") && !pass(m[1], m[2]) {
+		return m[1]
+	}
+	if m := inURL.FindStringSubmatch(line); m != nil && plainName(m[1]) != "password" && holdsLogin("password", m[1]) && !pass("password", m[1]) {
+		return "password"
+	}
+	if *began && keyed.MatchString(line) && !pass("private key", "") {
+		return "private key"
+	}
+	*began = pem.MatchString(line)
+	if t := strings.TrimSpace(line); len(t) > 1 && (t[0] == '{' && t[len(t)-1] == '}' || t[0] == '[' && t[len(t)-1] == ']') && speaks.MatchString(t) { // the body of an answer, or one row of many
+		if json.Valid([]byte(t)) {
+			if name, _, _ := credentialInJSON(strings.NewReader(t), pass, true, 2); name != "" {
+				return name
+			}
+		} else {
+			for _, m := range quoted.FindAllStringSubmatch(t, -1) {
+				if (holdsLogin(m[1], m[2]) && looksMade(m[2]) && !isCode(m[2], "") || maybeLogin(m[1], m[2])) && !pass(m[1], m[2]) {
+					return m[1]
+				}
+			}
+		}
+	}
+	if first && !noTable.MatchString(line) && !(sentence.MatchString(line) && threeOf.MatchString(line)) { // the header of a table
+		for _, c := range strings.FieldsFunc(line, func(c rune) bool { return c == ',' || c == ';' || c == '\t' }) {
+			if c = strings.Trim(c, " \"'\r\n\ufeff"); isCredentialName(c) && strings.ContainsAny(line, ",;\t") && !pass(c, "") {
+				return c
+			}
+		}
+	}
+	return ""
 }

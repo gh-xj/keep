@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"math/big"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -21,6 +23,7 @@ type row struct {
 	at    time.Time
 	json  bool // it parses
 	whole bool // it has the declared id and time
+	n     int  // which line of its file it is
 }
 
 // parseRow reads a line by the declaration of today, and, where the line lacks its fields, by the
@@ -146,9 +149,11 @@ func sortKeys(b []byte, i int) ([]byte, int) {
 
 // lines splits a file into rows. Empty lines carry nothing and are not rows.
 func lines(b []byte, zone *time.Location, by ...Declared) (out []row) {
-	for _, l := range bytes.Split(b, []byte{'\n'}) {
+	for n, l := range bytes.Split(b, []byte{'\n'}) {
 		if len(bytes.TrimSpace(l)) > 0 {
-			out = append(out, parseRow(l, zone, by...))
+			r := parseRow(l, zone, by...)
+			r.n = n + 1
+			out = append(out, r)
 		}
 	}
 	return out
@@ -306,3 +311,17 @@ func differing(rows []row) (n int) {
 func isGone(err error) bool { return errors.Is(err, fs.ErrNotExist) }
 
 func slash(p string) string { return filepath.ToSlash(p) }
+
+// lacks says why a row has no readable id or time, without giving a value.
+func (r row) lacks(d Declared, zone *time.Location) string {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(r.line, &m) != nil {
+		return "it is not JSON, or no object"
+	}
+	for _, k := range append(slices.Clone(d.ID), d.Time) {
+		if v, ok := m[k]; !ok || string(v) == "null" {
+			return fmt.Sprintf("no %q in it", k)
+		}
+	}
+	return fmt.Sprintf("%q is no time that can be read; write 2026-03-31T18:00:00-07:00", d.Time)
+}
