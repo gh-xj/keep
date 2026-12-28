@@ -125,6 +125,8 @@ type Record struct {
 	Yaml     string `json:"-"` // the file with the declaration
 	outside  string // where the large files of a project are built
 	large    bool   // there are some
+	moved    string // and where they were put, until the arrival itself is in place
+	killed   bool   // what lies under this very number in the folder for large files was left by a put of this project that was killed
 	Doubtful string `json:"-"` // put: a file of which all that is known is a command that failed: its name, and how
 
 	Unshown []Unshown   `json:"-"` // files that came with a note latest will not show

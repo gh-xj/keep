@@ -72,7 +72,7 @@ never does.
 ```yaml
 name: trips                       # the name in citations
 what: pages the plans rest on
-who: me
+who: me                           # who looks after it; nobody is taken for having stored something by it: --by, or KEEP_BY set once
 zone: America/Los_Angeles
 was: [notes/trips]                # optional: the SOURCE/FOLDER this had before
 large: {over: 50MB, at: /Volumes/disk/keep/trips}   # optional; MB or GB
@@ -84,7 +84,7 @@ source outside of a project. The fields of `source.yaml` for files (`every`, `du
 `explained`, `void`, `changed`, `from`) work here too; `stays` does not.
 
 **A new computer.** The `.keep` that one stands in counts also when the list does not have it:
-`check`, `latest` and `ls` work there, and `--under NAME:TASK` finds it. The first `put` or
+`check`, `latest` and `ls` work there, and `--under NAME:TASK` finds it; `check` notes that from another folder nobody sees it. The first `put` or
 `add` that stores puts it on the list, as `keep declare --here` does. A refusal and
 `--dry-run` write nothing. No two sources of one computer have one name.
 
@@ -134,8 +134,32 @@ has those bytes under the rest of the name. Asked by the old name, `latest` and 
 answering from `notes`, and note it when the project has another version under the rest of the name;
 `check --refs-in` says when that one is newer. `latest` also says how many files only the project has. A project
 that cannot be read, or not whole, stops none of this; `latest` and `diff` note it.
-Whoever moves arrivals in by hand takes the `void`, `explained` and `changed` lines along, with the new numbers: a
-forgotten `void` line brings a wrong arrival back, and nothing rings.
+
+**Moving old arrivals in by hand.** There is no command for it, and it is not needed for citations: they open from
+the old source as long as that is on the list. A source that has to go on ringing when nobody looks stays where it is
+(step 5). To take the originals along:
+
+1. `keep declare NAME --here --zone ZONE`, with the zone of the old source, and `was: [notes/trips]` in `config.yaml`. From
+   then on nothing new goes into the old folder. Had the files no folder in common (`notes/W-1/a.txt`), `was:` cannot say it: then give
+   each member of `set` its old name in step 3, `"was": "notes/W-1/a.txt"`, and store nothing more in the old source.
+2. Copy each arrival that has a file of that folder (`cp -Rp`), in the old order, to `.keep/arrivals/1000000001`, `1000000002`
+   and so on (make `arrivals` first), without a gap, behind what was moved in before. Void ones, and those that brought no new bytes, come too. Never make one of
+   two: `covers` from the first to the last hides a month between them. Write down which number became which.
+3. In each new `record.json` (`chmod u+w`, and `a-w` when done): `arrival`; `format: 2`; in `set` only what is of that folder, with `path` as it is called
+   now (`trips/W-1/a.txt` is `W-1/a.txt`, `failed/trips/W-1/a.txt` is `failed/W-1/a.txt`); the number at the beginning of each `at`; the same
+   for `path` and `at` of `script` in `run`. Leave `put` and `taken`: with the day of the move, an old version comes out as newer than what the project stored before.
+4. What lies in `files/` stays as it is, the old folder in its path too; `at` says where. When an `at` names an arrival that
+   does not come along, copy that file into this one, add its line to `SHA256SUMS`, and write the hash of that list into `sums`. A `saw.txt` is on that
+   list too: without it `check` says `files missing`. Take the old folder off its names, and out of `of` in `looks`, leave out the lines of
+   other folders, then mend its line in `SHA256SUMS` and `sums`.
+5. In `config.yaml`: the lines under `void`, `explained` and `changed`, with the new numbers. A forgotten `void` brings a wrong arrival back, and
+   nothing rings. The records say which `every` and `due` were in force, and a project has none: `check` rings, and gives the
+   two lines for `changed`. After that nobody hears of a look that is late or of a month missing at the end; one missing in between still rings. Keeping
+   the old `every` or `due` keeps that, but then `add` is refused, and only `put --covers` stores. The periods of two sources in one project count together: one fills a hole of the other.
+6. When all else in the records is right, from the first on: `previous` is the SHA-256 of the `record.json` before it as it is now; the very first
+   has none. Then, in `.keep`: `echo 1000000008 $(shasum -a 256 arrivals/1000000008/record.json | cut -c1-64) > .last-1000`, with the last number.
+7. `keep check NAME` has to exit 0, and `keep latest NAME` has to list what `keep latest notes trips/` and `keep latest notes failed/trips/` do.
+   Then commit: `git add .keep`.
 
 **Numbers per computer.** An arrival of a project has a number of ten digits: four for the
 computer, six for its own count. `4170000012` is the 12th of computer 4170. The digits are
@@ -167,7 +191,9 @@ missing or damaged of another computer blocks nothing: `latest` and `diff` answe
 something newer may have been stored there. What this computer stored itself is lost at once,
 and then `latest` refuses. Bytes that only another computer has stored are stored again here.
 A second copy of `config.yaml` that a sync leaves behind is reported (`foreign`), as is anything
-else in `.keep` that `keep` did not put there.
+else in `.keep` that `keep` did not put there, also a folder of notes: git would not have it, and what nobody
+knows may be an original that was stored by hand. Notes on a `.keep` go into its `README.md`, which `keep` writes only when
+there is none, or into the folder around it. Only `.DS_Store` and `._*` are passed over.
 
 **git.** The `.gitignore` of `.keep` leaves everything out but `config.yaml`, `README.md`, itself
 and each `SHA256SUMS`. So git has the rules, the names of the files and their hashes. The originals
@@ -190,7 +216,9 @@ the computer that has the repository.
 says where it is, and the link is only a convenience. `check` notes a link that leads elsewhere;
 `keep declare --here` makes the links again. The folder `at` has to be there: `keep` does not
 make it, because an empty mount point looks the same. It serves one project, named in
-`<at>/source`. While it is not there, or when nothing says where it is, `put` refuses such a
+`<at>/source`, because each project counts its arrivals by itself. A `put` of a large file is refused,
+with `--dry-run` too, when `at` is named for another project, is the folder of a source, has large files under the number that
+comes next, or has only large files that this project has no record of: two projects can have one name. While it is not there, or when nothing says where it is, `put` refuses such a
 file and stores nothing. A folder `at` that was deleted from a disk that is there is a loss,
 not "not read".
 
@@ -264,6 +292,8 @@ changed:                          # needed when every, due or quiet grows, from 
                                   # from: what it was; on: the day it holds from, so earlier holes stay
   - {what: quiet, from: 30h, to: 48h, on: 2027-02-01, why: ...}    # files that had no quiet: from: none
 ```
+
+In a project these lines go into git: a made-up login quoted in a `why` can stop the commit, and then the allow list of that scanner is the place to say so.
 
 An unknown field is an error, and so are a second `---` document and a line for an
 arrival that does not exist. `kind` cannot change; declare a new source. A `logins`
@@ -561,9 +591,12 @@ copy is gone.
 its own, sources without a problem too. Both give the same names, and every name is
 always there; `null` is "there is none" or "not known". Times are RFC 3339 with the
 offset of the source's zone. Names may be added, so skip those you do not know; none
-is ever renamed or given another meaning.
+is ever renamed or given another meaning. All of them together are no JSON array: `jq` reads them one by one,
+as in `keep check --json | jq -r 'select(.problems != []) | .source'`, and `jq -s` makes an array.
+A script goes by the exit code or by `--json`, never by the words of a line, which begins with the source or the text.
 
-`source`, `kind`, `who`, `folder`, `every`, `due`, `quiet` (as declared), `last_look`,
+`source`, `kind`, `who`, `folder`, `every`, `due`, `quiet` (as declared), `last_look` (when the newest look
+at all of it read the source, `taken`, and not when that was stored, `put`: the same old file handed over daily is no new look),
 `part_look` (the newest look, when only parts were handed over so far; `last_look`
 is then `null`), `next_look` (by then somebody has to look), `oldest` and `newest`
 (rows: an item; files: the first and the last second that a period covers), `items`
@@ -628,7 +661,7 @@ source and name in two fields, a hash in groups or of fewer than 12 characters w
 `check --refs-in` does not look into a file that is no text (or is UTF-16), and names it: with
 `--json` in `not_text` of a last object.
 
-`check --refs-in --json` prints one object per text instead: `file`, `references`, `bad`,
+`check --refs-in --json` prints one object per text instead (`jq -r 'select(.bad > 0) | .file'` names those with a citation that does not hold): `file`, `references`, `bad`,
 `older`, `examples` (lines that only show how to write one), `without_hash` (lines that
 name something without a hash, which is not looked at), `error` (only when
 the text could not be read) and `refs`, each with `line`, `source`, `sha256`, `ok`, `older`,

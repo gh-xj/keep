@@ -16,11 +16,13 @@ keep declare evidence --kind files --what "pages and letters I cite" --who me --
 curl -sL https://example.com | keep put evidence --name example.html --refs --note from=https://example.com -
 ```
 
+`--every none`: nobody has to look for more. With `--every 31d`, `keep check` reports it when nobody has looked for longer than that.
+
 The second command prints a line such as
 
     keep:evidence/example.html sha256:25ddf2c883e0d195
 
-Paste it beside the conclusion. Then
+Paste it beside the conclusion, say in your `report.md`. Then
 
 ```sh
 keep latest 'keep:evidence/example.html sha256:25ddf2c883e0d195'     # the original, by its hash
@@ -34,16 +36,18 @@ To try it without touching your home folder, set `KEEP_ROOT` and `KEEP_SOURCES` 
 A project can carry its originals with it, in a folder `.keep`:
 
 ```sh
-cd ~/projects/trips
-keep declare trips --here --what "pages the plans rest on" --who me
-keep add trips:W-0040 page.html --from https://example.org/page
-keep add trips:W-0040 -- echo hello
+cd my-project                                         # any folder of yours; most have a git repository in it
+keep declare my-project --here --what "what the texts here rest on" --who me
+echo "the fee is 12" > fee.txt                        # in place of a page or a letter that you saved
+keep add my-project:T-1 fee.txt --from https://example.org/fees
+keep add my-project:T-1 -- uname -a                   # what a command printed
+keep latest my-project T-1/                           # what T-1 rests on
 ```
 
-A task is said whole, `PROJECT:TASK`, from any folder; a number alone is refused, because every project has
-its own. The first `add` prints the line to cite, such as
+`T-1` is your word for a piece of work: a ticket, a topic. It is said whole, `PROJECT:TASK`, from any folder; a
+number alone is refused, because every project has its own. The first `add` prints the line to cite:
 
-    keep:trips/W-0040/page.html sha256:2c8b08da5ce60398
+    keep:my-project/T-1/fee.txt sha256:cf773192a18db42f
 
 Several computers may store into a synced project at once. Git gets the rules and the hashes, not the
 originals. See [`docs/format.md`](docs/format.md#a-projects-own-keep).
@@ -55,9 +59,9 @@ how often it should come, and `keep check` reports the day it did not, the month
 came back at half its size.
 
 ```sh
-keep declare bank --kind files --what "monthly statements" --who me --every 31d
-keep put bank --covers 2026-11 november.pdf
-keep check                                            # exit 1 and one line per problem
+keep declare bank --kind files --what "monthly statements" --who me --every 31d --due 45d
+keep put bank --covers 2026-11 november.pdf           # a statement of yours, and the month it is for
+keep check                                            # one line per source; exit 1 and what is wrong, if anything is
 keep ls
 ```
 
@@ -65,9 +69,12 @@ Fetching is not its work: whatever fetches hands the files over. What a command 
 the command line and how it ended, so that a failure is not taken for an answer:
 
 ```sh
-keep add . --source evidence --name rows.csv -- sqlite3 -csv my.db 'select * from fee'   # exit 3: it failed, and is kept
-keep diff evidence rows.csv                                                          # what changed since the last time
-keep check --refs-in reports/                                                        # every citation in a folder of texts
+keep add . --source evidence --name list.txt -- ls    # . is no folder of the source
+touch new.txt
+keep add . --source evidence --name list.txt -- ls
+keep diff evidence list.txt                           # exit 1: what changed since the last time
+keep add . --source evidence -- ls no-such-file       # exit 3: it failed, and is kept as a failure
+keep check --refs-in reports/                         # every citation in a folder of texts of yours
 ```
 
 ## The seven commands

@@ -285,3 +285,14 @@ func TestTheFirstHelpNamesBothSwitches(t *testing.T) {
 	out, _ := w.keep(0, "--help")
 	w.says(strings.Join(strings.Fields(out), " "), "--here", "--refs-in")
 }
+
+// Somebody who meets a .keep in a repository, a citation or a was: line has only this to go by.
+func TestTheFirstHelpSaysWhatAKeepFolderIs(t *testing.T) {
+	w := newWorld(t)
+	out, _ := w.keep(0, "--help")
+	w.says(strings.Join(strings.Fields(out), " "), "its folder .keep", "keep declare NAME --here", "keep add PROJECT:TASK FILE", "keep put --under PROJECT:TASK FILE", "keep latest PROJECT TASK/", "was: in")
+	out, _ = w.keep(0, "put", "--help")
+	if text := strings.Join(strings.Fields(out), " "); strings.Contains(text, "branch") { // INV-33: nothing is worked out from it
+		t.Error("put works no folder out of a branch: ", text)
+	}
+}

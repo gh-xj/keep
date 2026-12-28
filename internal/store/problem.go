@@ -118,6 +118,10 @@ func (h *Home) written(name string) []string {
 		return nil
 	}
 	for _, a := range slices.Backward(all) {
+		if a.Declaration != "" && s.project && s.computer(a.Arrival) == movedIn { // of the source it was moved in from
+			return []string{fmt.Sprintf("take %s from git or a copy; what the records have is the text of another source, which was moved in, with its name, lengths of time and arrival numbers",
+				filepath.Base(s.yaml()))}
+		}
 		if a.Declaration != "" {
 			return []string{fmt.Sprintf("to write %s again: it is the text of \"declaration\" in %s, as of that arrival (jq -r .declaration THAT-FILE); lines added since are not in it",
 				filepath.Base(s.yaml()), filepath.Join(a.dir, "record.json"))}

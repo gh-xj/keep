@@ -55,6 +55,14 @@ func (h *Home) WhereAmI(source, under string) (*Here, error) {
 	return &Here{Source: s.Name, s: s, home: h}, nil
 }
 
+// HereIs gives the name of the project that the current folder is in, or "".
+func (h *Home) HereIs() string {
+	if s, err := h.nearest(); err == nil && s != nil {
+		return s.Name
+	}
+	return ""
+}
+
 func (h *Home) listed(name string) bool {
 	m, _, _ := h.list()
 	return m[name] != ""
@@ -454,8 +462,16 @@ func (h *Here) NoSource(err error, add bool) error {
 	if h.Source != "" {
 		mine = fmt.Sprintf(" The source of this folder is %s (%s), and can be left out.", h.Source, h.s.Folder)
 	}
+	var went []string
+	for _, w := range h.home.Finder().wases() {
+		if w.folder == none.Name || strings.HasPrefix(w.folder, none.Name+"/") {
+			went = append(went, fmt.Sprintf("%s has moved to the project %s: keep add %s FILE...", w.folder, w.project, ShellWord(w.project+":TASK")))
+		}
+	}
 	_, missing := os.Stat(none.Name)
 	switch {
+	case len(went) > 0 && (add || missing != nil):
+		none.Instead = strings.Join(went, ". ") + "."
 	case add && mine != "":
 		none.Instead = mine[1:] + " So leave out --source: keep add PROJECT:TASK FILE..."
 	case add:
@@ -741,6 +757,17 @@ func (f *Finder) MovedTo(old string) (project, name string) {
 		}
 	}
 	return "", ""
+}
+
+// Went says where the folders of a source moved to, for whoever asks for the source, or for such a folder, as a whole.
+func (f *Finder) Went(name, verb string) (out []string) {
+	for _, w := range f.wases() {
+		if w.folder == "" || w.project == name || !strings.HasPrefix(w.folder+"/", name+"/") {
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s has moved to the project %s: keep %s %s", w.folder, w.project, verb, w.project))
+	}
+	return out
 }
 
 func (s *shelf) current() map[string]kept {

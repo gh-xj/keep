@@ -57,6 +57,7 @@ func (h *Home) CheckAll(names []string, full bool) (out []*Report, err error) {
 
 // each goes through the sources, so many at a time; the reports come in the order of the names.
 func (h *Home) each(names []string, atOnce int, look func(name string) *Report) (out []*Report, err error) {
+	said := map[string]bool{} // folders of which it is a problem already that they are not on the list
 	if len(names) == 0 {
 		if names, err = h.Names(); err != nil {
 			return nil, err
@@ -69,6 +70,7 @@ func (h *Home) each(names []string, atOnce int, look func(name string) *Report) 
 			}
 			r := &Report{Name: n, Checked: h.Now()}
 			r.add(NotListed, "it is not in the list of sources, so nobody checks it; declare it again to put it back")
+			r.Hints = append(append(r.Hints, h.putBack(n)), h.Finder().Went(n, "check")...)
 			out = append(out, r)
 		}
 		if _, err := h.nearest(); err != nil {
@@ -77,6 +79,7 @@ func (h *Home) each(names []string, atOnce int, look func(name string) *Report) 
 			out = append(out, r)
 		}
 		for _, l := range loose {
+			said[l.Folder] = true
 			r := &Report{Name: cmp.Or(l.Name, filepath.Base(l.Folder)), Folder: l.Folder, Checked: h.Now()}
 			if l.Err != nil {
 				r.Blind = true
@@ -97,6 +100,9 @@ func (h *Home) each(names []string, atOnce int, look func(name string) *Report) 
 		places <- true
 		done.Go(func() {
 			found[i] = look(n)
+			if s := found[i].Source; s != nil && s.project && !said[resolved(s.Folder)] && !h.listed(n) { // not written down with the rest: the list is no part of the source
+				found[i].note("it is not on the list of this computer, so a check from another folder does not see it. To put it there: cd %s && keep declare --here", ShellWord(filepath.Dir(s.Folder)))
+			}
 			<-places
 		})
 	}
@@ -110,10 +116,10 @@ func (h *Home) check(name string, full bool) *Report {
 	if err != nil {
 		r.blind(err)
 		if errors.Is(err, errGone) {
-			r.Hints = append(r.Hints, h.written(r.Name)...)
+			r.Hints = append(append(r.Hints, h.written(r.Name)...), h.Finder().Went(name, "check")...)
 		}
 		if errors.As(err, new(ErrUndeclared)) {
-			r.Hints = append(r.Hints, h.OffList(name)...)
+			r.Hints = append(append(r.Hints, h.OffList(name)...), h.Finder().Went(name, "check")...)
 		}
 		return r
 	}
@@ -124,9 +130,11 @@ func (h *Home) check(name string, full bool) *Report {
 		r.add(Unreadable, "its arrivals cannot be read")
 		return r
 	}
+	strays, broken := 0, map[int]bool{}
 	for _, p := range bad {
+		broken[p.arrival] = true
 		if p.arrival == 0 {
-			r.add(Foreign, "%s", p.text)
+			strays++
 		} else if s.voided(p.arrival) {
 			r.note("arrival %d is void, and %s", p.arrival, p.text)
 		} else {
@@ -135,6 +143,10 @@ func (h *Home) check(name string, full bool) *Report {
 				r.Hints = append(r.Hints, h)
 			}
 		}
+	}
+	if strays > 0 {
+		r.foreign("something in arrivals/ was not put there by keep", strays)
+		r.Hints = append(r.Hints, "in "+s.arrivalsDir()+" belong only folders that are called by a number, as keep makes them. One may be an arrival that was renamed: then give it its number again. Move the rest out of it")
 	}
 	r.Arrivals = len(all)
 	for _, a := range all {
@@ -146,7 +158,7 @@ func (h *Home) check(name string, full bool) *Report {
 			r.Blind = true
 		}
 	}
-	h.checkFiles(s, r, all, full)
+	h.checkFiles(s, r, all, broken, full)
 	if r.Cloud > 0 && !slices.ContainsFunc(all, (*arrival).whole) {
 		r.Blind = true
 		r.add(Unreadable, "%d of its arrivals are only in the cloud, and this program cannot read them; nothing says that they are lost", r.Cloud)
@@ -169,10 +181,19 @@ func (h *Home) check(name string, full bool) *Report {
 	return r
 }
 
+// foreign says that something is where only keep puts anything. How many is said from the second on, or it would come in unseen
+// behind the first.
+func (r *Report) foreign(text string, n int) {
+	if n > 1 {
+		text = fmt.Sprintf("%s: %d", text, n)
+	}
+	r.add(Foreign, "%s", text).Count = n
+}
+
 func oneLine(err error) string { return strings.Join(strings.Fields(err.Error()), " ") }
 
 // checkFiles compares the disk with the records: missing, changed and extra files, missing arrivals, plain text in git.
-func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
+func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, broken map[int]bool, full bool) {
 	lost, void := s.missing(all)
 	for _, n := range lost {
 		r.add(Lost, "arrival %d is missing", n).Arrival = n
@@ -189,6 +210,7 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 	looked := append(all[:len(all):len(all)], s.clouded...)
 	rest := h.rest(s, r, looked, full)
 	var forgot error
+	told := false
 	for _, a := range looked {
 		// Known names are asked for one by one, because some disks give a name back in another spelling.
 		missing, changed, there := 0, 0, 0
@@ -288,6 +310,10 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 			if c.n > 0 {
 				p := r.add(c.code, "arrival %d: files %s: %d", a.Arrival, c.text, c.n)
 				p.Arrival, p.Count = a.Arrival, c.n
+				if c.code == Foreign && !told && missing+changed == 0 && !broken[a.Arrival] { // else it may be an original // once, for they often come together
+					told = true
+					r.Hints = append(r.Hints, fmt.Sprintf("in %s belong only record.json, SHA256SUMS and the files that SHA256SUMS lists: move the rest out of it", a.dir))
+				}
 			}
 		}
 	}
@@ -360,15 +386,15 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 		}
 	}
 	if left, err := os.ReadDir(s.Folder); err == nil {
+		var strays []string
 		for _, e := range left {
-			if litter(e.Name()) || s.belongs(e.Name()) {
-				continue
+			if !litter(e.Name()) && !s.belongs(e.Name()) {
+				strays = append(strays, e.Name())
 			}
-			r.add(Foreign, "something in its folder was not put there by keep")
-			if s.project {
-				r.Hints = append(r.Hints, fmt.Sprintf("not put there by keep: %s. When two computers changed config.yaml at once, a second copy of it is left: put what it says into config.yaml, then delete the copy", filepath.Join(s.Folder, e.Name())))
-			}
-			break
+		}
+		if len(strays) > 0 {
+			r.foreign("something in its folder was not put there by keep", len(strays))
+			r.Hints = append(r.Hints, s.whereTo(strays)...)
 		}
 	}
 	if n, err := s.inPlainGit(places); err != nil {
@@ -402,6 +428,26 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 		r.add(PlainInGit, "git would hold its large files in plain text")
 		r.Hints = append(r.Hints, s.largeOutOfGit())
 	}
+}
+
+// whereTo says what to do with what keep did not put into the folder of a source.
+func (s *Source) whereTo(strays []string) (out []string) {
+	if !s.project { // the names may be somebody's
+		return []string{fmt.Sprintf("in %s keep has only %s, arrivals, .last, .lock and .incoming: move the rest out of it, or hand it over with keep put if it is to be kept", s.Folder, sourceFile)}
+	}
+	copies := func(name string) bool {
+		return strings.Contains(name, "config") && (strings.Contains(name, ".yaml") || strings.Contains(name, ".yml"))
+	}
+	for _, n := range strays[:min(len(strays), 3)] {
+		text := "not put there by keep: " + filepath.Join(s.Folder, n) + ". "
+		if copies(n) {
+			text += "Most likely a second copy of config.yaml, left by an editor or by two computers that changed it at once: put what it says into config.yaml, then delete the copy"
+		} else {
+			text += "Move it out of .keep, for example into the folder around it: git does not get it here. A note on this .keep can stand in its README.md, which keep does not write again and git has"
+		}
+		out = append(out, text)
+	}
+	return out
 }
 
 // listAgain gives the line that writes a list of files again that is gone, as after git clean, or "". The hash in the record

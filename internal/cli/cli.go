@@ -21,7 +21,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.9.0"
+var version = "0.10.0"
 
 const (
 	exitOK = iota
@@ -36,7 +36,7 @@ type cli struct {
 	Put     putCmd     `cmd:"" help:"Store what came in, whole or not at all. Also to say that you looked and there was nothing."`
 	Add     addCmd     `cmd:"" help:"Store files, standard input or what a command printed into the folder of a task, and print the line to cite each by: keep add PROJECT:TASK FILE..., PROJECT:TASK - < FILE, PROJECT:TASK -- COMMAND ARGS.... A command that failed is stored too: exit 3."`
 	Latest  latestCmd  `cmd:"" help:"Give back what is kept: every row or file once, in its newest version, rows in order of time. With only a SOURCE, list what there is."`
-	Ls      lsCmd      `cmd:"" aliases:"list" help:"List the sources: last look, newest item, size, number of problems, and when that was checked. Quick; what changed since is checked now."`
+	Ls      lsCmd      `cmd:"" aliases:"list" help:"List the sources: last look (when the source was read, not when that was stored), newest item, size, number of problems, and when that was checked. Quick; what changed since is checked now."`
 	Check   checkCmd   `cmd:"" help:"Look for holes, silence, and lost or changed files. Exits 1 when there is one, 4 when a source could not be looked at; one line each. With --refs-in: say whether every citation in a text holds."`
 	Diff    diffCmd    `cmd:"" help:"Say what differs between two references, or between the newest version of a name and the one before it. Exits 0 when the same, 1 when different, 4 when it could not be compared."`
 
@@ -166,7 +166,7 @@ type putCmd struct {
 	Saw     string   `type:"path" placeholder:"LIST" help:"A file, or - for standard input, with the name of everything that is at the source now, one a line; also what is neither new nor due. Files: the path as latest lists it. Rows: OBJECT#ID. latest --gone then tells what is gone."`
 	Of      []string `sep:"none" placeholder:"PART" help:"The list has this part, and all of it: an object, a folder, or raw__* for the names that begin with raw__; repeat for each. Each is then compared by itself. Add --partial when these are not all parts of the source."`
 	Name    string   `help:"What the one file is to be called, or the content of standard input, when PATH is - (default for that: a name made from its address, or from the time). Rows: OBJECT.jsonl."`
-	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as one for each piece of research. Inside a project that has a .keep it can be left out when the branch or the current folder names one task. PROJECT:TASK is a task of another project."`
+	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as one for each piece of research; . is none. PROJECT:TASK is a task of a project, from any folder; then SOURCE can be left out."`
 	Note    []string `sep:"none" placeholder:"KEY=VALUE" help:"Something worth knowing about this arrival that nobody can find out later, such as from=https://example.org/page; repeat for more. What may be a login is taken out of an address."`
 	List    string   `type:"path" placeholder:"LIST" help:"files: more files, each with its own address. A file, or - for standard input; on each line a PATH, a tab and the address, or KEY=VALUE, with a tab before each."`
 	By      string   `env:"KEEP_BY" help:"Who hands this over (default: $KEEP_BY)."`
@@ -234,7 +234,7 @@ func (c *putCmd) store(g *cli, here *store.Here, place store.Goes, saw, list []b
 	noTask := g.noTask(r, place, c.DryRun)
 	it, arrival := fmt.Sprintf("arrival %d", r.Arrival), any(r.Arrival)
 	if c.DryRun { // nothing that could be cited: it is not there. The names are for whoever asks for lines
-		if c.Refs && !c.JSON {
+		if c.Refs {
 			names := []string{}
 			for _, m := range r.Set {
 				names = append(names, m.Path)
@@ -602,7 +602,7 @@ func (c *latestCmd) gone(g *cli) error {
 
 type lsCmd struct {
 	Sources  []string `arg:"" optional:"" name:"source" help:"Default: every declared source."`
-	JSON     bool     `name:"json" help:"One JSON object per source and line, the same as check --json. docs/format.md lists its fields."`
+	JSON     bool     `name:"json" help:"One JSON object per source and line, the same as check --json, and no array: jq -s makes one. docs/format.md lists its fields."`
 	Arrivals bool     `help:"Instead: one line for each arrival of the one SOURCE, oldest first: when, by whom, how much came, and what is marked or void."`
 }
 
@@ -660,10 +660,10 @@ func (c *lsCmd) Run(g *cli) error {
 
 type checkCmd struct {
 	Sources []string `arg:"" optional:"" name:"source" help:"Default: every declared source."`
-	RefsIn  []string `type:"path" placeholder:"FILE" help:"Instead: open every reference in this text and say which ones do not hold. Also a folder (every text in it that cites something), or - for standard input. More texts can follow: --refs-in reports/*.md"`
+	RefsIn  []string `type:"path" placeholder:"FILE" help:"Instead: open every reference in this text and say which ones do not hold. Also a folder (every text in it that cites something), or - for standard input. More texts can follow: --refs-in reports/*.md. Exits 0 when all hold, 1 when one does not or there is none, 4 when one cannot be looked up now; a script goes by that, or by --json, for each line begins with the name of the text."`
 	Citing  *string  `placeholder:"REFERENCE" help:"With --refs-in FOLDER: only list where this original is cited, file, line and text, to correct every place. 'keep:SOURCE/NAME sha256:HASH' for those bytes, 'keep:SOURCE/NAME' for every version, and for all rows of an object. Exits 1 when it is not found. What repeats it without citing it is not seen."`
 	Full    bool     `help:"Read every byte. Otherwise a file of 64 MB or more that was read within 30 days passes by its size and time. A TB on a USB disk takes about 20 minutes. Do this on a copy."`
-	JSON    bool     `name:"json" help:"One JSON object per source and line, also for a source without a problem; with --refs-in, one per text. docs/format.md lists the fields and the code of each kind of problem."`
+	JSON    bool     `name:"json" help:"One JSON object per source and line, also for a source without a problem; with --refs-in, one per text. No array: jq -s makes one. docs/format.md lists the fields and the code of each kind of problem."`
 }
 
 func (c *checkCmd) Run(g *cli) error {
@@ -685,6 +685,9 @@ func (c *checkCmd) Run(g *cli) error {
 	if c.JSON {
 		return g.reports(rs)
 	}
+	if len(c.Sources) == 0 {
+		defer g.notHere(rs)
+	}
 	for _, r := range rs {
 		for _, p := range r.Problems {
 			fmt.Fprintln(g.out, problemLine(r, p))
@@ -701,6 +704,23 @@ func (c *checkCmd) Run(g *cli) error {
 		}
 	}
 	return nil
+}
+
+// notHere says to whoever stands in a project that is fine that the problems are of other sources: check looks at all of them.
+func (g *cli) notHere(rs []*store.Report) {
+	here := g.home.HereIs()
+	fine := false
+	for _, r := range rs {
+		if r.Name == here {
+			if len(r.Problems) > 0 {
+				return
+			}
+			fine = true
+		}
+	}
+	if fine && g.code != exitOK {
+		fmt.Fprintf(g.err, "note: %s, the project here, has no problem; those above are of other sources. This one alone: keep check %s\n", here, here)
+	}
 }
 
 // json writes one object on one line.
@@ -788,7 +808,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	g := &cli{out: stdout, err: stderr, args: args}
 	exited, code := false, 0
 	p, err := kong.New(g, kong.Name("keep"),
-		kong.Description("One door for data that comes in: stores it as it came, recognises what it has, says what is missing.\n\nIt does not fetch, read, change or delete anything. Exit codes: 0 fine, 1 refused, a problem found or a difference (diff), 2 not understood, 3 stored but marked, 4 could not be done or looked up at all (no such source or object; the list, a declaration, a folder or a disk that cannot be read).\n\nSet both KEEP_ROOT (the folder for what is kept) and KEEP_SOURCES (the file that lists the sources) to try it without touching the real ones."),
+		kong.Description("One door for data that comes in: stores it as it came, recognises what it has, says what is missing.\n\nA project can carry its originals: its folder .keep is a source that goes where the project goes. keep declare NAME --here makes it, keep add PROJECT:TASK FILE (or keep put --under PROJECT:TASK FILE) stores into it from any folder, keep latest PROJECT TASK/ lists what is there. was: in its config.yaml is the name that a folder of it had before; citations by that name still open.\n\nIt does not fetch, read, change or delete anything. Exit codes: 0 fine, 1 refused, a problem found or a difference (diff), 2 not understood, 3 stored but marked, 4 could not be done or looked up at all (no such source or object; the list, a declaration, a folder or a disk that cannot be read).\n\nSet both KEEP_ROOT (the folder for what is kept) and KEEP_SOURCES (the file that lists the sources) to try it without touching the real ones."),
 		kong.Writers(stdout, stderr), kong.Vars{"version": version}, kong.Exit(func(c int) { exited, code = true, c }))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -847,7 +867,10 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 			if g.asked != "" {
 				path = g.asked
 			}
-			if source, name := g.home.Finder().Where(path); source != "" && !strings.HasPrefix(c, "ls") && !strings.HasPrefix(c, "list") {
+			went := g.home.Finder().Went(none.Name, strings.Replace(strings.Fields(c)[0], "diff", "latest", 1)) // diff needs a name
+			if g.asked == "" && len(went) > 0 {                                                                 // a folder of that name somewhere else is not what was meant
+				text += ". " + strings.Join(went, ". ")
+			} else if source, name := g.home.Finder().Where(path); source != "" && !strings.HasPrefix(c, "ls") && !strings.HasPrefix(c, "list") {
 				if strings.HasPrefix(c, "check") {
 					text += ". That is written: keep:" + source + "/" + name
 				} else {
@@ -857,6 +880,8 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 				if text += ". That has moved: keep " + strings.Fields(c)[0] + " " + project; name != "" {
 					text += " " + store.ShellWord(name)
 				}
+			} else if len(went) > 0 {
+				text += ". " + strings.Join(went, ". ")
 			}
 			for _, l := range g.home.OffList(none.Name) {
 				text += ".\n" + l // each ends with a command

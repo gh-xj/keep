@@ -573,7 +573,20 @@ func (h *Home) OffList(name string) (out []string) {
 			out = append(out, fmt.Sprintf("there is a project of that name in %s, which is not on the list. To put it there: cd %s && keep declare --here", l.Folder, ShellWord(filepath.Dir(l.Folder))))
 		}
 	}
+	if len(out) == 0 && slices.Contains(h.unlisted(), name) {
+		out = append(out, "it was on the list, and is not any more; "+h.putBack(name))
+	}
 	return out
+}
+
+// putBack gives what puts a source on the list again that is still there below the root, itself or as a link.
+func (h *Home) putBack(name string) string {
+	folder := resolved(filepath.Join(h.Root, name))
+	if isProject(folder) {
+		return "to put it there: cd " + ShellWord(filepath.Dir(folder)) + " && keep declare --here"
+	}
+	line, _ := yaml.Marshal(map[string]string{name: folder})
+	return fmt.Sprintf("to put it back, add this line to %s: %s", h.List, strings.TrimSpace(string(line)))
 }
 
 const tooCommon = 64 // bytes; as few as that are alike by chance
@@ -838,9 +851,10 @@ func (h *Home) unreadFor(s *Source, now map[string]bool) (late int, err error) {
 	return late, os.WriteFile(file, []byte(out.String()), 0o600)
 }
 
-// tooLarge gives the folder outside of the project in which a file is built that is too large for it, or "".
-func (s *Source) tooLarge(from string, r *Record) (string, error) {
-	if !s.project || s.Large == nil || r.dry {
+// tooLarge gives the folder outside of the project in which a file is built that is too large for it, or "". A dry run gives
+// the same refusals, and builds it where it builds everything.
+func (s *Source) tooLarge(from string, r *Record, all []*arrival) (string, error) {
+	if !s.project || s.Large == nil {
 		return "", nil
 	}
 	over, _ := parseSize(s.Large.Over)
@@ -851,28 +865,122 @@ func (s *Source) tooLarge(from string, r *Record) (string, error) {
 	if s.Large.At == elsewhere {
 		return "", fmt.Errorf("%s is larger than %s, and nothing says where such files go on this computer: at in %s, or large in %s", filepath.Base(from), s.Large.Over, s.yaml(), "the list of sources")
 	}
+	if r.outside != "" {
+		return r.outside, nil
+	}
 	if _, err := os.Stat(s.Large.At); err != nil { // never made here: an empty mount point looks the same
 		return "", fmt.Errorf("%s is larger than %s and goes to %s, which is not there: attach the disk, or make that folder once", filepath.Base(from), s.Large.Over, s.Large.At)
 	}
-	owner := filepath.Join(s.Large.At, "source") // two projects in one folder would mix
-	if err := writeNew(owner, []byte(s.Name+"\n"), 0o600); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := s.alone(r, all); err != nil || r.dry {
 		return "", err
 	}
-	if b, err := os.ReadFile(owner); err != nil || strings.TrimSpace(string(b)) != s.Name {
-		return "", fmt.Errorf("%s belongs to the source %s; give %s a folder of its own in %s", s.Large.At, strings.TrimSpace(string(b)), s.Name, s.yaml())
-	}
 	stage := s.outStage(r)
-	if r.outside == "" {
-		if err := os.RemoveAll(stage); err != nil { // left by a put that was killed
-			return "", err
-		}
-		r.outside = stage
+	if err := os.RemoveAll(stage); err != nil { // left by a put that was killed
+		return "", err
 	}
+	r.outside = stage
 	return stage, nil
 }
 
+// alone refuses a folder for large files that something else uses too. Numbers are counted in each project by itself, so
+// two in one folder would come to the same one. The name in the file source does not tell all: two projects can have one
+// name, on two computers or one after the other.
+func (s *Source) alone(r *Record, all []*arrival) error {
+	at := s.Large.At
+	own := "give " + s.Name + " a folder of its own: at, under large:, in " + s.yaml()
+	for _, f := range []string{projectFile, sourceFile} {
+		if _, err := os.Stat(filepath.Join(at, f)); !notThere(err) {
+			return fmt.Errorf("%s is where a source keeps its own arrivals, not a place for large files; %s", at, own)
+		}
+	}
+	owner := filepath.Join(at, "source")
+	b, err := os.ReadFile(owner)
+	free := notThere(err)
+	if err != nil && !free {
+		return err
+	}
+	if its := strings.TrimSpace(string(b)); err == nil && its == "" {
+		return fmt.Errorf("%s is empty, so nobody can say whose large files these are: another put is just writing it, or was killed. Run this again; if it stays empty and the files are those of %s, write that name into it", owner, s.Name)
+	} else if err == nil && its != s.Name {
+		return fmt.Errorf("%s belongs to the source %s; %s", at, its, own)
+	}
+	there, err := os.ReadDir(filepath.Join(at, "arrivals"))
+	if err != nil && !notThere(err) {
+		return err
+	}
+	known := map[int]bool{}
+	for _, a := range slices.Concat(all, s.clouded) {
+		known[a.Arrival] = true
+	}
+	for place := range s.outside {
+		n, _ := strconv.Atoi(strings.SplitN(place, "/", 2)[0])
+		known[n] = true
+	}
+	r.killed = s.leftBy(r)
+	mine, taken, strange := false, false, 0
+	for _, e := range there {
+		n, err := strconv.Atoi(e.Name())
+		switch {
+		case err != nil || r.killed && n == r.Arrival:
+		case n == r.Arrival:
+			taken = true
+		case known[n] || s.coming[n] || s.voided(n):
+			mine = true
+		default:
+			strange = n
+		}
+	}
+	if taken {
+		do := "leave them there, and " + own
+		if mine { // its other large files are there, and are looked for there
+			do = "find out whose they are, and move " + filepath.Join(at, "arrivals", number(r.Arrival)) + " to where it is kept"
+		}
+		return fmt.Errorf("%s has large files of an arrival %d already, and %s has no record of it. They are of another project of that name, or of a put that was killed, or the record was lost: %s", at, r.Arrival, s.Name, do)
+	}
+	if strange > 0 && !mine {
+		return fmt.Errorf("%s has large files of an arrival %d, and %s knows none of those that are there: they are of another project of that name, or not all of this one is synced yet. Then wait; if not, %s", at, strange, s.Name, own)
+	}
+	if !free || r.dry {
+		return nil
+	}
+	if err := writeNew(owner, []byte(s.Name+"\n"), 0o600); errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%s was taken by another put just now. If that was one of this project, run this again; if not, %s", at, own)
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+// proof is a file beside the large files of an arrival that is not in place yet: which project puts them there, and after which
+// arrival. It is on the same disk as they are, and is there until the arrival is, whatever else happens to this computer.
+func (s *Source) proof(r *Record) string {
+	return filepath.Join(s.Large.At, ".incoming", number(r.Arrival)+".of")
+}
+
+// leftBy says that a put of this project left the large files of this number, and no arrival speaks of them. The folder
+// may have moved since; but where the one that is named has such an arrival, they are of that one.
+func (s *Source) leftBy(r *Record) bool {
+	b, err := os.ReadFile(s.proof(r))
+	previous, folder, ok := strings.Cut(strings.TrimSuffix(string(b), "\n"), "\n")
+	if err != nil || !ok || previous != r.Previous {
+		return false
+	}
+	_, err = os.Lstat(filepath.Join(folder, "arrivals", number(r.Arrival)))
+	return notThere(err)
+}
+
+func (s *Source) prove(r *Record) error {
+	tmp := s.proof(r) + "-new"
+	_ = os.Remove(tmp)
+	if err := writeNew(tmp, []byte(r.Previous+"\n"+resolved(s.Folder)+"\n"), 0o600); err != nil {
+		return err
+	}
+	return errors.Join(os.Rename(tmp, s.proof(r)), syncDir(filepath.Dir(tmp)))
+}
+
+// outStage has the project in its name, so that no other one clears it away.
 func (s *Source) outStage(r *Record) string {
-	return filepath.Join(s.Large.At, ".incoming", number(r.Arrival))
+	return filepath.Join(s.Large.At, ".incoming", number(r.Arrival)+"-"+hash([]byte(s.id + resolved(s.Folder)))[:12])
 }
 
 // moveOut puts the large files in place, before the arrival that speaks of them.
@@ -884,7 +992,7 @@ func (s *Source) moveOut(r *Record) error {
 	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
 		return err
 	}
-	if _, err := os.Lstat(to); err == nil { // of a put that was killed right after this; nothing speaks of it
+	if _, err := os.Lstat(to); err == nil && r.killed { // that put got as far as this; nothing speaks of it
 		if err := os.Rename(to, filepath.Join(s.Large.At, fmt.Sprintf("left-%s-%d", number(r.Arrival), time.Now().UnixNano()))); err != nil {
 			return err
 		}
@@ -897,10 +1005,22 @@ func (s *Source) moveOut(r *Record) error {
 	}); err != nil {
 		return err
 	}
-	return errors.Join(os.Rename(r.outside, to), syncDir(filepath.Dir(to)))
+	if err := s.prove(r); err != nil {
+		return err
+	}
+	if err := os.Rename(r.outside, to); err != nil { // also when another project was quicker: nothing is replaced
+		return err
+	}
+	r.moved = to
+	return syncDir(filepath.Dir(to))
 }
 
 func (s *Source) clearOut(r *Record) {
+	if r.moved != "" { // and the arrival that speaks of them did not get into place
+		if os.Rename(r.moved, r.outside) == nil {
+			_ = os.Remove(s.proof(r))
+		}
+	}
 	if r.outside != "" {
 		_ = os.RemoveAll(r.outside)
 	}

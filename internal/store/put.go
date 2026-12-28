@@ -559,6 +559,10 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)
 	}
+	if r.moved != "" {
+		_ = os.Remove(s.proof(r))
+		r.moved = ""
+	}
 	if s.project {
 		r.ToCommit = s.toCommit(r.Arrival)
 	}
@@ -717,7 +721,7 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
 			return Member{}, false, err
 		}
-		outside, err := s.tooLarge(i.from, r)
+		outside, err := s.tooLarge(i.from, r, all)
 		if err != nil {
 			return Member{}, false, err
 		}

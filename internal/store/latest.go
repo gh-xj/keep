@@ -168,6 +168,13 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 		object, folder = "", object
 	}
 	s, err := h.Open(name)
+	if errors.Is(err, errGone) {
+		where := h.Finder().there(name, o.Object)
+		if where == "" {
+			where = strings.Join(h.Finder().Went(name, "latest"), ". ")
+		}
+		return l, ErrUnreached{fmt.Errorf("%s: %w. What to do: keep check %s%s", name, errGone, name, after(where))}
+	}
 	if err != nil {
 		return l, err
 	}
@@ -339,14 +346,30 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			if object != "" && o != object || !strings.HasPrefix(o, folder) {
 				continue
 			}
-			found = true
-			e := Entry{Name: o}
+			e, touched, gone := Entry{Name: o}, 0, false
 			for _, a := range all {
-				if a.sums[rowsPath(o)] != "" && !a.void {
+				has, seen := a.sums[rowsPath(o)] != "", a.sums[seenPath(o)] != ""
+				if a.void {
+					gone = gone || has
+					continue
+				}
+				if has || seen {
+					touched = a.Arrival
+				}
+				// What was only seen again brings it too, when the arrival that had it first is void.
+				if has || seen && gone {
+					gone = false
 					e.Arrival, e.Taken, e.TakenFrom, e.By, e.Notes = a.Arrival, a.Taken.In(s.Loc), a.dated(), a.By, a.Notes
 				}
 			}
-			if e.Arrival <= since {
+			if e.Arrival == 0 { // all of it is void
+				continue
+			}
+			found = true
+			if touched <= since {
+				continue
+			}
+			if since > 0 && e.Arrival <= since && list {
 				continue
 			}
 			l.date(e.TakenFrom, e.Taken)
@@ -360,13 +383,13 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			}
 			rows, left := currentRows(past)
 			if since > 0 {
-				before := map[string]bool{}
-				for _, a := range all {
-					if b, err := a.readKept(rowsPath(o)); a.Arrival <= since && err == nil {
-						for _, x := range bytes.Split(b, []byte{'\n'}) {
-							before[string(x)] = true
-						}
-					}
+				then, err := s.allOf(slices.DeleteFunc(slices.Clone(all), func(a *arrival) bool { return a.Arrival > since }), o)
+				if err != nil {
+					return l, err
+				}
+				before := map[string]bool{} // what was current then: an older version may be so again
+				for was, _ := currentRows(then); len(was) > 0; was = was[1:] {
+					before[string(was[0].line)] = true
 				}
 				rows = slices.DeleteFunc(rows, func(r row) bool { return before[string(r.line)] })
 			}
@@ -392,9 +415,27 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q: a command for it failed (%s). What it printed: keep latest %s '%s'", s.Name, o.Object, how, s.Name, strings.ReplaceAll(k.Path, "'", `'\''`))}
 			}
 		}
-		return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is%s%s", s.Name, o.Object, s.Name, s.alike(all, o.Object), after(joined(moved.there(s.Name, o.Object), l.Warning)))}
+		return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is%s%s%s", s.Name, o.Object, s.Name, s.alike(all, o.Object), s.onlyVoid(all, o.Object), after(joined(moved.there(s.Name, o.Object), l.Warning)))}
 	}
 	return l, nil
+}
+
+// onlyVoid says that what was asked for is there, in an arrival that somebody made void, or gives "".
+func (s *Source) onlyVoid(all []*arrival, asked string) string {
+	for _, a := range slices.Backward(all) {
+		has := s.Kind == Rows && a.sums[rowsPath(asked)] != "" || slices.ContainsFunc(a.Set, func(m Member) bool {
+			return m.Path == asked || strings.HasSuffix(asked, "/") && strings.HasPrefix(m.Path, asked)
+		})
+		if !a.void || !has {
+			continue
+		}
+		for _, v := range s.Void {
+			if v.Arrival == a.Arrival {
+				return fmt.Sprintf("; arrival %d has it, which %s calls void: %s", a.Arrival, filepath.Base(s.yaml()), v.Why)
+			}
+		}
+	}
+	return ""
 }
 
 // after puts a note behind an error.
@@ -502,7 +543,7 @@ func (s *Source) alike(all []*arrival, asked string) string {
 	if name = last(name); name == "" {
 		return ""
 	}
-	paths := objects(all)
+	paths := objects(slices.DeleteFunc(slices.Clone(all), func(a *arrival) bool { return a.void }))
 	if s.Kind == Files {
 		seen := map[string]bool{}
 		for p := range s.current(all) {

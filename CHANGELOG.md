@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.10.0 — 2026-12-28
+
+- A folder for large files (`large: at`) that another project uses is refused also when that project has the same name, on another
+  computer or declared earlier on this one, and when it is the `.keep` or folder of a source. Before, the arrival with the same
+  number was moved aside to `left-...`, and the other project had lost its files; or both were mixed. Nothing was deleted: what
+  lies in `left-NUMBER-...` below `at` may be of such a project.
+- After a put that was killed, its large files are known by a file beside them, `.incoming/NUMBER.of` below `at`, and are moved aside by the next.
+  Left by an earlier version, they are refused, with what to move where.
+- `put --dry-run` refuses what `put` would refuse about a folder for large files: not there, or not of this project.
+- `put --dry-run --refs --json` says on standard error what each file would be called, as without `--json`; before, nothing did.
+- `check` without a name, run inside a project that has no problem, says so when it fails for other sources, and names
+  `keep check PROJECT`. It is a line on standard error, not there with `--json`. What is checked and the exit code are as before.
+- `check` inside a project that is not on the list notes that from another folder nobody sees it, with the command that puts it there.
+  A source that dropped off the list, but whose folder or link is still under the root, is named with that command, or
+  the line for `sources.yaml`, by `check`, `ls`, `latest` and `diff` too, not only by a `check` of everything.
+- `check`, `ls` and `latest` of a source of which a folder moved into a project (`was:`) say where it went, also when its folder is
+  gone and its line is not. Before, only `latest` and `diff` of a file in it did.
+- What `keep` did not put into the folder of a source: each is told what to do with it. Only a second copy of `config.yaml` is
+  called one; other things are to be moved out, and notes on a `.keep` can stand in its `README.md`. From the second on
+  the problem has their number, so a new one is not hidden behind an old one.
+- `latest` gives the rows of a chat again whose first arrival is void when they were handed over again since. It gave
+  nothing for that chat, exit 0, in the list and with `--to` too, although `latest SOURCE 'OBJECT#ID'` had the row. A chat of which all
+  is void is not there now, exit 4, instead of empty.
+- `latest --since` gives a row again that went back to an older version since. It gave nothing, exit 0.
+- `latest` says when what was asked for is only in an arrival that is void, which one and why, and no longer just "holds nothing".
+- `put` and `add` by the name of a source that is off the list and has moved into a project say so; before, they proposed to declare
+  that source anew.
+- When the `config.yaml` of a project is lost and its records have only the text of a source that was moved in, `check` says to take
+  it from git or a copy, and no longer offers that other text.
+- `--help` says what the `.keep` of a project is, how to store into it, and what `was:` in its `config.yaml` means.
+- `put --help` no longer says that `--under` can be left out where a branch or folder names a task: that is refused, and was.
+- `docs/format.md` says how to move old arrivals into a project by hand, step by step. The skill says what `was:` means, what to do
+  after such a move, how to declare a source of rows, and how to see what is not in git yet.
+
 ## 0.9.0 — 2026-12-28
 
 - `check --citing` takes everything that stands together under a label for its citations: up to an empty line (unless

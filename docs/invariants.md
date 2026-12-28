@@ -237,7 +237,7 @@ arrivals with short numbers beside long ones; a conflicted copy of the rules; `.
 
 **INV-35  Every `.keep` is found, or reported.** Below `look-in`, a `.keep` that is not on the list, one
 that was moved, and a folder that nobody can look into are each a problem of `check` and of `ls`. A
-listed source that is not there is one too. The `.keep` that one stands in works without the list, and
+listed source that is not there is one too. The `.keep` that one stands in works without the list, which `check` notes, and
 only storing puts it there. Two of one name are refused. A `.keep` without its rules is reported, and
 from inside it nothing goes anywhere else.
 *Test:* a copy on a second computer, with an empty list: `check`, `latest`, `--dry-run` and a refusal,
@@ -264,6 +264,13 @@ and a record names no disk. A folder for large files that was deleted from a dis
 loss.
 *Test:* the disk taken away, renamed, damaged, and its folder deleted; a broken link; `large: none`; a file made to look as
 if it were in the cloud, with and without `--full`, and one that cannot be fetched.
+
+**INV-39  A folder for large files serves one project.** A put never replaces, moves aside or mixes in with the
+large files of another project, also one of the same name, on another computer or declared anew on this one; it is refused, and the dry
+run says so too. Only what a put of this project that was killed left under that number is moved aside, never deleted: a file `.incoming/NUMBER.of` beside it says whose it is until the arrival is in place.
+Not caught: two projects of one name that store the first large file at the same moment. Their numbers differ, so both stay whole.
+*Test:* another name; the same name on two computers and after the first left the list; the `.keep` of another
+project, its own, the folder of a source; a put killed after the large files were in place, also when the next one was refused or the state folder is gone; an empty `source`.
 
 ## Comparing
 
