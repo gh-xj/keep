@@ -21,7 +21,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.6.2"
+var version = "0.6.3"
 
 const (
 	exitOK = iota
@@ -211,6 +211,9 @@ func (c *putCmd) store(g *cli, here *store.Here, place store.Goes, saw, list []b
 			}
 		}
 		it, arrival, r.Refs = "dry run, nothing was stored", nil, nil
+	}
+	if c.DryRun && r.NoGit != "" {
+		fmt.Fprintf(g.err, "%s: note: %s\n", r.Source, r.NoGit)
 	}
 	if !c.DryRun {
 		g.unsaid(r)
@@ -782,6 +785,9 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 }
 
 func (g *cli) unsaid(r *store.Record) {
+	if r.NoGit != "" {
+		fmt.Fprintf(g.err, "%s: note: %s\n", r.Source, r.NoGit)
+	}
 	how := map[string]string{"from": "where it is from (--note from=ADDRESS)", "by": "who stored it (--by NAME, or KEEP_BY)"}
 	said := []string{}
 	for _, w := range r.Unsaid {

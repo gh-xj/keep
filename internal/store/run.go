@@ -494,7 +494,7 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 		}
 		places = append(places, filepath.Join(kept+scriptExt, filepath.Base(file)))
 	}
-	if n, err := inPlainGit(s.Folder, places); err != nil {
+	if n, err := s.inPlainGit(places); err != nil {
 		return "", fmt.Errorf("%w. Nothing was run", err)
 	} else if n > 0 {
 		return "", fmt.Errorf("git would hold the files in plain text. %s. Nothing was run", s.outOfGit())

@@ -8,7 +8,7 @@ description: Use when a conclusion rests on something from outside (a web page, 
 A conclusion is worth what it rests on. `keep` holds that, and gives a line that opens it
 again. It knows nothing of tasks, trackers or reports; the folder and the line are yours.
 
-Needs `keep --version` 0.6.2 or later. `keep ls` shows the sources.
+Needs `keep --version` 0.6.3 or later. `keep ls` shows the sources.
 
 ## Store it when you have it: `add`
 

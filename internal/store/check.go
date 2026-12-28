@@ -329,12 +329,15 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 			break
 		}
 	}
-	if n, err := inPlainGit(s.Folder, places); err != nil {
+	if n, err := s.inPlainGit(places); err != nil {
 		r.add(GitUnknown, "%s", err)
 	} else if n > 0 {
 		if r.add(PlainInGit, "git would hold its files in plain text"); s.project {
 			r.Hints = append(r.Hints, s.outOfGit())
 		}
+	}
+	if s.noGit != "" {
+		r.note("%s", s.noGit)
 	}
 	var far []string
 	if s.Outside() != "" {

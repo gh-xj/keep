@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.3 — 2026-12-28
+
+- **A project whose git repository is on another computer can be stored into.** Where `.git` is a file that names
+  a folder which is not on this computer (it came with a synced folder), git answers nothing, and `put`, `add`
+  and `check` refused every project. Now `keep` goes by the `.gitignore` it wrote into `.keep`, and says so.
+  That file has to be the very same, byte for byte; missing, changed or a link, nothing is stored. A repository
+  that is here and does not answer is refused as before.
+
 ## 0.6.2 — 2026-12-28
 
 - **`add` replaces `run`**, and also takes files and standard input: `keep add PROJECT:TASK FILE...`, `... -`,

@@ -75,6 +75,7 @@ type Source struct {
 	id      string          // of this computer, which tells two that have one number apart
 	apart   bool            // the list says large: none, and the rules say no large at all
 	outside map[string]bool // places, such as 000012/files/a.mov, whose bytes are where large says, filled by load
+	noGit   string          // git is not to be used here, and why that is no harm; filled by inPlainGit
 	coming  map[int]bool    // arrivals of other computers that are not here whole yet, filled by load and missing
 	at      time.Time       // now
 	stage   string          // where an arrival is built

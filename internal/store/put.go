@@ -486,11 +486,13 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	for p := range sums {
 		paths = append(paths, filepath.Join(target, filepath.FromSlash(p)))
 	}
-	if n, err := inPlainGit(s.Folder, paths); err != nil {
+	if n, err := s.inPlainGit(paths); err != nil {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)
 	} else if n > 0 {
 		return nil, fmt.Errorf("git would hold %d files in plain text. %s. %s", n, s.outOfGit(), nothingStored)
 	}
+
+	r.NoGit = s.noGit
 
 	var far []string // large files are in another folder, which can be in a repository of its own
 	for _, m := range r.Set {

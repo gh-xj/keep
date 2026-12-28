@@ -158,6 +158,10 @@ and `record.json` (command lines, notes, addresses, paths) stay out. Who has onl
 missing. A file of `files/` or a `record.json` that git would hold is refused and reported
 (`plain-in-git`); `keep declare --here` writes a lost or changed `.gitignore` again.
 `git clean -x` deletes the originals: back up the folder like any other.
+When `.git` is a file that names a folder which is not on this computer, as in a synced folder whose
+repository is on another one, git cannot be asked. Then that `.gitignore` answers: stored is only when it is
+byte for byte as `keep` writes it, with no other `.gitignore` in `arrivals/`, and a note says so. Commit on
+the computer that has the repository.
 
 **Too large for the project.** With `large`, a file above `over` is stored below `at`, as
 `<at>/arrivals/NUMBER/files/...`, and a link stands at its place in the project. Its member in

@@ -132,6 +132,7 @@ type Record struct {
 	TooLong bool        `json:"-"` // put: for longer than quiet there was only "nothing", so check rings
 	Unsaid  []string    `json:"-"` // from, by: what was kept by hand and does not say so
 	Days    []time.Time `json:"-"` // put --taken file: the oldest and the newest time that was taken
+	NoGit   string      `json:"-"` // put: git is not to be used here, and why it was stored all the same
 	Twice   []string    `json:"-"` // put: names under which the same bytes were handed over more than once
 	NoFrom  []string    `json:"-"` // files whose version before has a note from, and this one has none
 	Unread  string      `json:"-"` // put: where the first row without a readable id or time is, and what it lacks
