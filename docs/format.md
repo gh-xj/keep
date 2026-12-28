@@ -5,6 +5,7 @@ and only a person or an agent edits `source.yaml` and `config.yaml`.
 
 ```
 ~/.config/keep/sources.yaml            name: folder, one line per source; and look-in
+~/.config/keep/computer                one line for each machine: its number, an id, a hash of its hardware
 <folder>/source.yaml                   what the source declares; edited by hand
 <folder>/arrivals/000007/record.json   what this arrival was
 <folder>/arrivals/000007/SHA256SUMS    the files below, for `shasum -a 256 -c`
@@ -22,7 +23,6 @@ and only a person or an agent edits `source.yaml` and `config.yaml`.
 
 ~/.local/state/keep/read-<name>        when each large file was last read; can be thrown away
 ~/.local/state/keep/check-<name>       what the last check found, for `ls`; can be thrown away
-~/.local/state/keep/computer           the four digits of this computer, and an id
 ~/.local/state/keep/unread-<name>      since when each file of a project could not be read
 ~/.local/state/keep/incoming-<hex>/    where an arrival of a project is built
 ```
@@ -87,10 +87,20 @@ source outside of a project. The fields of `source.yaml` for files (`every`, `du
 `run` that stores puts it on the list, as `keep declare --here` does. A refusal and
 `--dry-run` write nothing. No two sources of one computer have one name.
 
+**git work trees.** `git worktree remove` deletes what git ignores, and git ignores the
+originals. So the `.keep` of a project is the one of its main checkout: in a linked work tree
+`put`, `run` and `declare` use that one. When the main checkout has no such `config.yaml`, or
+there is no main checkout (a bare repository), or git's files cannot say which it is, nothing
+is stored or declared. A submodule has its own.
+
+A folder `.keep` without `config.yaml` has not come here whole, or lost it. From inside, `put`
+and `run` refuse (exit 4), or what belongs to that project would go to another one; `check`
+reports it.
+
 **Where something goes.** A task is always said whole, `--under PROJECT:TASK` (or
 `PROJECT/TASK`), from any folder. Every project counts its own tasks, so a number alone
 (`W-0040`, `failed/W-0040`) with no source named is never stored: exit 2, and the answer
-has the lines to copy, the project of the current folder marked `(here)`. (Outside every project, `put FILE` says first that the source is missing, exit 4.) A source that is
+has the lines to copy, the project of the current folder marked `(here)`. A source that is
 named says whose it is: `keep put trips FILE --under W-0040`. With no number to say, the
 nearest `.keep` above the current folder, links followed, gives the source: `--under firms` is
 a folder of it, and `--under .` is no folder. With no `--under` at all, files are not put into
@@ -98,24 +108,31 @@ a project. Nothing is worked out from a branch, a path or what another project h
 folder is said, so that a wrong number shows.
 
 **was.** After a folder of a source has moved into a project (`was: [notes/trips]`),
-`keep put notes --under trips/TASK` stores into the project and says so. Old citations are
-opened by the `was` of a member in `record.json` (below).
+`keep put notes --under trips/TASK` stores into the project and says so. Anything else that
+would go below the old folder in `notes`, such as `--name trips/...` or another case of
+`trips`, is refused with the `--under` to say. An old citation is opened in the project by the
+`was` of a member in `record.json` (below), or by the `was` of `config.yaml` when the project
+has those bytes under the rest of the name.
 
 **Numbers per computer.** An arrival of a project has a number of ten digits: four for the
 computer, six for its own count. `4170000012` is the 12th of computer 4170. The digits are
-drawn at its first put into a project, none that the project has seen, and are kept in the
-state file `computer` with an id. When another computer turns out to have the same digits, this
+drawn at its first put into a project, none that the project has seen, and are kept in
+`computer` beside `sources.yaml`, one line for each machine, so that a copy of that folder on
+another machine draws its own. When another computer turns out to have the same digits, this
 one draws new ones; what it stored stays under the old. So two computers never write to one
 place, and a missing number of one still shows. `1000` is no computer: behind it stands what
 was moved into the project from another source, in the order it had there. `latest --since` is
 refused in a project: one number cannot say what is new of several.
 
-**Several computers.** Their arrivals are read in the order in which they were stored, those of
-one computer as it counted them. As everywhere, an arrival with `--taken` goes where its time
-puts it. Two clocks that differ can decide which version is current by as much as they differ.
+**Several computers.** Each arrival comes after all that had been seen when it was stored: the
+earlier ones of its own computer, and what its `after` names, with everything before that. Only
+where neither computer saw the other does the clock decide, then the number; there two clocks
+that differ can decide which version is current by as much as they differ. As everywhere, an
+arrival with `--taken` goes where its time puts it.
 What another computer stored may be here only in part. For 24 hours it is passed over: `check`
 says `not here whole yet: N arrivals of another computer`, and a citation that needs one
-cannot be checked now (exit 4). After that what is missing is lost, and `check` rings. What is
+cannot be checked now (exit 4). After that what is missing is lost, and `check` rings. What was moved in
+(1000) is lost at once. When no arrival is here whole, as after `git clone`, `check` exits 4. What is
 missing or damaged of another computer blocks nothing: `latest` and `diff` answer, and say that
 something newer may have been stored there. What this computer stored itself is lost at once,
 and then `latest` refuses. Bytes that only another computer has stored are stored again here.
@@ -136,7 +153,8 @@ says where it is, and the link is only a convenience. `check` notes a link that 
 `keep declare --here` makes the links again. The folder `at` has to be there: `keep` does not
 make it, because an empty mount point looks the same. It serves one project, named in
 `<at>/source`. While it is not there, or when nothing says where it is, `put` refuses such a
-file and stores nothing.
+file and stores nothing. A folder `at` that was deleted from a disk that is there is a loss,
+not "not read".
 
 ## Not read
 
@@ -206,12 +224,15 @@ line, which 0.5 knew, is an unknown field now: delete it.
 With `stays: here`, a `put` or `run` into any project is refused for a file that lies in this
 source's folder, and for one of 64 bytes or more with the same bytes as a file kept in it. With
 `stays: only-here` the same, and it is to go into no second copy either: `keep` makes none, and
-`ls --json` says it in `stays` for whatever does. When any source cannot be read, nothing goes
-into a project.
+`ls --json` says it in `stays` for whatever does. When any source outside
+of projects cannot be read, nothing goes into a project.
 
-**What this does not catch.** Whole files are compared. Rows of a rows source are not compared
-one by one, so some of its lines in a new file go through. Text that was changed on the way (by
-`jq`, or copied by hand) cannot be recognised, and neither can what was never stored there.
+The script of a `run` is asked like a file. For a rows source each line of what is handed over
+that is a whole row is compared too, with the rows kept there.
+
+**What this does not catch.** Whole files and whole lines are compared. Text that was changed on
+the way (by `jq`, or copied by hand) cannot be recognised, and neither can what was never stored
+there.
 
 ## record.json
 
@@ -228,7 +249,8 @@ in, says so), `folders` (files: the folders handed over, also empty ones),
 `doubts` (why it was marked: `code` and `count`),
 `set` (files: `path`, `modified`, `at`, `sha256`, `bytes`,
 `shrunk`), `sums` (hash of `SHA256SUMS`),
-`previous` (hash of the record before it). A member of `set` in a project can have `outside`
+`previous` (hash of the record before it), `after` (in a project: the number of the newest
+arrival of each other computer that was here whole). A member of `set` in a project can have `outside`
 (too large, see above) and `was`, the `SOURCE/NAME` it was cited by before it moved in: a
 citation of that name is opened here, also on a computer that never had that source.
 

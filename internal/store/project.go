@@ -372,7 +372,7 @@ func (s *Source) young(t time.Time) bool { return s.at.Sub(t) < underway }
 
 // halfHere says of an arrival of another computer that not all of it has come yet, and that it is too early to call it lost.
 func (s *Source) halfHere(a *arrival, bad bool) bool {
-	if !s.project || s.computer(a.Arrival) == s.own {
+	if c := s.computer(a.Arrival); !s.project || c == s.own || c == movedIn { // those were put here on one computer, at once
 		return false
 	}
 	out := map[string]bool{}

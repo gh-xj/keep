@@ -136,6 +136,9 @@ func (s *Source) gather(paths []string, named bool) (out []input, folders []stri
 	return out, folders, nil
 }
 
+// Copied is called when a file was read to its end, before it is looked at again; a test can change it there.
+var Copied = func(from string) {}
+
 // copyWhole copies a file that may be in use and gives its hash. A file that keeps changing is refused.
 func copyWhole(from, to string) (sum string, info fs.FileInfo, err error) {
 	for try := 0; try < 5; try++ {
@@ -165,6 +168,7 @@ func copyWhole(from, to string) (sum string, info fs.FileInfo, err error) {
 		if err = errors.Join(err, out.Sync(), out.Close()); err != nil {
 			return "", nil, err
 		}
+		Copied(from)
 		after, err := os.Stat(from)
 		if err != nil {
 			return "", nil, err

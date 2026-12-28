@@ -340,7 +340,7 @@ func (s *Source) missing(all []*arrival) (lost, void []int) {
 			case s.voided(n):
 				void = append(void, n)
 			case s.coming[n]:
-			case c != s.own && c != 0 && s.young(since):
+			case c != s.own && c != 0 && c != movedIn && s.young(since):
 				s.coming[n] = true
 			default:
 				lost = append(lost, n)

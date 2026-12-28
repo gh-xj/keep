@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.1 — 2026-12-28
+
+- **Originals of a project that are gone are lost, not on their way.** After `git clean -x`, or in a fresh
+  clone, `check` said "not here whole yet; the rest is ok" and exited 0 for a day. Now what this computer
+  stored, and what was moved in (numbers that begin with 1000), rings at once, and a project of which no
+  original is here exits 4. Only what another computer stored has 24 hours to arrive.
+- `--under life:model-y` and `--under life/model-y` go into the project `life` from anywhere. Before, only a
+  task number was understood behind the name, and other folders were stored where one stood.
+- The docs say where the number of a computer is kept, how linked git work trees are treated, and that rows
+  that must stay are compared line by line.
+
 ## 0.6.0 — 2026-12-28
 
 > **Before you upgrade:** hand over the files you only pointed at (`put --pointer`), while they are still
@@ -11,9 +22,10 @@
 - A project can carry its own source: `keep declare NAME --here --what ... --who ...` makes `.keep/`. Several
   computers may store at once, and git holds the rules and hashes. New in its `config.yaml`: `was`, `large`,
   `closed`. See [format.md](docs/format.md#a-projects-own-keep).
+- A project's `.keep` is the one of its main checkout: `git worktree remove` takes no originals with it.
 - A task is said whole, `--under ledger:W-0129`. A number alone is never stored: exit 2, with lines to copy.
 - `sources.yaml` takes `~`, relative paths, `look-in` and `{folder: ..., large: ...}`; `source.yaml` takes
-  `stays: here` or `only-here`.
+  `stays: here` or `only-here`: such files, and whole rows of such chats, go into no project.
 - What cannot be read now (disk away, only in the cloud) is "not read", neither good nor lost; in a project
   a problem after 31 days (`not-read`).
 - A record says its `format`, and one from a newer `keep` is not guessed at (`newer-format`). Marks are codes.

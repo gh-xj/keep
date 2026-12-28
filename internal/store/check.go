@@ -129,6 +129,11 @@ func (h *Home) check(name string, full bool) *Report {
 		}
 	}
 	h.checkFiles(s, r, all, full)
+	if r.Coming > 0 && !slices.ContainsFunc(all, (*arrival).whole) { // as after git clone, or git clean
+		r.Blind = true
+		r.add(Unreadable, "none of its originals is here, only the names of %d arrivals. Is it still being synced? Then wait. git does not bring them: get arrivals/ from a copy", r.Coming)
+		return r
+	}
 	if r.Blind {
 		r.note("only the files of the other arrivals were looked at; periods, silences and marks were not")
 		return r

@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/gh-xj/keep/internal/store"
 )
 
 // What the review before 0.6.0 found.
@@ -173,29 +175,27 @@ func TestAFileThatGrowsIsNotTaken(t *testing.T) { // INV-3
 	w := newWorld(t)
 	w.papers()
 	f := w.write("in/log.txt", "start\n")
-	stop, done := make(chan bool), make(chan bool)
-	go func() {
-		defer close(done)
-		o, err := os.OpenFile(f, os.O_APPEND|os.O_WRONLY, 0)
-		if err != nil {
+	grows := 0 // so many copies find it changed at their end
+	defer func(was func(string)) { store.Copied = was }(store.Copied)
+	store.Copied = func(from string) {
+		if grows--; filepath.Base(from) != "log.txt" || grows < 0 {
 			return
 		}
-		defer o.Close()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(50 * time.Microsecond):
-				_, _ = o.WriteString("more\n")
-			}
+		o, err := os.OpenFile(f, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}()
+		fmt.Fprintln(o, "more")
+		o.Close()
+	}
+	grows = 1000
 	_, e := w.keep(1, "put", "work", f)
-	close(stop)
-	<-done
 	w.has(e, "still being written")
 	there(t, false, w.p("root/work/arrivals/000001"))
+	grows = 2 // then the writer is done, and all of it is taken
 	w.keep(0, "put", "work", f)
+	b, _ := os.ReadFile(f)
+	w.want(first(w.keep(0, "latest", "work", "log.txt")), string(b))
 }
 
 func TestAProjectThatIsAwayHoldsUpNoOther(t *testing.T) { // INV-36

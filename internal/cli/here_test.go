@@ -311,3 +311,31 @@ func TestRunInAProject(t *testing.T) { // INV-33
 	_, e = w.keep(4, "run", "--", "echo", "hello")
 	short(e, "config.yaml: what is missing")
 }
+
+func TestAnyFolderBehindTheNameOfAProject(t *testing.T) { // INV-33
+	w := newWorld(t)
+	w.papers()
+	w.project("life", "", "main", "a")
+	w.project("trips", "", "main", "a")
+	f := w.write("in/page.txt", "one\n")
+	for _, at := range []string{"trips/a", "life", "in"} {
+		w.Chdir(w.p(at))
+		for under, want := range map[string]string{"life:model-y": "life/model-y", "life/model-y": "life/model-y", "life:model-y/seats": "life/model-y/seats", "trips:W-1": "trips/W-1"} {
+			for _, args := range [][]string{{"put", f, "--under", under, "--refs"}, {"run", "--under", under, "--name", "page.txt", "--refs", "--", "cat", f}} {
+				out, _ := w.keep(0, args...)
+				w.has(out, "keep:"+want+"/page.txt sha256:")
+			}
+		}
+		_, e := w.keep(2, "put", f, "--under", "lief:model-y")
+		w.has(e, "No project here is called lief. Known: ")
+		_, e = w.keep(2, "put", f, "--under", "life:")
+		w.has(e, "which folder of life?")
+		_, e = w.keep(2, "put", "trips", f, "--under", "life:model-y")
+		w.has(e, "trips or life?")
+	}
+	// a source that was named keeps its folders
+	for under, want := range map[string]string{"model-y": "work/model-y", "life/model-y": "work/life/model-y", "a:b": "work/a:b"} {
+		out, _ := w.keep(0, "put", "work", f, "--under", under, "--refs")
+		w.has(out, "keep:"+want+"/page.txt sha256:")
+	}
+}

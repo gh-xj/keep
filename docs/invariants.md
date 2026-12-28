@@ -208,52 +208,57 @@ had a period; `quiet` added later, dated too late, or explained; the line that `
 **INV-33  Whose task it is has to be said, and what is worked out is said.** A task number without a
 project is never stored: not in the current project, not one that only it has. Nothing is written, no
 command runs, and the answer has a line to copy for each project, this one marked. The nearest `.keep`
-gives the source only when no number is said. `closed` refuses everything. What names the old folder in
-another way (`--name`, a folder handed over, another case) is refused, with the line to write. `put` never makes a
-`.keep`. After `was`, old commands and old citations go on working. A name is made only for what has
+gives the source only when no number is said. `closed` refuses everything. `put` never makes a
+`.keep`, and no original lies in a linked git work tree: its main checkout has the `.keep`, or nothing
+is stored. After `was`, old commands and old citations go on working. A name is made only for what has
 none: standard input and the output of a command. A name that is no source and is most likely a file,
 or a command, is answered with the line to write, not with how to declare it.
 *Test:* from inside a project, another, a closed one and none: a whole task, a number alone (also
 under `failed/`), no `--under`; a source named; a folder that moved, on a computer with and without the
-old source; long addresses that differ at their end; the same command twice, and one switch more; old
-files with `--taken file`.
+old source; linked work trees, a submodule, a bare repository; long addresses that differ at their end;
+the same command twice, and one switch more; old files with `--taken file`.
 
 **INV-34  Two computers may store at once, and what one is missing blocks nothing.** In the `.keep` of
 a project no two computers write one file but `config.yaml`, `.gitignore` and `README.md`. After a
 sync both see everything of both. What another computer stored and is not here whole is passed over
-for 24 hours, and rings after that; it never stops `latest` or `diff`, which say that something newer
-may be there. What this one stored is lost at once. Two computers that drew one number go apart, and
-nothing that was stored changes. A second copy of a file is reported.
-*Test:* two computers with a list and a copy each, synced both ways; each part of an arrival held back,
+for 24 hours, and rings after that, but when nothing at all is here whole `check` exits 4; it never stops `latest` or `diff`, which say that something newer
+may be there. What this one stored, or what was moved in, is lost at once. What had been seen comes before what was stored
+later, whatever the clocks said. Two computers that drew one number, or a copy of one computer's
+settings, go apart, and nothing that was stored changes. A second copy of a file is reported.
+*Test:* the originals deleted as `git clean -x` does it, with and without `.last-NNNN` and the number of the
+computer; two computers with a list and a copy each, synced both ways; each part of an arrival held back,
 on the first day and after it; bytes shared with an arrival on its way; one number drawn twice, before
-and after a sync; a number lost; arrivals with short numbers beside long ones; a conflicted copy of the
-rules.
+and after a sync; a number lost; a copied settings folder; a clock a year ahead, also a void one;
+arrivals with short numbers beside long ones; a conflicted copy of the rules.
 
 **INV-35  Every `.keep` is found, or reported.** Below `look-in`, a `.keep` that is not on the list, one
 that was moved, and a folder that nobody can look into are each a problem of `check` and of `ls`. A
 listed source that is not there is one too. The `.keep` that one stands in works without the list, and
-only storing puts it there. Two of one name are refused. A folder `.keep` without `config.yaml` is a project
-that is not here whole: nothing goes past it into the project around it, and `check` names it.
+only storing puts it there. Two of one name are refused. A `.keep` without its rules is reported, and
+from inside it nothing goes anywhere else.
 *Test:* a copy on a second computer, with an empty list: `check`, `latest`, `--dry-run` and a refusal,
-then `put`; another of the same name; rules that cannot be read; a moved project; a folder without
-permission.
+then `put`; another of the same name; rules that cannot be read, rules that are gone; a moved project;
+a folder without permission.
 
 **INV-36  What stays on a computer goes into no project.** A file of a source with `stays: here` or
 `only-here`, and the same bytes under any name, are refused by every `.keep`, and nothing of that
-hand-over is stored. A source that cannot be read is no permission: nothing goes into a project.
-Whole files are compared, the script of a run too, and of a source of rows each whole row. Text that was
-changed on the way is not recognised, nor a file under 64 bytes that lies elsewhere.
-*Test:* the same bytes under another name, the path in the source's own folder, in another case too,
-another file, what a command printed, its script, rows that came at two times and go out as one file, a
-broken declaration.
+hand-over is stored. A source that cannot be read is no permission: nothing goes into a project, and
+no command runs for one. Only a project that is away, which cannot have `stays`, holds up no other.
+Whole files are compared, the script of a `run` too, and for a rows source whole lines: not text that
+was changed, and not files under 64 bytes. What moved into a project is not stored in its old folder
+again.
+*Test:* the same bytes under another name, the path in the source's own folder in either case, another
+file, what a command printed, its script, rows of two arrivals in one file, a broken declaration; each
+way of writing the old folder.
 
 **INV-37  Not read is neither good nor lost.** A large file on a disk that is not attached or is another
 computer's, and one that is only in the cloud, are counted, not taken for read and not taken for gone.
 `check` says how many and why and exits 0; nothing is fetched for it without `--full`. In a project it
 rings after 31 days, but never for a disk of another computer. What needs such a file exits 4. A large
-file is lost when its folder is gone and the one above it is there. It is never put on a disk that is not there, its place is what the rules say, not what a link says,
-and a record names no disk.
-*Test:* the disk taken away, renamed, and damaged; a broken link; `large: none`; a file made to look as
+file is never put on a disk that is not there, its place is what the rules say, not what a link says,
+and a record names no disk. A folder for large files that was deleted from a disk that is there is a
+loss.
+*Test:* the disk taken away, renamed, damaged, and its folder deleted; a broken link; `large: none`; a file made to look as
 if it were in the cloud, with and without `--full`, and one that cannot be fetched.
 
 ## Comparing

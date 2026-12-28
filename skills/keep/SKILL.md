@@ -20,7 +20,8 @@ answer has the lines to copy, `(here)` marks the project you stand in. Take the 
 not know whose task it is, ask, do not guess. No `.keep` yet, and the originals should go with the project:
 `keep declare ledger --here --what "..." --who me`. `latest`, `diff` and `ls` take the name always:
 `keep latest ledger W-0129/`. Its citations read `keep:ledger/W-0129/page.html sha256:...`.
-Elsewhere, name a source, as below with `notes`.
+Elsewhere, name a source, as below with `notes`. In a linked git work tree the originals
+go into the `.keep` of the main checkout.
 
 ## Before you fetch
 

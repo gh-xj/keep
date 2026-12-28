@@ -21,6 +21,8 @@ cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test)
 - `internal/store/source.go`: `source.yaml`, the list of sources, `declare`.
 - `internal/store/project.go`: the `.keep` of a project: its rules, numbers per computer, `look-in`,
   `stays`, large files, its `.gitignore` and `README.md`.
+- `internal/store/worktree.go`: the main checkout of a linked git work tree; `hardware_*.go`: which
+  machine this is.
 - `internal/store/here.go`: where something goes, the nearest `.keep`, names for what has none.
 - `internal/store/put.go`: one arrival, from files handed over to one rename.
 - `internal/store/list.go`: `put --list`, files that each have their own address.

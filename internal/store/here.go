@@ -89,6 +89,25 @@ type Goes struct {
 // owned is a folder that begins with the name of whose task it is: ledger/W-0137, ledger:W-0137/page.
 var owned = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*)[:/]([A-Z][A-Z0-9]{0,9}-[0-9]+(?:/.*)?)$`)
 
+// spoken is a name, a colon, and any folder.
+var spoken = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*):(.*)$`)
+
+// whose gives the project that a folder names, and the folder in it. Before a task that is any name; before another folder it is
+// one of a project, or any before a colon.
+func (h *Here) whose(under string) (project, rest string) {
+	m := owned.FindStringSubmatch(under)
+	if m == nil {
+		m = spoken.FindStringSubmatch(under)
+	}
+	if first, in, ok := strings.Cut(under, "/"); m == nil && ok && slices.Contains(h.names(), first) {
+		m = []string{"", first, in}
+	}
+	if m == nil || m[1] == failedFolder {
+		return "", ""
+	}
+	return m[1], strings.Trim(m[2], "/")
+}
+
 // numbered is a task without saying whose. Every project counts its own from 1, and people work on one while they stand in
 // another, so nothing about the current folder shows whose it is.
 var numbered = regexp.MustCompile(`^(?:[A-Z][A-Z0-9]{0,9}-[0-9]+)(?:/|$)`)
@@ -96,7 +115,7 @@ var numbered = regexp.MustCompile(`^(?:[A-Z][A-Z0-9]{0,9}-[0-9]+)(?:/|$)`)
 // Whose says that --under names a project by itself, or a task of which that has to be asked, so that no source is missing.
 func (h *Here) Whose(under string) bool {
 	under = path.Clean(under)
-	if m := owned.FindStringSubmatch(under); m != nil && m[1] != failedFolder {
+	if whose, _ := h.whose(under); whose != "" {
 		return true
 	}
 	return numbered.MatchString(strings.TrimPrefix(under, failedFolder+"/")) && len(h.names()) > 0
@@ -130,14 +149,14 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 	if under != "" {
 		under = path.Clean(under)
 	}
-	whose, rest := "", ""
-	if m := owned.FindStringSubmatch(under); m != nil && m[1] != failedFolder {
-		whose, rest = m[1], m[2]
-	}
+	whose, rest := h.whose(under)
 	if source != "" {
 		s, err := h.home.Open(source)
 		if err != nil {
 			return Goes{}, err
+		}
+		if !owned.MatchString(under) && whose != source && (!strings.Contains(under, ":") || !slices.Contains(h.names(), whose)) {
+			whose = "" // a folder like any other
 		}
 		switch {
 		case !s.project && whose != "":
@@ -166,6 +185,9 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 	}
 	if whose != "" {
 		s, err := h.home.Open(whose)
+		if err == nil && s.project && rest == "" {
+			return stop("which folder of %s? Say --under %s:TASK.%s", whose, whose, s.lastUsed())
+		}
 		if err == nil && s.project {
 			return s.takes(rest, "")
 		}
