@@ -10,6 +10,7 @@ import (
 func TestNotALogin(t *testing.T) {
 	const value, why = "made-up-value-1234", "the number of a page, not a login"
 	w := newWorld(t)
+	w.strict()
 	w.set("none")
 	put := func(want int, file string, more ...string) (string, string) {
 		t.Helper()
@@ -55,7 +56,7 @@ func TestNotALogin(t *testing.T) {
 	// a browser cookie file, or a jar of them, is never let through
 	for name, body := range map[string]string{
 		"cookies.txt":  "# Netscape HTTP Cookie File\ncookie=" + value + "\n",
-		"cookies.json": `{"cookies":[{"name":"sid","value":"` + value + `"}]}`,
+		"cookies.json": `{"cookies":[{"name":"sid","value":"` + madeUp + `"}]}`,
 	} {
 		_, e := put(1, w.write("jar/"+name, body), "--not-a-login", "cookie="+why, "--not-a-login", "cookies="+why)
 		if strings.Contains(e, "--not-a-login") {

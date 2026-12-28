@@ -10,6 +10,7 @@ import (
 // The door takes text and JSON; made-up logins only, in two pieces, because a secret scanner reads this.
 func doorOf(t *testing.T) (*world, func(want int, ext, body string, more ...string) string) {
 	w := newWorld(t)
+	w.strict()
 	w.set("none")
 	n := 0
 	return w, func(want int, ext, body string, more ...string) string {

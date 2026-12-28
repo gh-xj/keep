@@ -20,8 +20,8 @@ const DiffMax = 4 << 20
 type Side struct {
 	Title   string // the line that cites it, or for rows by name, which moment this is
 	Data    []byte
-	Pointed bool // only a pointer led to these bytes
-	Run     *Run // the command that printed them
+	Pointed bool   // only a pointer led to these bytes
+	Failure string // how the command failed that printed them
 
 	sum  stdhash.Hash
 	Over bool
@@ -78,7 +78,7 @@ func (h *Home) DiffRefs(a, b Ref) (d Diff, err error) {
 		}
 		x.side.Title, x.side.Pointed = reference(x.ref.Source, x.ref.Name, x.ref.Sum[:16]), f.Pointed(x.ref)
 		if e, _, _ := f.Look(x.ref); e != nil {
-			x.side.Run = e.Run
+			x.side.Failure = e.Failure()
 		}
 	}
 	return d, nil
@@ -204,7 +204,8 @@ func (h *Home) diffFile(s *Source, all []*arrival, path string) (d Diff, err err
 			if err := h.handOn(s, at[n], p, x.k.Member, func(r io.Reader) error { _, err := io.Copy(x.side, r); return err }); err != nil {
 				return d, err
 			}
-			x.side.Title, x.side.Run = reference(s.Name, path, x.k.SHA256), firstWith(all, path, x.k.SHA256).Run
+			by := firstWith(all, path, x.k.SHA256)
+			x.side.Title, x.side.Failure = reference(s.Name, path, x.k.SHA256), failure(by.Run, by.Notes)
 		}
 		return d, nil
 	}

@@ -44,9 +44,13 @@ func (c *lsCmd) arrivals(g *cli) error {
 		if a.Run.Failed() {
 			add(true, "the command failed: "+a.Run.How())
 		}
+		if a.FailedRun != "" {
+			add(true, "the command failed: "+a.FailedRun)
+		}
 		for _, x := range a.NotALogin {
 			add(true, "let through as no login: "+x.Field)
 		}
+		add(len(a.MayHold) > 0, "may hold a login: "+strings.Join(a.MayHold, ", "))
 		add(a.Explained, "explained")
 		t = append(t, []string{strconv.Itoa(a.Arrival), a.Put.Format(store.Printed), a.By, strconv.Itoa(a.Handed), strconv.Itoa(a.Kept), strings.Join(about, "; ")})
 	}

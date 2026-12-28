@@ -8,7 +8,7 @@ description: Use when a conclusion rests on something from outside (a web page, 
 A conclusion is worth what it rests on. `keep` holds that, and gives a line that opens it
 again. It knows nothing of tasks, trackers or reports; the folder and the line are yours.
 
-Needs `keep --version` 0.5.3 or later. The examples use a source called `notes`; `keep ls` shows yours.
+Needs `keep --version` 0.5.4 or later. The examples use a source called `notes`; `keep ls` shows yours.
 
 ## Before you fetch
 
@@ -35,10 +35,13 @@ Where a file covers a period, name it. Read before today? Say when, or it counts
 
     keep put bank --covers 2026-11 --taken 2026-12-26 --refs statement.pdf
 
+Looked, and nothing new came? `keep put bank --nothing --covers 2026-12-27`. That fills the day only when the source declares `quiet: 3d`, the longest
+time this is normal; longer rings. Say it only when you got in and saw that there was nothing; if you could not get in: `--failed PART`. No look at weekends: `--every 4d`.
+
 Several pages at once, each with its own address: `--list LIST` in place of `--note` and
 the files; on each line a path, a tab, and the address (`printf '%s\t%s\n' a.html https://...`).
 
-Text that is in no file yet: `... | keep put notes --under visa/fees --refs --name page.txt -`.
+Text that is in no file yet: `... | keep put notes --under visa/fees --refs --name page.txt -`. For rows the name is the object: `--name chat-ann.jsonl`, with `-` or one file.
 
 Not sure what it will do? The same line with `--dry-run` says so, also what the file would be called, and stores nothing.
 
@@ -51,14 +54,14 @@ If somebody kept the same file before, the line has the name they gave it; use i
 Paste that line where the conclusion stands: in the report, or in the task's
 record. Pass on to other agents the conclusion and the line, not a retelling.
 
-- The folder is yours to choose: whatever others will look under, always the same way.
+- The folder is yours to choose: whatever others will look under, always the same way. `--under x a.txt` gives `x/a.txt`; a folder keeps its own name: `--under x fees` gives `x/fees/a.txt`.
 - Give a file a name that says what it is. A second version may have the same name;
   the first line still opens the first version.
 - Something nobody can save (a phone call, a screen): write down what you saw or
   heard at once, with the time, and keep that file. Say in the conclusion that it is
   your note and not the original.
-- Never hand over a login, a token or a cookie file. `keep` refuses the ones it
-  recognises, and it does not recognise all.
+- Never hand over a login, a token or a cookie file. `keep` refuses what is one beyond doubt, stores with a WARNING what is only named like one, and
+  misses others. After a warning look at the value without printing it: a real one has to be changed where it is used, then taken out (SECURITY.md).
 - The original stays where it is. `keep` copies; it never moves or deletes.
 
 ## What a command printed
@@ -75,16 +78,16 @@ result: the answer says how many lines came and shows the start of standard erro
 - A script on the line (`-- python3 -I count.py fees.db`) is kept too, as it was before the run, as
   `hits.json.script/count.py`; not the other files, nor what it imports. Only `keep latest notes visa/fees/hits.json.script/count.py`
   gives it back; lists and `--to` leave it out. A login in it is refused before it runs.
-- What printed nothing gets no line to cite. To cite "no hit", let it print a number: `grep -c`, `select count(*)`.
+- What printed nothing gets no line to cite, and a 0 is no evidence by itself: a wrong word, folder or encoding gives it too. To cite "no hit", let the
+  same command also count something that must be there, and ask for it: `--must-say 'known: 21' -- python3 count.py`, or `--ok 0,1 --must-say 'KNOWN' -- grep -rn -e KNOWN -e WANTED notes/`.
 - There is no shell: for a pipe write `-- bash -o pipefail -c 'a | b'`. Without `pipefail` a failure
   of `a` is not seen; with it, `... | head` counts as failed when `head` stops first, so leave it out there.
 - Exit 3: **the command failed, and its output is stored all the same**. The answer says with
   which exit code and how to read it. Cite it only to show that it failed; for a result, mend it and run it again.
 - The command cannot ask you anything (no terminal). It is stopped after 10 minutes; `--timeout 1h` gives it longer.
-- A command line with a login in it is refused before it runs: it would be written down. A login in what it printed is refused after:
-  the answer says "the command did run" and gives two commands, to hand the output over if that is no login, and to delete it.
-  What a failed command printed goes to `failed/NAME` that way; it is no answer there either.
-  Find out what the value is without printing it, use one of the two, and delete it in the end either way. Do not run it again just for this.
+- A command line with a login in it is refused before it runs: it would be written down. A login beyond doubt in what it printed is refused after:
+  the answer says "the command did run" and gives two commands, to delete the output, and to hand it over if that is no login (what a failed command printed goes to `failed/NAME` that way).
+  Use one of the two, and delete it in the end either way. Do not run it again just for this.
 
 ## When it refuses something that is no login
 
@@ -122,7 +125,7 @@ A picture or a PDF needs `> FILE` (not `2>&1`) or `--to`. To search a whole sour
     keep check --refs-in report.md              # does every citation in it hold?
     keep check --refs-in reports/               # all in a folder; not in hidden folders, which it names; or reports/*.md
 
-Exit 0: every line that has a hash holds; a name without one is only pointed out ("without a hash, on line 4"), so read the notes too. Exit 1 with "no citation in it" means there was nothing to check. It says so when a newer version came in since, or when what is
+Exit 0: every line that has a hash holds; a name without one is only pointed out ("without a hash, on line 4"), so read the notes too. Exit 1 with "no citation in it" means there was nothing to check (`"references":0` with `--json`). It says so when a newer version came in since, or when what is
 cited was printed by a command that failed; neither fails the check. With `--json` they are counted
 (`older`) and named line by line. It cannot tell whether the original supports what you wrote; read that yourself.
 
@@ -130,9 +133,9 @@ cited was printed by a command that failed; neither fails the check. With `--jso
 
     keep check --citing 'keep:notes/a.html sha256:4a67fd1506934744' --refs-in reports/ .work/   # file, line and text of each place
 
-Without the hash: every version. Exit 1 means not found in the files that were read, which is no proof that nothing cites it; it names the hidden folders that it
-passed over, and files that are not plain text (PDF), so see to those too. What repeats the thing without citing it, or cites it in short, is not
-found: search for the file name and the words as well.
+Without the hash: every version. It also shows the lines that use its footnote (`[k1]`), its mail number alone, or its address alone. Exit 1 means not found in the files that were read,
+which is no proof that nothing cites it; it names the hidden folders that it passed over and counts what is not plain text (PDF), so see to those too. What repeats the thing
+in other words, or a number worked out from it, is not found: run the `grep` it prints, and add the words and numbers. Messages, mails and calendars are not in any folder.
 
 ## What changed
 

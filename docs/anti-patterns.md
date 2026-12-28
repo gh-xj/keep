@@ -48,6 +48,8 @@ exit 0 with a warning. **Why not:** this is the failure `keep` exists to stop.
 `put --not-a-login FIELD=WHY` is not `--force`: it answers one refusal, for one
 named field, with a written reason, for one hand-over, and it is not quiet: the
 record keeps it and every `check` shows it. No other refusal has such a switch.
+A field that is only named like a login, or a token that somebody wrote into a chat, is stored, and that is not quiet either: `put` warns, the
+record has its name, and every `check` says it. It is no exit code, because nothing was left out.
 
 ## NO-7  Learning what is normal
 **Looks like:** creating a source on first use, guessing the id field, working

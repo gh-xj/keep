@@ -94,8 +94,7 @@ func TestWhatALookCannotSay(t *testing.T) {
 	list := w.saw("ann#a")
 	w.keep(2, "put", "posts", "--nothing", "--of=ann")
 	w.keep(2, "put", "posts", "--nothing", "--of=", list)
-	w.keep(2, "put", "posts", "--nothing", "--of=an", list) // the list has what is in no part
-	w.keep(2, "put", "posts", "--nothing", "--taken=2026-01-01", list)
+	w.keep(2, "put", "posts", "--nothing", "--of=an", list)   // the list has what is in no part
 	w.keep(2, "put", "posts", "--nothing", "--partial", list) // one batch of many is not all that is there
 	w.keep(2, "put", "posts", "--nothing", "--saw="+w.p("nowhere"))
 	if left, _ := os.ReadDir(w.p("root/posts/arrivals")); len(left) > 0 {

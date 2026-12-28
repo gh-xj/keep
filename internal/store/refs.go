@@ -264,6 +264,52 @@ func (h *Home) Finder() *Finder {
 	return &Finder{h, map[string]*shelf{}, map[string]bool{}, map[string]Moved{}, map[string]bool{}}
 }
 
+// Where finds what somebody wrote as one path, with the source as its first part or left out. It gives "" when
+// no source has it, or more than one.
+func (f *Finder) Where(path string) (source, name string) {
+	names, err := f.home.Names()
+	if err != nil {
+		return "", ""
+	}
+	path = cleanName(path)
+	for _, n := range names {
+		rest, whole := strings.CutPrefix(path, n+"/")
+		if !whole {
+			rest = path
+		}
+		s, err := f.shelf(n)
+		if err != nil || rest == "" {
+			continue
+		}
+		has := func(p string) bool {
+			return slices.ContainsFunc(s.all, func(a *arrival) bool {
+				return slices.ContainsFunc(a.Set, func(m Member) bool {
+					return cleanName(m.Path) == p || strings.HasSuffix(p, "/") && strings.HasPrefix(m.Path, p)
+				})
+			})
+		}
+		switch object, _, _ := strings.Cut(rest, "#"); {
+		case s.source.Kind == Rows:
+			if !slices.Contains(objects(s.all), object) {
+				continue
+			}
+		case has(rest):
+		case has(rest + "/"):
+			rest += "/"
+		default:
+			continue
+		}
+		if whole {
+			return n, rest
+		}
+		if source != "" {
+			return "", ""
+		}
+		source, name = n, rest
+	}
+	return source, name
+}
+
 func (f *Finder) shelf(name string) (*shelf, error) {
 	if s, ok := f.loaded[name]; ok {
 		return s, nil

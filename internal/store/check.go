@@ -102,7 +102,9 @@ func (h *Home) check(name string, full bool) *Report {
 	s.checkDeclaration(r, all, h.Now())
 	s.checkDoubts(r, all, h.Now())
 	checkWaivers(r, all)
+	s.checkMaybe(r, all)
 	s.checkLooks(r, all)
+	s.checkOwed(r, all, bad)
 	s.checkPointers(r, all, h.Now(), full)
 	s.checkSilence(r, all, h.Now())
 	return r
@@ -284,7 +286,12 @@ func (s *Source) checkDeclaration(r *Report, all []*arrival, now time.Time) {
 	for _, f := range []field{
 		{"every", s.Every, func(d Declared) string { return d.Every }, looser},
 		{"due", s.declared().due(), s.dueThen, looser},
-		{"quiet", s.Quiet, func(d Declared) string { return d.Quiet }, looser},
+		{"quiet", s.Quiet, func(d Declared) string { return d.Quiet }, func(now, was string) bool {
+			if s.Kind == Files && was == "" { // it was not allowed at all
+				return now != ""
+			}
+			return looser(now, was) && (s.Kind == Rows || now != "")
+		}},
 		{"from", s.From, func(d Declared) string { return d.From }, func(now, was string) bool {
 			if now == "" || now == was {
 				return false
@@ -415,6 +422,9 @@ func (s *Source) contents(r *Report, all []*arrival) (had []span) {
 }
 
 // checkSilence tells three silences apart: nobody looked, a look failed in part, and the source itself has a hole.
+// slack is how far an explained line may be beside what it explains.
+const slack = 2 * time.Hour
+
 func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 	order := inOrder(all)
 	var look *arrival
@@ -427,7 +437,7 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 			failed[f] = true
 		}
 	}
-	had := s.contents(r, all)
+	had, nothing := s.contents(r, all), s.nothings(all)
 	if look == nil {
 		if s.Every != "none" {
 			r.add(NotLooked, "nobody has looked yet")
@@ -438,7 +448,7 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 		return
 	}
 	r.LastLook = look.Taken
-	s.checkOverdue(r, now)
+	s.checkOverdue(r, all, now)
 	if len(failed) > 0 {
 		r.add(PartsNotRead, "the last look could not read all parts; parts not read: %d", len(failed)).Count = len(failed)
 		r.Hints = append(r.Hints, fmt.Sprintf("which parts: failed in %s", filepath.Join(look.dir, "record.json")))
@@ -459,7 +469,7 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 	}
 	if s.Kind == Files {
 		for _, a := range all { // files without a period: there is nothing to miss
-			if len(had) == 0 && !a.void && !a.Run.Failed() && len(a.Set) > 0 && a.Covers == "" {
+			if len(had)+len(nothing) == 0 && !a.void && !a.Run.Failed() && len(a.Set) > 0 && a.Covers == "" {
 				return
 			}
 		}
@@ -468,37 +478,63 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 	if len(had) > 0 {
 		start = had[0].from
 	}
+	for _, x := range nothing {
+		if x.from.Before(start) {
+			start = x.from
+		}
+	}
 	if s.From != "" {
 		if start, _ = ParseMoment(s.From, s.Loc); start.After(look.Taken) {
 			r.add(FromTooLate, "from is later than the last look, so nothing is checked")
 		}
 	}
-	const slack = 2 * time.Hour
-	raw := holes(had, start, look.Taken, allowed)
+	raw := holes(append(spans(nothing), had...), start, look.Taken, allowed)
+	var long []span
+	for _, x := range onlySaid(had, nothing, start) {
+		if s.tooLong(x) {
+			long = append(long, span{x.from, x.end})
+		}
+	}
+	anew := s.restarts(had, nothing, start)
+	had = append(had, anew...)
+	filled := slices.Clone(had)
 	for _, e := range s.Explained {
 		if e.Arrival > 0 {
 			continue
 		}
 		from, to, _ := ParsePeriod(e.From+".."+e.To, s.Loc)
-		touches, fits := false, false
+		touches, fits, inside := false, slices.Contains(anew, span{from, to}), false
 		for _, x := range raw {
 			if from.Before(x.to) && to.After(x.from) {
 				touches = true
 				fits = fits || !from.Before(x.from.Add(-slack)) && !to.After(x.to.Add(slack))
 			}
 		}
+		for _, x := range long {
+			if from.Before(x.to) && to.After(x.from) {
+				touches = true
+				inside = inside || !from.Before(x.from.Add(-slack)) && !to.After(x.to.Add(slack))
+			}
+		}
 		switch {
 		case fits:
-			had = append(had, span{from, to})
+			filled = append(filled, span{from, to})
 			r.Known++
 			r.Notes = append(r.Notes, fmt.Sprintf("known hole from %s to %s: %s", e.From, e.To, e.Why))
+		case inside:
+			r.note("the explained line from %s to %s is for a part in the middle of a time when only \"nothing\" was said, and does not explain the rest", e.From, e.To)
 		case touches:
-			s.during(r.add(ExplainedTooWide, "the explained line from %s to %s covers more than one hole; write one line per hole", e.From, e.To), span{from, to})
+			why := "write one line per hole"
+			if len(nothing) > 0 {
+				why = "or a time for which something came since; write one line per hole, as long as that is"
+			}
+			s.during(r.add(ExplainedTooWide, "the explained line from %s to %s covers more than one hole; %s", e.From, e.To, why), span{from, to})
 		default:
 			r.Notes = append(r.Notes, fmt.Sprintf("the explained line from %s to %s matches no hole any more", e.From, e.To))
 		}
 	}
-	for _, x := range holes(had, start, look.Taken, allowed) {
+	s.checkNothing(r, had, onlySaid(had, nothing, start))
+	for _, x := range holes(append(spans(nothing), filled...), start, look.Taken, allowed) {
 		from, to := s.showPeriod(x)
 		open := x.to.Equal(look.Taken)
 		code, word, why := Silent, "silent", " (quiet "+s.quietAt(x.to)+")"
@@ -523,10 +559,17 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 }
 
 // checkOverdue says when somebody has to look again, and that nobody did.
-func (s *Source) checkOverdue(r *Report, now time.Time) {
+func (s *Source) checkOverdue(r *Report, all []*arrival, now time.Time) {
 	if every, rings, _ := ParseSpan(s.Every); rings {
 		if r.Next = r.LastLook.Add(every); now.After(r.Next) {
 			r.add(NotLooked, "nobody looked since %s (every %s)", s.show(r.LastLook), s.Every).From = r.LastLook
+			if slices.ContainsFunc(all, func(a *arrival) bool { return !a.void && !a.Partial && a.Put.After(r.Next) }) {
+				none := " --covers none"
+				if s.Kind == Rows {
+					none = ""
+				}
+				r.Hints = append(r.Hints, fmt.Sprintf("something was handed over since, but it had been read before that (--taken), so it says nothing about now. Look, and put what is there; or, if there is nothing new:  keep put %s --nothing%s", s.Name, none))
+			}
 		}
 	}
 }

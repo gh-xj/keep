@@ -111,25 +111,31 @@ can ring on new lines only, so an old hole does not cover a new one.
 
 ## At the door
 
-**INV-17  Listed credential fields are refused.** An arrival with a field on the
-list (token, cookie, password and the like) is refused whole; the field is
-named, the value is not. In the headers `Authorization` (after `Bearer`, `Basic`, `token`, `ApiKey`, `Bot`, `SSWS` or `OAuth`),
+**INV-17  A login beyond doubt is refused; what is only named like one is stored and said.** The value is never named.
+*Refused*, the whole arrival: a private key (PEM, also inside a string, and age); a browser's cookies; a header `Authorization`, `Cookie`, `Set-Cookie`,
+`x-api-key` or `X-Auth-Token` with a value that no one writes by hand (16 characters or more, letters and digits, not words and numbers; for `Basic` a password with letters and digits), also behind `-H` and `-b` of `curl`; an address with a password as a line of `.git-credentials`, `curl -u NAME:PASSWORD`, `auth` of docker and npm, the secret key of AWS, the key data of a kubeconfig; and
+behind the name of a login a token whose form is known: GitHub, GitLab, Slack, npm, Stripe (live), Hugging Face, SendGrid, AWS access keys, Google `ya29.` and `AIza`, a JSON web token, `sk-...` of OpenAI, Anthropic and
+OpenRouter. A Google `AIza` key in a web page, which is a file that begins as HTML, is only warned of there: the page gives it to every visitor. Elsewhere it can be one of Gemini, which costs money. An example (`ghp_xxxx...`, one with `example`, `test-` or `your` in it, one that counts up), a password for `localhost` and a cookie that a server gives to every visitor (`__cf_bm`, `_ga`) are none. A browser's cookies in JSON are objects with a name, a site, a path, `httpOnly` and such a value.
+*Stored, with a warning at `put` and `run`*, the names on record (`may_hold_login`), and one note per source at every `check`, exit code unchanged: a field that is only named like a login, by the rules below; a token of
+those forms in the middle of a text, but for `AIza` and JSON web tokens, which pages give to every visitor; an address with a password in the middle of a line; and in a source of rows also a private key in a text, and what a message in JSON has in it. One old line does not keep a mailbox or a chat out. With `logins: strict` in
+`source.yaml` these are refused too. In a git repository that would hold them in plain text nothing is stored at all (INV-18).
+The list has token, cookie, password and the like. In the headers `Authorization` (after `Bearer`, `Basic`, `token`, `ApiKey`, `Bot`, `SSWS` or `OAuth`),
 `Cookie` and `x-api-key` it is looked for behind the first word too, also as `curl -v` prints
 them; so is a line of JSON inside another text, a YAML list, a line of `.git-credentials` and a
 private key in PEM. A name that is longer than a listed one (`openai_api_key`, `X-Auth-Token`,
 `spring.datasource.password`), a switch in a text (`--token=...`, `curl -u NAME:PASSWORD`) and JSON
 inside a string of JSON, up to three deep, count too, but only with a value that looks made up: letters and
 digits, no word, date, address or piece of a program. A value under eight characters, a `.netrc`, a field with another name (`file_token`, `next_page_token`, `ticket`), an object under a listed name, a header in the
-middle of a line, or a token pasted into the text of a chat, gets through: the list lowers the risk and proves nothing. What a
+middle of a line without `curl`, cookies in CSV, as `Set-Cookie3` or in a message in a chat, a `curl` command without quotes or in one line of a page, PuTTY and JWK keys, or anything in UTF-16 gets through without a word: the list lowers the risk and proves nothing. What a
 program or a manual writes in place of one (`api_key=os.getenv("X")`,
 `token: ${TOKEN}`, `password=your_password`, `xxxx-xxx-xxx`, `********`, `changeme`,
 `[REDACTED]`) is not a login, and neither is a name made of words under `token`
 (`next_page_cursor`); under any other listed field, words may be a password.
-`put --not-a-login FIELD=WHY` lets that one name through, in the files of that hand-over only;
-the reason may not be empty or repeat the value or a cell of the table, what else is listed in the same files is still refused, a
+`put --not-a-login FIELD=WHY` lets that one name through, or that known form (`github token`), in the files of that hand-over only, and puts the reason in place of the warning;
+the reason may not be empty or repeat the value, that of another field, or a cell of the table, what else is listed in the same files is still refused, a
 browser cookie file or a jar of cookies is never let through, the record says which field
 and why, and `check` shows it at every run without failing.
-*Test:* one per listed field, each longer name, switch and depth beside one much like it that is no login, one from standard input, and a chat message that merely talks about a
+*Test:* each known form in a chat, in JSON, in an address and in a page, and what looks like it and is none; both answers of `run`, of its script, and of `--dry-run`; one per listed field, each longer name, switch and depth beside one much like it that is no login, one from standard input, and a chat message that merely talks about a
 password, which must be stored. Let one field through with a second listed one behind it, in
 each form that is read; try it on a cookie file; hand the same over again without the switch.
 
@@ -158,7 +164,7 @@ printed is cited by the name that was asked for.
 
 **INV-21  Where it came from is written down at once.** Each arrival says who
 handed it over, with which program, on which machine, and under which declaration;
-new files say where they lay. No login is written down with it.
+new files say where they lay. No login is written down with it: a note or a command line of `run` with a token of a known form in it (INV-17) is refused.
 *Test:* an address with a login in every place that can hold one.
 
 **INV-22  What is new since last time can be asked for.** `latest --since N` leaves
@@ -209,14 +215,23 @@ not replace a good version in `latest`, and does not turn `check` red by itself.
 command line with a login is refused before it runs, in the shapes that common tools take
 (`-u NAME:PASSWORD`, `PGPASSWORD=`, `mysql -p...`), which are not all there are, and so is what `put` would refuse
 whatever the output is; output with one is not stored,
-and it is said that the command ran. The script that was run is kept as it was before, apart from what came in,
+and it is said that the command ran (what is only named like a login is stored with a warning, as by `put`). The script that was run is kept as it was before, apart from what came in,
 and goes through the door before anything runs; only for it does `run` take `--not-a-login`.
 When its output is refused or cannot be stored, it stays in a folder for
 this user only, among the temporary files and in no source, current folder or repository, and the answer says
 where it is and how to delete it: a command may not be one to run twice. The command to hand it over says when it ran,
-and gives what is no answer a name of its own, under `failed/`. If it cannot stay, the answer says that too.
+and gives what is no answer a name of its own, under `failed/`; the notes `failed-command` and `command` say then what `run` would have written down. The command line is not printed, since not every login in it is recognised. If it cannot stay, the answer says that too.
 *Test:* a failure after a success, only failures, a smaller and an empty output, a
 timeout with a child, only standard error with exit 0, a program that is not there, each form of a login.
+
+**INV-32  "Nothing" does not stay green.** `put --nothing --covers P` stands for P only in a source of files that declares
+`quiet`, and only as long as there was nothing else for no more than that. Then `check` rings until somebody looks and says why, with a line under
+`explained:` that begins where the silence begins and ends no later than the day of the last look; then the count starts anew. A line for a day
+in the middle explains that day only. The count runs from the beginning of the first "nothing", by the clock and not by days; what lies between the last file and that is a hole as anywhere. A `due` that is longer than `quiet` allows
+only days about which nobody said anything, and not more "nothing". A
+source without `quiet`, and what was said before it was declared, are as they were.
+*Test:* a collector that says "nothing" every day; the same with a long period, with parts that failed, with the same file, and in a source that never
+had a period; `quiet` added later, dated too late, or explained; the line that `check` proposes, taken as it is; another hole explained, or a day in the middle.
 
 ## Comparing
 

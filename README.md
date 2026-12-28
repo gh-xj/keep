@@ -91,9 +91,9 @@ should have come did not.
 
 - What it stores is **plain text on your disk**, with the path a file came from and the name of your machine
   beside it. Encrypt the disk.
-- It refuses files with fields that look like a login (`password`, `access_token` and the like). That lowers the
-  risk and proves nothing. When it is wrong about a value, `--not-a-login FIELD=WHY` lets that field through once,
-  and every `check` shows that it was.
+- It refuses what is a login beyond doubt: private keys, a browser's cookies, tokens whose form is known. A field that is only
+  named like one (`password`, `api_key`) is stored, with a warning, and every `check` says so. That lowers the risk and proves nothing.
+  `logins: strict` in a `source.yaml` refuses both; `--not-a-login FIELD=WHY` lets one field through once, on record.
 - Windows does not work. That a disk is not attached, rather than a folder gone, is only recognised under
   `/Volumes` on macOS.
 - By default the data is in `~/.local/share/keep/<source>` and the list of sources in

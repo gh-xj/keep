@@ -102,6 +102,7 @@ func TestCiteFiles(t *testing.T) { // INV-28
 
 func TestPutFromStandardInput(t *testing.T) { // INV-17, INV-28
 	w := newWorld(t)
+	w.strict()
 	w.papers()
 	out, _ := w.piped(0, "a page", "put", "work", "--under", "f", "--name", "page.txt", "--refs", "-")
 	w.has(out, "keep:work/f/page.txt sha256:")
@@ -119,14 +120,14 @@ func TestPutFromStandardInput(t *testing.T) { // INV-17, INV-28
 	_, e = w.piped(1, `{"access_token":"`+strings.Repeat("z9", 24)+`"}`, "put", "work", "--name", "t.json", "-")
 	w.has(e, `standard input: the field "access_token"`)
 	w.piped(2, "x", "put", "work", "-")                                         // no name
-	w.piped(2, "x", "put", "work", "--name", "a", w.p("in/two.txt"))            // no -
+	w.piped(2, "x", "put", "work", "--name", "a", w.p("in/two.txt"), w.p("in")) // more than one
 	w.piped(2, "x", "put", "work", "--name", "../a", "-")                       // outside
 	w.piped(2, "x", "put", "work", "--name", "a", "-", "-")                     // twice
 	w.piped(1, "x", "put", "work", "--name", "two.txt", w.p("in/two.txt"), "-") // two of one name
 	_, e = w.piped(2, "x", "put", "work", "--name", "a", "--saw", "-", "-")
 	w.has(e, "both")
 	w.chat()
-	w.piped(2, msg(1, "2026-12-26T19:00:00Z", "one"), "put", "chat", "--name", "a.jsonl", "-")
+	w.piped(2, msg(1, "2026-12-26T19:00:00Z", "one"), "put", "chat", "--name", "a", "-")
 	if left, _ := os.ReadDir(w.p("root/work/arrivals")); len(left) != 2 {
 		t.Fatalf("something was stored: %d", len(left))
 	}
@@ -172,7 +173,7 @@ func TestRefsInManyTexts(t *testing.T) { // INV-20
 	w.write("rep/.hidden/3.md", bad+"\n")
 	w.write("rep/pic.bin", "\x00"+bad+"\n")
 	out, said := w.keep(0, "check", "--refs-in", w.p("rep"))
-	w.has(said, "cite nothing: 2: ") // nobody should take them for checked
+	w.has(said, "cite nothing: 2\n") // nobody should take them for checked
 	w.has(out, "1.md: ok")
 	w.has(out, "2.md: ok")
 	if strings.Contains(out, "no-citation.md: ") || strings.Contains(out, "3.md") || strings.Contains(out, "pic.bin") {
@@ -416,9 +417,7 @@ func TestNothingToCheckIsNotBroken(t *testing.T) { // INV-20
 		w.write(fmt.Sprintf("d/n%d.md", i), "nothing")
 	}
 	_, e := w.keep(0, "check", "--refs-in", w.p("d"))
-	w.has(e, "cite nothing: 7: ")
-	w.has(e, "n0.md, ")
-	w.has(e, "n4.md and 2 more")
+	w.has(e, "cite nothing: 7\n")
 	out, _ := w.keep(1, "check", "--refs-in", w.p("d/n1.md"))
 	w.has(out, "there is no citation in it, so there was nothing to check")
 	w.write("e/x.md", "nothing")

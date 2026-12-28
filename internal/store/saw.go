@@ -35,8 +35,8 @@ func (o *PutOptions) looks() (looks []Look, err error) {
 	if o.Saw == nil && len(o.Of) == 0 {
 		return nil, nil
 	}
-	if o.Saw == nil || o.Taken != nil || slices.Contains(o.Of, "") || o.Partial && len(o.Of) == 0 {
-		return nil, ErrUsage{"--saw lists all that is there now, so it does not go with --taken; --of names the parts it lists, and with --partial it is needed"}
+	if o.Saw == nil || slices.Contains(o.Of, "") || o.Partial && len(o.Of) == 0 {
+		return nil, ErrUsage{"--of names the parts that the list of --saw has, and with --partial it is needed"}
 	}
 	for _, of := range o.Of {
 		looks = append(looks, Look{Of: of})
@@ -45,6 +45,33 @@ func (o *PutOptions) looks() (looks []Look, err error) {
 		looks = []Look{{}}
 	}
 	return looks, nil
+}
+
+// listedSince refuses a list that is older than the last one: each says only how it differs from the one before it.
+func listedSince(all []*arrival, taken time.Time, zone *time.Location) error {
+	for _, a := range all {
+		if len(a.Looks) > 0 && a.Taken.After(taken) {
+			return ErrUsage{fmt.Sprintf("--saw: a list that was read later, at %s, is there already, and lists count in their order. Leave out --saw to hand over the files alone. %s", a.Taken.In(zone).Format(Printed), nothingStored)}
+		}
+	}
+	return nil
+}
+
+// checkOwed says how much was seen and never handed over; no name is printed.
+func (s *Source) checkOwed(r *Report, all []*arrival, bad []problem) {
+	if !slices.ContainsFunc(all, func(a *arrival) bool { return len(a.Looks) > 0 }) || s.unsure(all, bad) != "" {
+		return
+	}
+	n, held := 0, s.held(all)
+	_, told := s.names(all)
+	for name, x := range told {
+		if x.State != "gone" && !held[name] {
+			n++
+		}
+	}
+	if n > 0 {
+		r.note("on the list of what is at the source, and never handed over: %d; keep latest %s --gone names them", n, s.Name)
+	}
 }
 
 // stageSaw counts what was seen in each part and stores how the list differs from the one before.

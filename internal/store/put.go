@@ -51,6 +51,8 @@ type input struct {
 	from string // where it is now
 	path string // what it is called inside the arrival
 
+	aside bool              // it is what a run printed and keep refused; its folder is to be deleted
+	ran   *Run              // the command that printed it, then
 	piped bool              // it came from standard input, and from is a file of our own
 	notes map[string]string // what --list says of it
 }
@@ -66,11 +68,11 @@ const nothingStored = "Nothing was stored."
 
 // gather lists the files behind the arguments. A folder handed to a rows source stands for its
 // contents; a files source keeps the folder's own name, so two folders cannot run into each other.
-func (s *Source) gather(paths []string) (out []input, folders []string, err error) {
+func (s *Source) gather(paths []string, named bool) (out []input, folders []string, err error) {
 	seen := map[string]bool{}
 	add := func(from, name string) error {
 		name = slash(name)
-		if s.Kind == Rows && !strings.HasSuffix(name, rowsExt) {
+		if s.Kind == Rows && !named && !strings.HasSuffix(name, rowsExt) {
 			return fmt.Errorf("%s: a rows source takes <object>.jsonl files only. %s", from, nothingStored)
 		}
 		if seen[name] {
@@ -247,6 +249,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if from, _, _ := ParsePeriod(o.Covers, s.Loc); o.Covers != "" && from.After(taken) {
 		return nil, ErrUsage{"--covers: that period had not started when this was read"}
 	}
+	nothing := o.Nothing && o.Covers != "" && s.Quiet != "" && !o.Partial && len(o.Failed) == 0
 	pointed, err := s.pointTo(&o, now)
 	if err != nil {
 		return nil, err
@@ -260,7 +263,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	in, folders, err := s.gather(slices.DeleteFunc(slices.Clone(o.Paths), func(p string) bool { return p == "-" }))
+	in, folders, err := s.gather(slices.DeleteFunc(slices.Clone(o.Paths), func(p string) bool { return p == "-" }), o.Name != "")
 	if err != nil {
 		return nil, err
 	}
@@ -270,8 +273,22 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		}
 		in = append(in, p)
 	}
+	if o.Name != "" && len(piped) == 0 && o.run == nil {
+		if len(in) != 1 || len(folders) > 0 || len(listed) > 0 {
+			return nil, ErrUsage{"--name is what one file is to be called: one PATH that is a file, or - for standard input. " + nothingStored}
+		}
+		if in[0].path, err = s.callIt(o.Name); err != nil {
+			return nil, err
+		}
+	}
 	for i := range in {
 		in[i].notes = own[in[i].path]
+		if ran, run := ranThere(in[i].from, notes); ran != nil {
+			in[i].ran = run
+			in[i].aside = true
+			maps.Copy(ran, in[i].notes)
+			in[i].notes = ran
+		}
 	}
 	if o.run != nil {
 		waived = o.run.waived // it was asked before the command ran, and only about the script
@@ -285,6 +302,11 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		}
 		for i := range folders {
 			folders[i] = path.Join(o.Under, folders[i])
+		}
+	}
+	for _, i := range in {
+		if i.ran.Failed() && !strings.HasPrefix(i.path, failedFolder+"/") {
+			return nil, fmt.Errorf("%s: the command that printed this failed (%s), and as %q it would be taken for an answer. Hand it over with --under %s. %s", i, i.ran.How(), i.path, path.Join(failedFolder, o.Under), nothingStored)
 		}
 	}
 	if len(o.Paths) == 0 && len(o.Failed) > 0 {
@@ -309,7 +331,12 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, ErrUnreached{err}
 	}
-	r := &Record{Arrival: s.lastNumber + 1, Previous: s.lastSum, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers,
+	if looks != nil && o.Taken != nil {
+		if err := listedSince(all, taken, s.Loc); err != nil {
+			return nil, err
+		}
+	}
+	r := &Record{Nothing: nothing, Arrival: s.lastNumber + 1, Previous: s.lastSum, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers,
 		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared(), Looks: looks, Pointers: pointed,
 		Format: 1, By: o.By, Program: h.Program, Notes: notes, Run: o.run.record(), dry: o.DryRun}
 	if o.run != nil {
@@ -357,8 +384,25 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		}
 		in, r.Folders, o.Nothing = nil, nil, true
 	}
+	d := s.door(waived)
+	if o.run != nil { // what was waived is of the script, which was asked before it ran
+		d = s.door(&waivers{})
+		if r.MayHold = o.run.maybe; len(r.MayHold) > 0 {
+			r.MayIn = []string{o.run.Script.Path}
+		}
+	}
 	for _, i := range in {
-		if name, never, err := credentialIn(i.from, waived.pass); err != nil {
+		d.maybe = nil
+		name, never, err := d.ask(i.from)
+		if len(d.maybe) > 0 {
+			r.MayIn = append(r.MayIn, i.path)
+		}
+		for _, f := range d.maybe {
+			if !slices.Contains(r.MayHold, f) {
+				r.MayHold = append(r.MayHold, f)
+			}
+		}
+		if err != nil {
 			return nil, fmt.Errorf("%s: %w. %s", i, err, nothingStored)
 		} else if o.run == nil && (waived.told || waived.repeats(i.from)) { // of run it is about the script, and was asked before that ran
 			return nil, ErrUsage{"--not-a-login: a reason repeats the value itself, or a number or code from the file, and it would be written down. Say in words what the value is. " + nothingStored}
@@ -367,6 +411,9 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 			way := ""
 			if !never {
 				way = fmt.Sprintf("Only if that value is no login at all, hand it over again with --not-a-login '%s=WHY'; that is kept on record. ", name)
+			}
+			if d.doubt {
+				return nil, fmt.Errorf("%s: the field %q is named like a login, and this source is declared with logins: strict. Take that field out in the collector and hand over the rest. %s%s", i, name, way, nothingStored)
 			}
 			return nil, fmt.Errorf("%s: the field %q holds a login credential. Take that field out in the collector and hand over the rest. %s%s", i, name, way, nothingStored)
 		}
@@ -608,7 +655,9 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 			}
 		}
 		if !i.piped && firstWith(all, m.Path, sum) == nil { // new bytes, or known ones under a new name
-			m.Origin, m.Loaded = i.from, downloadedFrom(i.from)
+			if m.Loaded = downloadedFrom(i.from); !i.aside {
+				m.Origin = i.from
+			}
 		}
 		r.Set = append(r.Set, m)
 		name := m.Path
@@ -638,7 +687,9 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 			r.good = ok && s.sound(was.by) || slices.ContainsFunc(pointers(all), func(p Pointer) bool { return p.Path == m.Path })
 		}
 		if ok && was.SHA256 != m.SHA256 {
-			r.Versions++
+			if r.Versions++; r.Run == nil && r.Notes["from"]+m.Notes["from"] == "" && s.entry(was.by, m.Path, was.SHA256).Notes["from"] != "" {
+				r.NoFrom = append(r.NoFrom, m.Path)
+			}
 		}
 		if ok && r.Run == nil && !was.by.Run.Failed() && m.Bytes*2 < was.Bytes { // the output of a command is often smaller, and how it ended says whether to believe it
 			r.Set[i].Shrunk = true

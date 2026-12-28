@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"os"
 	"os/exec"
@@ -68,7 +69,7 @@ func worthReading(line string) bool {
 	return false
 }
 
-var inT, inK, inS, inP, inC, inA = []string{"token"}, []string{"key"}, []string{"secret"}, []string{"pass"}, []string{"cookie", "curl"}, []string{"authorization"}
+var inT, inK, inS, inP, inC, inA = []string{"token", "ticket"}, []string{"key"}, []string{"secret"}, []string{"pass"}, []string{"cookie", "curl"}, []string{"authorization"}
 
 // longer is a name that ends like a login: openai_api_key, disposable_login_token, X-Auth-Token, PGPASSWORD. Not every
 // name with token or secret at its end: file_token, next_page_token and the like are the number of a thing or a place.
@@ -84,6 +85,10 @@ var program = regexp.MustCompile(`^[&*]?[A-Za-z_]\w{0,39}(?:\.[A-Za-z_]\w{0,39})
 // maybeLogin judges a field that is not on the list by its whole name, and a switch in a text: there the value has to look like one too.
 func maybeLogin(name, value string) bool {
 	own := ownName(name)
+	if strings.HasSuffix(plainName(own), "ticket") {
+		m := casTicket.FindStringSubmatch(value)
+		return m != nil && looksMade(m[1])
+	}
 	return canHoldLogin(own) && !strings.HasPrefix(name, "data-") && // an attribute of a page, which everybody gets
 		looksMade(value) && !noLogin(own, value) && !filledIn.MatchString(value) && !shellVar.MatchString(value) && !isCode(value, "") && !program.MatchString(value)
 }
@@ -94,8 +99,11 @@ func canHoldLogin(name string) bool {
 	if name == "" || !strings.ContainsRune("nydtse", rune(name[len(name)-1]|0x20)) { // how all of them end; this is asked for every field
 		return false
 	}
-	return isCredentialName(name) || longer.MatchString(plainName(name))
+	return isCredentialName(name) || longer.MatchString(plainName(name)) || strings.HasSuffix(plainName(name), "ticket")
 }
+
+// casTicket is a ticket of a single sign-on, ST-... or TGT-...; any other ticket is the number of an issue or a seat.
+var casTicket = regexp.MustCompile(`^(?:ST|TGT)-(.+)$`)
 
 const shortest = 8 // a value shorter than this is a word, a flag or a count
 
@@ -114,7 +122,7 @@ var (
 	listed = regexp.MustCompile(`^\s*-\s+["']?([A-Za-z][A-Za-z_-]{2,30})["']?\s*:\s*["']?([^\s"']{8,})["']?\s*$`) // - password: ..., in YAML
 	quoted = regexp.MustCompile(`["']([A-Za-z][A-Za-z_-]{2,30})["']\s*:\s*["']([^\s"'\\]{8,})["']`)               // in a line that is a value by itself and no JSON, such as a printed dict
 	inURL  = regexp.MustCompile(`^\s*[a-z][a-z0-9+.-]*://[^/\s:@"']*:([^@/\s"']{8,})@\S+\s*$`)                    // a line of .git-credentials
-	speaks = regexp.MustCompile(`(?i)token|passw|cookie|secret|key|authorization`)                                // only such a line is worth taking apart
+	speaks = regexp.MustCompile(`(?i)token|ticket|passw|cookie|secret|key|authorization`)                         // only such a line is worth taking apart
 	pem    = regexp.MustCompile(`^\s*-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----\s*$`)
 	keyed  = regexp.MustCompile(`^\s*(?:[A-Za-z0-9+/=]{40,}\s*$|Proc-Type:|DEK-Info:)`) // what follows it when it is a real one
 )
@@ -127,14 +135,14 @@ var code = regexp.MustCompile(`^(?:[A-Za-z_.]+[(\[]|\$[({]|\$[A-Za-z_]+[,;)]*$|<
 var mask = regexp.MustCompile(`^(?:[A-Za-z]{2,8}[-_])?[xX*•.…_-]+[,;)\]}]*$`)
 
 // standIn is a word that says there is, was or should be a value: changeme, [REDACTED], required
-var standIn = regexp.MustCompile(`^[\[({<*_]*(?i:change[_-]?me[0-9]{0,3}|redacted|hidden|masked|required|optional|placeholder)[\])}>*_]*[,;.]*$`)
+var standIn = regexp.MustCompile(`^[\[({<*_]*(?i:change[_-]?me[0-9]{0,3}|redacted|hidden|masked|required|optional|placeholder|not[_-](?:sent|set|provided|available|applicable|configured)|skipped)[\])}>*_]*[,;.]*$`)
 
 // filledIn is a place that something else fills: ${TOKEN}, $(cat f), <your password>, {{ secret }}, your_key
-var filledIn = regexp.MustCompile(`^(?:\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_]+|<[^>]*>|\{\{.*\}\}|\{[A-Za-z_.]+\}|(?i:your[_-][a-z_-]+))$`)
+var filledIn = regexp.MustCompile(`^(?:\$\{[^}]*\}|\$\([^)]*\)|\$[A-Za-z_]+|<[^>]*>|\{\{.*\}\}|\{[A-Za-z_.]+\}|(?i:(?:[a-z]{2,8}[_-])?your[_-][a-z_-]+))$`)
 
 // words is a name made of words, such as next_page_cursor. Under "token", which also means a piece of
 // text or a cursor, that is what it is; a password may well be words, so nowhere else.
-var words = regexp.MustCompile(`^(?:[a-z]{1,15}|[a-z][0-9]{1,2})(?:[_-](?:[a-z]{1,15}|[a-z][0-9]{1,2}))+[,;.)\]}]*$`)
+var words = regexp.MustCompile(`^(?:[a-z]{1,15}|[a-z][0-9]{1,2})(?:[_-](?:[a-z]{1,15}|[a-z][0-9]{1,2}))+[,;.)\]}]*$|^[0-9]{1,2}[a-z]{3,15}$`)
 
 // noLogin says that a value under a listed name cannot be the login itself.
 func noLogin(name, value string) bool {
@@ -271,6 +279,12 @@ func credentialInJSON(r io.Reader, pass func(name, value string) bool, inside bo
 	type level struct {
 		object, value bool // inside an object; the next token is a value
 		key, named    string
+		jar           string // the field with a browser's cookies that this is in
+		direct        bool   // and it is that field itself
+		under         string // the listed field that this object is the value of
+		site, flag    bool   // it has what a cookie has, all of it
+		titled, path  bool
+		cookie        string // and what may be its value
 		held          string // a "value" of 8 or more characters that was seen in this object
 	}
 	d := json.NewDecoder(r)
@@ -290,13 +304,24 @@ func credentialInJSON(r io.Reader, pass func(name, value string) bool, inside bo
 		}
 		if delim, is := t.(json.Delim); is {
 			if delim == '{' || delim == '[' {
+				jar := ""
+				if top != nil {
+					jar = top.jar
+				}
 				if top != nil && top.object {
 					top.value = false
 					if !inside && strings.Contains(strings.ToLower(top.key), "cookie") && isCredentialName(top.key) && d.More() {
-						return top.key, true, true
+						if !pass(top.key, "") {
+							return top.key, true, true
+						}
+						jar = top.key
 					}
 				}
-				stack = append(stack, level{object: delim == '{'})
+				under := ""
+				if top != nil && top.object && delim == '{' && isCredentialName(top.key) {
+					under = top.key
+				}
+				stack = append(stack, level{object: delim == '{', under: under, jar: jar, direct: jar != "" && (top == nil || top.jar != jar)})
 			} else {
 				stack = stack[:len(stack)-1]
 			}
@@ -314,6 +339,24 @@ func credentialInJSON(r io.Reader, pass func(name, value string) bool, inside bo
 			continue
 		}
 		top.value = false
+		switch strings.ToLower(top.key) {
+		case "domain", "host", "host raw":
+			top.site = isString
+		case "path", "path raw":
+			top.path = strings.HasPrefix(s, "/")
+		case "name", "name raw":
+			top.titled = isString
+		case "httponly", "http only raw":
+			_, is := t.(bool)
+			top.flag = is || s == "true" || s == "false"
+		case "value", "content raw":
+			if isString && strong(s) {
+				top.cookie = s
+			}
+		}
+		if top.site && top.flag && top.titled && top.path && top.cookie != "" && (!inside || !pass("cookies", "="+top.cookie)) {
+			return "cookies", !inside, true
+		}
 		if !isString {
 			continue
 		}
@@ -322,6 +365,15 @@ func credentialInJSON(r io.Reader, pass func(name, value string) bool, inside bo
 		}
 		if maybeLogin(top.key, s) && !isCredentialName(top.key) && !pass(ownName(top.key), s) {
 			return ownName(top.key), false, true
+		}
+		if top.jar != "" && top.key == "value" && looksMade(s) && !inPieces(s) {
+			return top.jar, true, true
+		}
+		if top.direct && strong(s) && !hashOf.MatchString(s) && !pass(top.jar, "="+s) {
+			return top.jar, false, true
+		}
+		if top.under != "" && random(s) && !thing.MatchString(top.key) && !pass(top.under, s) {
+			return top.under, false, true
 		}
 		long := len(s) >= shortest && !filledIn.MatchString(s) && (!inside || top.key == "name" || top.key == "key" || looksMade(s))
 		if long && holdsLogin(top.key, s) && !pass(top.key, s) {
@@ -340,11 +392,68 @@ func credentialInJSON(r io.Reader, pass func(name, value string) bool, inside bo
 	}
 }
 
+var hashOf = regexp.MustCompile(`^(?:sha|md)[0-9]+[-:]|://|^#/`) // of a package that is called cookie, or where a schema stands
+
+// random is stricter than looksMade, for a value one level below a listed field, where most are names and versions.
+func random(v string) bool {
+	return len(v) >= 16 && alnums.MatchString(v) && !hexes.MatchString(v) && strings.ContainsAny(v, "0123456789") && strings.ToLower(v) != v && strings.ToUpper(v) != v && !words.MatchString(v)
+}
+
+var (
+	alnums = regexp.MustCompile(`^[A-Za-z0-9_+/=-]+$`)
+	hexes  = regexp.MustCompile(`^(?:0x)?[0-9a-fA-F-]+$`)
+	thing  = regexp.MustCompile(`(?i)(?:id|address|mint|hash|name|type|class)$`) // it says which one, and lets nobody in
+	broken = regexp.MustCompile(`(?i)<br\s*/?>\s*["']?([a-z][a-z_-]{2,30})["']?\s*[:=]\s*["']?([^\s"'<>]{8,})`)
+)
+
+// inEscapes is the start of a value in a page, or in JSON inside a page: &quot;sk-...&quot;, \u003cspan class=...
+var (
+	inEscapes = regexp.MustCompile(`^\\*(?:\\u00(?:26|3[cC]|22|27)|&(?:quot|lt|amp|apos|#[0-9]+|#x[0-9A-Fa-f]+);)`)
+	tag       = regexp.MustCompile(`</?[A-Za-z][^<>]*>`)
+	undone    = strings.NewReplacer(`\u0026`, "&", `\u003c`, "<", `\u003C`, "<", `\u003e`, ">", `\u003E`, ">", `\u0022`, `"`, `\u0027`, "'", `\"`, `"`)
+)
+
+// onlyLooksIt judges again a value that is written with escapes: what stands there once they are undone, and the tags are gone.
+// It lets a value through only when it was found behind its name and is none in every such place.
+func onlyLooksIt(line, name, value string) bool {
+	name = strings.TrimPrefix(name, inText)
+	starts := inEscapes.MatchString(value)
+	cut, _, more := strings.Cut(value, `\n`)
+	if !starts {
+		return more && place.MatchString(cut) && strings.HasSuffix(cut, "...") // abc...\n, and the next line behind it
+	}
+	found := false
+	for i := range places(line, value) {
+		if !strings.HasSuffix(strings.ToLower(strings.TrimRight(line[:i], " \t\"'=:\\")), strings.ToLower(name)) {
+			continue
+		}
+		found = true
+		rest, _, _ := strings.Cut(line[i:min(len(line), i+4000)], `\n`)
+		rest = withoutMarkup(rest)
+		rest = strings.TrimLeft(rest, " \t\"'`\\")
+		if end := strings.IndexAny(rest, " \t\r\n\"'`"); end >= 0 {
+			rest = rest[:end]
+		}
+		if len(rest) >= shortest && !noLogin(name, rest) && !filledIn.MatchString(rest) && !isCode(rest, "") {
+			return false
+		}
+	}
+	return found
+}
+
+// withoutMarkup undoes the escapes of JSON and of HTML and takes out the tags.
+func withoutMarkup(s string) string {
+	return html.UnescapeString(html.UnescapeString(tag.ReplaceAllString(undone.Replace(s), "")))
+}
+
+// inText stands before the name of a field that is inside a string, such as a message that somebody pasted into a chat.
+const inText = "\x00"
+
 // loginInside looks into a string of JSON that is JSON itself, as many services pass on what another one said.
 func loginInside(s string, pass func(name, value string) bool, deep int) (name string, never bool) {
 	t := strings.TrimSpace(s)
 	if deep > 0 && len(t) > shortest && (t[0] == '{' && t[len(t)-1] == '}' || t[0] == '[' && t[len(t)-1] == ']') && speaks.MatchString(t) && json.Valid([]byte(t)) {
-		name, never, _ = credentialInJSON(strings.NewReader(t), pass, true, deep-1)
+		name, never, _ = credentialInJSON(strings.NewReader(t), func(name, value string) bool { return pass(inText+strings.TrimPrefix(name, inText), value) }, true, deep-1)
 	}
 	return name, never
 }
@@ -352,7 +461,7 @@ func loginInside(s string, pass func(name, value string) bool, deep int) (name s
 // noTable is a first line with commas that heads no table: import os, token. A sentence is none either; between two commas it
 // has three words somewhere, which the head of a table seldom has.
 var (
-	noTable  = regexp.MustCompile(`^\s*(?:import\s+\S+, |from\s+\S+\s+import\s|import\s*\{)|^(?:[^,;\t]|[,;]\s)*[。！？]\s*$`)
+	noTable  = regexp.MustCompile(`^\s*<(?:!|[A-Za-z]+[\s>])|^\s*(?:import\s+\S+, |from\s+\S+\s+import\s|import\s*\{)|^(?:[^,;\t]|[,;]\s)*[。！？]\s*$`)
 	sentence = regexp.MustCompile(`^(?:[^,;\t]|[,;]\s)*[.!?]\s*$`)
 	threeOf  = regexp.MustCompile(`[^\s,;]+ +[^\s,;]+ +[^\s,;]+`)
 )
@@ -438,7 +547,8 @@ func inPlainGit(folder string, paths []string) (int, error) {
 }
 
 // credentialInLine names the listed field with a login in one line of a text. began says that the line before began a private key.
-func credentialInLine(line string, first bool, began *bool, pass func(name, value string) bool) string {
+func credentialInLine(line string, first bool, began *bool, let func(name, value string) bool) string {
+	pass := func(name, value string) bool { return onlyLooksIt(line, name, value) || let(name, value) }
 	if m := assigned.FindStringSubmatchIndex(line); m != nil {
 		if name := line[m[2]:m[3]]; isCredentialName(name) && !noLogin(name, line[m[4]:m[5]]) && !isCode(line[m[4]:m[5]], line[m[5]:]) && !pass(name, line[m[4]:m[5]]) {
 			return name
@@ -446,6 +556,13 @@ func credentialInLine(line string, first bool, began *bool, pass func(name, valu
 	}
 	if m := setting.FindStringSubmatch(line); m != nil && maybeLogin(m[1], m[2]) && !isCredentialName(m[1]) && !pass(ownName(m[1]), m[2]) {
 		return ownName(m[1])
+	}
+	if strings.Contains(line, "<") {
+		for _, m := range broken.FindAllStringSubmatch(line, -1) {
+			if isCredentialName(m[1]) && looksMade(m[2]) && !noLogin(m[1], m[2]) && !isCode(m[2], "") && !pass(m[1], m[2]) {
+				return m[1]
+			}
+		}
 	}
 	if strings.Contains(line, "--") {
 		for _, m := range flagged.FindAllStringSubmatch(line, -1) {

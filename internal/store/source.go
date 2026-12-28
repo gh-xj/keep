@@ -52,6 +52,7 @@ type Source struct {
 	Every     string      `yaml:"every"`
 	Due       string      `yaml:"due,omitempty"`
 	Quiet     string      `yaml:"quiet,omitempty"`
+	Logins    string      `yaml:"logins,omitempty"` // strict: refuse what is only named like a login too
 	Zone      string      `yaml:"zone"`
 	ID        []string    `yaml:"id,omitempty,flow"`
 	Time      string      `yaml:"time,omitempty"`
@@ -105,6 +106,9 @@ func (s *Source) validate() (err error) {
 			return fmt.Errorf("due: %w", err)
 		}
 	}
+	if s.Logins != "" && s.Logins != "strict" {
+		return fmt.Errorf("logins is %q; it can only be strict, which refuses what is only named like a login too; else leave it out", s.Logins)
+	}
 	switch s.Kind {
 	case Rows:
 		if s.Due != "" {
@@ -114,8 +118,15 @@ func (s *Source) validate() (err error) {
 			return fmt.Errorf("quiet: %w", err)
 		}
 	case Files:
-		if len(s.ID) > 0 || s.Time != "" || s.Quiet != "" {
-			return errors.New("id, time and quiet belong to a rows source; for files, holes are found by the periods given with put --covers")
+		if len(s.ID) > 0 || s.Time != "" {
+			return errors.New("id and time belong to a rows source; for files, holes are found by the periods given with put --covers")
+		}
+		if s.Quiet != "" {
+			if d, rings, err := ParseSpan(s.Quiet); err != nil {
+				return fmt.Errorf("quiet: %w", err)
+			} else if !rings || d == 0 {
+				return errors.New("quiet of files says for how long put --nothing may stand for its period, such as 3d; without an end a collector that no longer gets in would never ring. Leave it out if that never counts")
+			}
 		}
 	default:
 		return fmt.Errorf("kind is %q; it can be rows (things that keep growing) or files (a set taken again from time to time)", s.Kind)
@@ -333,7 +344,7 @@ func (h *Home) Declare(s *Source) error {
 			if there, _ := os.ReadDir(filepath.Join(at, "arrivals")); len(there) > 0 {
 				return fmt.Errorf("%s is declared already, in %s. What it holds is there, but its source.yaml is gone. Nothing was changed. Write that file again: it is the text of \"declaration\" in the newest arrivals/*/record.json that has one", s.Name, at)
 			}
-			return fmt.Errorf("%s is declared already, in %s, and nothing is there now. Nothing was changed. If that is on a disk, attach it; if there is a copy, put it back. Only when it is lost for good: take the line %s: out of %s, and declare it again", s.Name, at, s.Name, h.List)
+			return fmt.Errorf("%s is declared already, in %s, and nothing is there now. Nothing was changed. To go on: %s", s.Name, at, h.lostText(s.Name, at))
 		}
 		return fmt.Errorf("%s is declared already. Nothing was changed. Its declaration is edited by hand: %s", s.Name, filepath.Join(at, "source.yaml"))
 	}

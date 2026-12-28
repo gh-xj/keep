@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/gh-xj/keep/internal/store"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,7 +63,7 @@ func TestTimesWithAnOffset(t *testing.T) {
 		good += row(ts)
 	}
 	w.keep(0, "put", "mail", w.write("good.jsonl", good))
-	for _, ts := range []string{"2026-12-25 17:06:00 PST", "2026-12-25 17:06:00 CST", "12/11/2026 10:00"} { // nobody can tell which
+	for _, ts := range []string{"2026-12-25 17:06:00 XST", "2026-12-25 17:06:00 CST", "12/11/2026 10:00"} { // nobody can tell which
 		_, e := w.keep(3, "put", "mail", w.write("x.jsonl", "\n"+row("2026-12-25T17:06:00Z")+row(ts)))
 		w.has(e, "file 1 of 1, line 3: ")
 		w.has(e, `"ts"`)
@@ -153,7 +154,7 @@ func TestPutSaysWhatThePeriodIsWorth(t *testing.T) { // INV-13
 	for _, more := range [][]string{{a}, {"--nothing"}} {
 		out, _ = w.keep(0, append([]string{"put", "bank", "--dry-run", "--covers", "2026-10"}, more...)...)
 		w.has(out, "does not show that 2026-10 is there")
-		w.has(out, "--covers none")
+		w.has(out, map[bool]string{true: "quiet: 3d", false: "--covers none"}[more[0] == "--nothing"])
 	}
 	out, _ = w.keep(0, "put", "bank", "--covers", "2026-12", w.write("in/b.pdf", "half a month"))
 	w.has(out, "2026-12 counts only up to 2026-12-26 12:00, when it was read")
@@ -291,7 +292,11 @@ func TestCitingSeesThroughWhatAFormatDoes(t *testing.T) { // INV-20
 		{name, name + `\\ x`, "without a hash"}, {name, name + "/", "without a hash"},
 		{name, "keep\u00a0: work/visa/fees/page_1.html", "without a hash"}, {name, "all from keep:work/visa/fees", "the folder or object it is in"},
 	} {
-		out, _ := w.keep(0, "check", "--json", "--citing", x.asked, "--refs-in", w.write("r.md", x.text))
+		want := 0
+		if x.how == store.Whole {
+			want = 1 // it is said, and cites nothing
+		}
+		out, _ := w.keep(want, "check", "--json", "--citing", x.asked, "--refs-in", w.write("r.md", x.text))
 		var p struct {
 			Line int
 			How  string

@@ -135,7 +135,7 @@ func (c *checkCmd) refs(g *cli) error {
 		}
 	}
 	f := g.home.Finder()
-	total, silent := 0, []string{}
+	total, silent := 0, 0
 	all := texts(c.places())
 	hidden := []string{}
 	given := c.given()
@@ -173,7 +173,7 @@ func (c *checkCmd) refs(g *cli) error {
 		total += j.References
 		if j.References == 0 {
 			if t.found {
-				silent = append(silent, name)
+				silent++
 				continue
 			}
 			g.code = max(g.code, exitProblem)
@@ -203,26 +203,24 @@ func (c *checkCmd) refs(g *cli) error {
 			fmt.Fprintln(g.out)
 		}
 	}
-	if n := len(silent); n > 0 && total > 0 {
-		some := silent
-		more := ""
-		if n > 5 {
-			some, more = silent[:5], fmt.Sprintf(" and %d more", n-5)
-		}
-		fmt.Fprintf(g.err, "note: files that cite nothing: %d: %s%s\n", n, strings.Join(some, ", "), more)
+	if silent > 0 && total > 0 {
+		fmt.Fprintf(g.err, "note: files that cite nothing: %d\n", silent)
 	}
-	if total == 0 && g.code == exitOK { // only folders, and nothing in them cites anything
+	last := map[string]any{}
+	if total == 0 && g.code == exitOK { // only folders, and nothing in them cites anything; a text that was named has said so itself
 		g.code = exitProblem
-		if !c.JSON && !slices.ContainsFunc(all, func(t text) bool { return !t.found && !t.dark }) {
+		if last["references"], last["note"] = 0, nothingToCheck; !c.JSON {
 			fmt.Fprintf(g.out, "%s: %s\n", strings.Join(append(c.RefsIn, c.Sources...), ", "), nothingToCheck)
 		}
 	}
 	if len(hidden) > 0 { // last, where nobody can miss it: this is where a green answer would mislead
-		someOf(hidden)
-		if c.JSON {
-			return g.json(map[string]any{"hidden_not_read": hidden})
+		some := someOf(hidden)
+		if last["hidden_not_read"] = hidden; !c.JSON {
+			fmt.Fprintf(g.err, "note: hidden folders and files were NOT looked into: %s. Name one to have it checked too\n", some)
 		}
-		fmt.Fprintf(g.err, "note: hidden folders and files were NOT looked into: %s. Name one to have it checked too\n", someOf(hidden))
+	}
+	if c.JSON && len(last) > 0 {
+		return g.json(last)
 	}
 	return nil
 }
@@ -287,10 +285,10 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 			}
 			e, named, newer := f.Look(r)
 			x.OK = named
-			if e != nil && e.Run.Failed() {
+			if e != nil && e.Failure() != "" {
 				x.Failed = true
 				if !quiet {
-					fmt.Fprintf(g.err, "%s:%d: note: printed by a command that failed: %s\n", name, r.Line, e.Run.How())
+					fmt.Fprintf(g.err, "%s:%d: note: printed by a command that failed: %s\n", name, r.Line, e.Failure())
 				}
 			}
 			if !named {

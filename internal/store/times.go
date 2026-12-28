@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,7 +22,7 @@ func ParseSpan(s string) (d time.Duration, ok bool, err error) {
 	unit := map[byte]time.Duration{'m': time.Minute, 'h': time.Hour, 'd': 24 * time.Hour, 'w': 7 * 24 * time.Hour}
 	if len(s) > 1 {
 		if u, known := unit[s[len(s)-1]]; known {
-			if n, e := strconv.ParseFloat(s[:len(s)-1], 64); e == nil && n >= 0 && n < 1e6 {
+			if n, e := strconv.ParseFloat(s[:len(s)-1], 64); e == nil && n >= 0 && n*float64(u) < 100*366*24*float64(time.Hour) {
 				return time.Duration(n * float64(u)), true, nil
 			}
 		}
@@ -101,14 +102,42 @@ func itemTime(raw string, zone *time.Location) (time.Time, bool) {
 	}
 	t, _, err := parseUnit(s, zone)
 	if err != nil && len(s) >= 19 {
-		// With an offset in digits there is one way to read it. PST or CST is several places, and 12/11 two days.
+		// With an offset in digits there is one way to read it. PST or CST is several places, and 12/11 two days; see inItsZone.
 		for _, l := range offsets {
 			if t, err := time.Parse(l, s); err == nil {
 				return t, true
 			}
 		}
 	}
+	if err != nil {
+		if t, ok := inItsZone(s, zone); ok {
+			return t, true
+		}
+	}
 	return t, err == nil && !strings.HasPrefix(raw, "{") && len(s) >= 10
+}
+
+var zoneName = regexp.MustCompile(`^(.{16,}) ([A-Z]{3,5})$`)
+
+// inItsZone reads "2026-12-25 17:06:00 PST" where that is what the zone of the source itself is called at that moment. Then
+// there is no second way to read it; under any other name there is.
+func inItsZone(s string, zone *time.Location) (time.Time, bool) {
+	m := zoneName.FindStringSubmatch(s)
+	if m == nil {
+		return time.Time{}, false
+	}
+	wall, _, err := parseUnit(m[1], time.UTC)
+	t, _, err2 := parseUnit(m[1], zone)
+	if err != nil || err2 != nil {
+		return time.Time{}, false
+	}
+	for _, by := range []time.Duration{0, time.Hour, -time.Hour} { // the hour that comes twice has two names
+		c := t.Add(by).In(zone)
+		if name, _ := c.Zone(); name == m[2] && c.Format("2006-01-02T15:04:05.999999999") == wall.Format("2006-01-02T15:04:05.999999999") {
+			return c, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // Localtime is a link to the zone of this machine. The tests put their own in its place.

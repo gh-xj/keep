@@ -218,6 +218,7 @@ func TestRunLoginOnTheCommandLine(t *testing.T) { // INV-30, INV-17
 
 func TestRunLoginInTheOutput(t *testing.T) { // INV-30, INV-17
 	w := newWorld(t)
+	w.strict()
 	w.set("none")
 	mark := w.p("ran")
 	before := tree(t, w.p("root/bank"))

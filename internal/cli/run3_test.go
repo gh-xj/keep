@@ -54,6 +54,7 @@ func TestDataIsNeverTheScript(t *testing.T) { // INV-30
 
 func TestTheScriptHasNoLoginThatACommandLineMayNot(t *testing.T) { // INV-9
 	w := newWorld(t)
+	w.strict()
 	w.set("none")
 	p := "Hunter2" + "x9Kq"
 	for _, l := range []string{"cu" + "rl -u joe:" + p + " https://h/", "mysql -p" + p, "PGPASS" + "WORD=" + p + " true", "export API2_TO" + "KEN=" + p + "7Lm2", "http http://joe:" + p + "@h/", "x --pass" + "word " + p, "connect(pass" + `word="` + p + `")`, `h = {"Authorization": "Bearer abcd1234` + `efgh5678ijkl"}`} {
@@ -125,6 +126,7 @@ func TestCitationsTheReviewFound(t *testing.T) { // INV-20
 
 func TestScriptLinesAreReadAsAProgram(t *testing.T) { // INV-9
 	w := newWorld(t)
+	w.strict()
 	w.set("none")
 	p, word := "Hunter2"+"x9KqLm", "pass"+"word"
 	for _, l := range []string{

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -38,6 +39,7 @@ const (
 	ExplainedTooWide  Code = "explained-too-wide"
 	Silent            Code = "silent"
 	NoData            Code = "no-data"
+	OnlyNothing       Code = "only-nothing"
 	LargeNotRead      Code = "large-not-read"
 	StateNotWritten   Code = "state-not-written"
 	PointerGone       Code = "pointer-gone"
@@ -95,11 +97,19 @@ func (r *Report) blind(err error) {
 	r.add(code, "%s", text)
 }
 
+// lostText is for a source of which nothing is there; keep never makes it anew by itself, because an empty mount point looks the same.
+func (h *Home) lostText(name, at string) string {
+	return fmt.Sprintf("if that is on a disk, attach it; if there is a copy, put it back in %s. Only when it is lost for good: take the line %s: out of %s, and declare it again", at, name, h.List)
+}
+
 // written says where the text of a lost source.yaml can be had again: every arrival that saw it change wrote it down.
 func (h *Home) written(name string) []string {
 	m, err := h.folders()
 	if err != nil {
 		return nil
+	}
+	if left, _ := os.ReadDir(filepath.Join(m[name], "arrivals")); len(left) == 0 {
+		return []string{h.lostText(name, m[name])}
 	}
 	s := &Source{Name: name, Folder: m[name]}
 	all, _, err := s.loadOnce()

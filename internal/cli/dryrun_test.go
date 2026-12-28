@@ -30,16 +30,18 @@ func (w *world) everything() string {
 
 func TestDryRun(t *testing.T) { // INV-2: it says what put would say, and leaves everything as it was
 	w := newWorld(t)
+	w.strict()
 	w.papers()
 	a, big := w.write("in/a.txt", "one"), w.write("in/big.txt", strings.Repeat("long ", 50))
 	w.keep(0, "put", "work", a, big)
 	before := w.everything()
-	out, _ := w.keep(0, "put", "work", "--dry-run", "--refs", a, w.write("in/b.txt", "two"))
+	none, out := w.keep(0, "put", "work", "--dry-run", "--refs", a, w.write("in/b.txt", "two"))
 	w.has(out, "nothing was stored")
 	w.has(out, "1 new files, 1 already kept")
 	w.has(out, "it would be called b.txt")
-	if strings.Contains(out, "sha256:") || strings.Contains(out, "arrival 2") {
-		t.Fatalf("something to cite that is not there: %s", out)
+	w.has(out, "not stored yet; it would be cited as keep:work/b.txt sha256:")
+	if none != "" || strings.Contains(out, "arrival 2") {
+		t.Fatalf("something to cite that is not there: %s", none)
 	}
 	w.write("in/big.txt", "short")
 	_, e := w.keep(3, "put", "work", "--dry-run", big) // as put would exit

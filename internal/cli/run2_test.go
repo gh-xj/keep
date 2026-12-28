@@ -156,6 +156,7 @@ func TestRunWhichIsTheScript(t *testing.T) {
 
 func TestRunScriptAtTheDoor(t *testing.T) { // INV-9
 	w := newWorld(t)
+	w.strict()
 	w.set("none")
 	ran := w.p("ran")
 	s := w.write("x.sh", "touch "+ran+"\necho '{\"to"+"ken\": \"'abcd1234efgh5678'\"}' > /dev/null\npass"+"word=Qx7vT2mK9pLw\n")

@@ -14,6 +14,7 @@ import (
 // Handing over what a failed command printed does not put it in the place of the good answer from before.
 func TestAFailedAnswerIsNotTheNewestVersion(t *testing.T) { // INV-30
 	w := newWorld(t)
+	w.strict()
 	w.papers()
 	f := w.write("said.txt", "tok"+"en="+madeUp+"\nERROR 500 half a page\n")
 	w.keep(0, "run", "work", "--name", "sub/rep.txt", "--", "echo", "total 42")
@@ -40,6 +41,7 @@ func TestAFailedAnswerIsNotTheNewestVersion(t *testing.T) { // INV-30
 // What was read in the middle of a month does not show all of it, whenever it is handed over.
 func TestHandedOverLaterItIsAsOldAsItWas(t *testing.T) { // INV-30
 	w := newWorld(t)
+	w.strict()
 	w.set("31d")
 	f := w.write("said.txt", "tok"+"en="+madeUp+"\n")
 	out, _ := w.keep(1, "run", "bank", "--json", "--name", "dec.txt", "--covers", "2026-12", "--", "cat", f)
@@ -54,6 +56,7 @@ func TestHandedOverLaterItIsAsOldAsItWas(t *testing.T) { // INV-30
 
 func TestTheCommandToHandOverCanBePasted(t *testing.T) { // INV-30
 	w := newWorld(t)
+	w.strict()
 	w.papers()
 	f := w.write("said.txt", `{"-token":"`+madeUp+`"}`)
 	out, _ := w.keep(1, "run", "work", "--json", "--name", "r.txt", "--under=-x", "--by=-me", "--", "cat", f)
@@ -83,6 +86,7 @@ func TestTheCommandToHandOverCanBePasted(t *testing.T) { // INV-30
 // Folders have more than one path, and most Macs take WORK for work.
 func TestTheFolderByAnotherPath(t *testing.T) { // INV-30
 	w := newWorld(t)
+	w.strict()
 	w.papers()
 	f := w.write("said.txt", "tok"+"en="+madeUp+"\n")
 	if err := os.MkdirAll(w.p("here/below"), 0o755); err != nil {

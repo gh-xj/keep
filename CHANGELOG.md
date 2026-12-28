@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.5.4 — 2026-12-27
+
+> **First bring every machine that reads a source to 0.5.4, then write `quiet` (for files) or `logins` into its `source.yaml`.** An older `keep` calls such a
+> `source.yaml` invalid: it stores nothing there, and `check` exits 4 for that source, never green. Sources without the two work with both.
+
+**The door now has two answers, and that changes what it does by default.** What is a login beyond doubt is refused: private keys, a browser's cookies, headers with a login in them, and
+tokens whose form is known (GitHub, AWS, Slack, OpenAI and others) behind the name of a login. A field that is *only named* like a login (`api_key = ...`, `password: ...`) used to be refused too;
+**it is stored now**, with a warning, its name on record (`may_hold_login`) and a note at every `check`; the exit code is 0. Nearly everything that was refused for its name alone was an example or the number of a page, and the original was lost.
+A known token in the middle of a text, which was stored without a word, is stored with that warning. To have all of these refused, write `logins: strict` in the `source.yaml`. The same holds for what `run` stores and for its script;
+a login on the command line of `run` is refused as before. SECURITY.md says how to take a login out again. A Google key (`AIza...`) in a web page is stored with a warning, elsewhere refused. New refusals, of what was stored without a word: a private key inside a string or a program; a token of a known form as the whole value of a name that ends in `token`, `key` or `secret`
+(`GITHUB_TOKEN=ghp_...`); cookies as a browser's extension exports them, and a Netscape file that does not begin with its headline; a login in a header or cookie of a copied `curl` command; `auth` in the settings of docker and npm.
+
+From a list of 22 gaps that somebody who used it wrote down:
+
+- **Files that are looked at every day, and often have nothing new.** Declare `quiet: 3d`, and `put --nothing --covers 2026-12-27` stands for that day.
+  For longer than that it rings: a collector whose login has run out says "nothing" as well. See `docs/format.md`. A source without `quiet` works as before, and `put` says how to add it.
+- `put --saw LIST --taken TIME`, for a list that was read a few minutes ago. A list older than the last one is refused.
+- `put --name NAME FILE`, also for rows: `--name chat-ann.jsonl export.json`, or `-`.
+- Rows with a time such as `2026-12-25 17:06:00 PST` are read when that is what the zone of the source is called then. Rows kept before, marked as without a time, get theirs now; the mark stays until it is explained.
+- `check` says how many names on the list of `--saw` were never handed over; what to do when the folder of a source is gone; and, when all that was put is old, that somebody has to look now.
+- `put` says when a new version has no note `from` and the one before it had one. It is not taken over: the address may have changed.
+- `put --dry-run --refs` shows the line by which a file would be cited, on standard error, and nothing on standard output.
+- `declare --json`. `keep --help` names `KEEP_ROOT` and `KEEP_SOURCES`.
+- Logins: `ticket=ST-...` and `TGT-...`, `<br/>password = "..."`, and a random value one level below a listed field count as named like one. No longer: `not_sent` and the like, `token: 1password`,
+  a value that is only markup or a placeholder once its escapes are undone (`api_key = &quot;sk-your-key&quot;`), and an HTML page of one line with "token" between two commas.
+
+What was called good and is not, or got lost:
+
+- `check --refs-in FOLDER` with no citation in it said nothing at all, with exit 1, when a small hidden file (`.gitkeep`) or a link to a folder
+  lay in it, and with `--json` always. It is said now; with `--json` in a last object, `references` 0 and a `note`. The exit code stays 1; `--json` tells it from a bad citation.
+- `run --must-say '0 rows'` was content with `10 rows`. A text that begins or ends with a digit now has to stand where the number does; `1.0`, `1,000`, `1_000`, `1e6`, `1e-6`, `1’000`, `0x10`, `-5` and `.5` are one number.
+- What a failed command printed and `keep` had refused is not taken by `put` under its own name any more, only under `failed/`, also when the command to hand it over is not the one that was given.
+- `run` with a token of a known form anywhere in its command line, and `put --note` with one, are refused: both are written down.
+  So in a line of CSV `id,5` is not found in `id,5,100`: ask for more of the line there.
+- Output of `run` that was refused and then handed over:
+  - it counts as read when the command ended, to the fraction of a second. It was cut to the second, and could end up behind an older version of the same second;
+  - it keeps the command line, and the place and hash of the script, as notes (`command`, `script`), and no `origin` in a folder that is to be deleted.
+    `run.json` beside the output has them for `put`; they are not printed, since the door does not know every login;
+  - when the command failed, `latest`, `diff`, `ls --arrivals` and `check --refs-in` say so as they do for what `run` stored itself, and `latest NAME` says when it has failed since.
+- `check --citing` for a row or a file no longer counts a line that names only its object or folder (`keep latest mail messages`). Such lines are told in one note, and do not make the exit code 0.
+
+`check --citing` also finds, and says which it is:
+
+- the lines that use a footnote, `[k1]` or `[^1]`, when the citation stands behind that label in the same file;
+- a number out of its name that stands alone, such as that of a mail (`gmail:<id>`): the ID of a row from 8 characters on, or 12 and more hex digits in the name of a file. Not one that begins with a date, nor inside the citation of another original;
+- the address it came from (`--note from=https://...`), with or without `https://` and `www.`; with another query it is another page;
+- a citation that is cut short with `…` or `...`.
+
+It names other bytes that came from the same address. What was not looked at is said in a few short lines, `.work` first, and in the first sentence when nothing was found; pictures, PDF and the like are
+counted by kind, except one beside a file that cites the original. It ends with a `grep` to copy, which looks into hidden folders too. Two empty files are no longer "the same bytes".
+
+Said more clearly:
+
+- `run --refs` with an empty output says why there is no line to cite it by, and what to do: let the same command also find something that must be there.
+- A refusal says first how to delete the output, then how to let it through, and that failed output does not take the place of a good one.
+- `run` reminds of output that earlier runs left in the folder for temporary files.
+- `keep latest t/a.txt`, or a citation without its source, is answered with how it is written.
+- A login behind a literal `\n` on a command line is named `password`, not `npassword`.
+- "files that cite nothing" is only a number.
+
 ## 0.5.3 — 2026-12-27
 
 - `check --citing REFERENCE --refs-in FOLDER` lists every place that cites an original: file, line, text. For a correction that has

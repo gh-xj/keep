@@ -3,6 +3,8 @@ package store
 import (
 	"errors"
 	"io"
+	"iter"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,6 +24,10 @@ type Asked struct {
 	Damaged bool                // it is cited by its hash, and cannot be opened any more
 	Lost    bool                // some of what that source keeps cannot be read, and its hashes are not looked for
 	held    map[string]bool     // what Open said, since many places cite the same
+	others  map[string]bool     // SOURCE/NAME that has the number in it: is there such an original
+	Moved   []string            // names of other bytes that came from the same address
+	numbers []string            // what in its name is a number of its own, such as that of a mail
+	pages   []string            // the addresses it came from, as page has them
 	Also    []string            // other names of the same bytes in that source; a citation without a hash may use one
 }
 
@@ -33,7 +39,10 @@ type Place struct {
 }
 
 // ways to cite, the best first: a line is named once, for the best one in it.
-var ways = []string{"", "with another hash", "without a hash", "under another name", "only its hash", "the folder or object it is in"}
+var ways = []string{"", "with another hash", "without a hash", "under another name", "cut short, may be it", "only its hash", "only its number", "only its address", Whole}
+
+// Whole is a mention of everything in a folder or an object. It cites no part of it.
+const Whole = "the folder or object it is in"
 
 const dressing = "[ \\t\\r\\x{a0}\\x{3000}>*#|`_(（)）\\[\\],;\"'+-]*" // what may stand between a name and its hash, in a table or a quote
 
@@ -49,7 +58,7 @@ var (
 
 // Citing makes the question, or says that there is no such original: a mistake must not read as "nowhere".
 func (f *Finder) Citing(r Ref) (*Asked, error) {
-	a := &Asked{f: f, ref: r, sums: map[string][]string{}, held: map[string]bool{}}
+	a := &Asked{f: f, ref: r, sums: map[string][]string{}, held: map[string]bool{}, others: map[string]bool{}}
 	want := func(sum string) { a.sums[sum[:12]] = append(a.sums[sum[:12]], sum) }
 	s, err := f.shelf(r.Source)
 	if err == nil {
@@ -113,11 +122,14 @@ func (f *Finder) Citing(r Ref) (*Asked, error) {
 	if s != nil && !a.rows && !strings.HasSuffix(r.Name, "/") {
 		for _, x := range s.all {
 			for _, m := range x.Set {
-				if other := cleanName(m.Path); a.wanted(m.SHA256) && other != cleanName(r.Name) && !slices.Contains(a.Also, "keep:"+r.Source+"/"+other) {
+				if other := cleanName(m.Path); m.Bytes > 0 && a.wanted(m.SHA256) && other != cleanName(r.Name) && !slices.Contains(a.Also, "keep:"+r.Source+"/"+other) {
 					a.Also = append(a.Also, "keep:"+r.Source+"/"+other)
 				}
 			}
 		}
+	}
+	if s != nil {
+		a.traces(s)
 	}
 	head := `^(?i:keep(?:[ \t\x{a0}]*[:：∶﹕]` + wrap + open + `|[ \t]+(?:latest|diff)[ \t]+` + open + `|[ \t]+))(?i:` + regexp.QuoteMeta(r.Source) + `)(?:[/／\\]|[` + "`" + `"']?[ \t:]+[` + "`" + `"']?)` + wrap
 	stem := strings.TrimSuffix(r.Name, "/")
@@ -293,6 +305,7 @@ func isHex(c byte) bool { return c|0x20 >= 'a' && c|0x20 <= 'f' || c >= '0' && c
 func (a *Asked) in(text string, add func(at int, how string)) {
 	folder := strings.HasSuffix(a.ref.Name, "/")
 	object := a.rows && !strings.Contains(a.ref.Name, "#")
+	var named [][2]int     // where the very name stands, of whatever version
 	mine := map[int]bool{} // where a hash begins that stands behind the very name
 	for i := 0; i+4 < len(text); i++ {
 		if text[i]|0x20 != 'k' || i > 0 && alnum(text[i-1]) && !coloured.MatchString(text[max(0, i-24):i]) || !strings.EqualFold(text[i:i+4], "keep") {
@@ -304,13 +317,18 @@ func (a *Asked) in(text string, add func(at int, how string)) {
 		}
 		m := a.name.FindStringIndex(here)
 		if m == nil {
+			if a.cutShort(here) {
+				add(i, "cut short, may be it")
+				continue
+			}
 			if a.within != nil {
-				if m := a.within.FindStringIndex(here); m != nil && ends.MatchString(here[m[1]:]) {
-					add(i, "the folder or object it is in")
+				if m := a.within.FindStringIndex(here); m != nil && (ends.MatchString(here[m[1]:]) || strings.HasPrefix(here[m[1]:], "…") || strings.HasPrefix(here[m[1]:], "...")) {
+					add(i, Whole)
 				}
 			}
 			continue
 		}
+		named = append(named, [2]int{i, i + m[1]})
 		rest := here[m[1]:]
 		if bare := folder && !strings.ContainsAny(here[m[1]-1:m[1]], `/\`) && !strings.HasSuffix(here[:m[1]], "／"); bare || !folder {
 			if goesOn.MatchString(rest) {
@@ -350,6 +368,26 @@ func (a *Asked) in(text string, add func(at int, how string)) {
 			add(i, "with another hash")
 		}
 	}
+	for _, x := range a.numbers {
+		for i := range places(text, x) {
+			if i > 0 && alnum(text[i-1]) || i+len(x) < len(text) && alnum(text[i+len(x)]) {
+				continue
+			}
+			n, _ := slices.BinarySearchFunc(named, i+1, func(n [2]int, at int) int { return n[0] - at }) // the first that begins behind it
+			if n > 0 && i < named[n-1][1] || a.another(text[max(0, i-300):], min(i, 300)) {
+				continue
+			}
+			add(i, "only its number")
+		}
+	}
+	for _, x := range a.pages {
+		for i := range places(text, x[strings.IndexByte(x, '/'):]) { // the host can be in capitals
+			from := i - strings.IndexByte(x, '/')
+			if from >= 0 && strings.EqualFold(text[from:i], x[:i-from]) && pageBefore(text[:from]) && !goesOnAs(text[from+len(x):]) {
+				add(from, "only its address")
+			}
+		}
+	}
 	for i := 0; i < len(text); i++ {
 		end := i
 		for end < len(text) && isHex(text[end]) {
@@ -386,5 +424,156 @@ func (a *Asked) byHash(text string, hash int, add func(at int, how string)) {
 			}
 		}
 	}
+	if how == "only its hash" || how == "under another name" {
+		if strings.HasPrefix(nothingHash, strings.ToLower(text[hash:hash+12])) { // that of every empty file
+			return
+		}
+	}
 	add(at, how)
+}
+
+const nothingHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+var (
+	longNumber = regexp.MustCompile(`[0-9a-fA-F]{12,}`)
+	aDay       = regexp.MustCompile(`^(?:19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]*$`) // with its time or without
+	short      = regexp.MustCompile("^(?i:keep(?:[:：∶﹕]" + open + `|[ \t]+latest[ \t]+)([a-z0-9-]+))(?:/|[ \t]+)` + "['\"]?" + `([^\n"<>|` + "`" + `]{3,300}?)(?:…|\.{3})([^\s"'<>|` + "`" + `]*)`)
+	inCitation = regexp.MustCompile("(?i:keep):([a-z0-9-]+)/([^\\s\"'<>|`]*)$")
+	restOfName = regexp.MustCompile("^[^\\s\"'<>|`)\\]]*")
+	onward     = regexp.MustCompile(`^(?:[0-9A-Za-z_%~=-]|/+[0-9A-Za-z_%~-]|\.[0-9A-Za-z])`) // the address is a longer one
+)
+
+// traces collects what else than its name and hash leads to an original: a number in its name, and the address it came from.
+func (a *Asked) traces(s *shelf) {
+	if _, id, one := strings.Cut(a.ref.Name, "#"); a.rows && one {
+		if len(id) >= 8 && strings.ContainsAny(id, "0123456789") && !aDay.MatchString(id) {
+			a.numbers = append(a.numbers, id)
+		}
+	} else if !a.rows && !strings.HasSuffix(a.ref.Name, "/") {
+		for _, x := range longNumber.FindAllString(a.ref.Name[strings.LastIndexByte(a.ref.Name, '/')+1:], -1) {
+			if strings.ContainsAny(x, "0123456789") && !aDay.MatchString(x) && !slices.Contains(a.numbers, x) {
+				a.numbers = append(a.numbers, x)
+			}
+		}
+	}
+	if a.rows || strings.HasSuffix(a.ref.Name, "/") {
+		return
+	}
+	type came struct{ name, page, sum string }
+	var all []came
+	for _, x := range s.all {
+		for _, m := range x.Set {
+			from := m.Notes["from"]
+			if from == "" {
+				from = x.Notes["from"]
+			}
+			if p := page(from); p != "" {
+				all = append(all, came{cleanName(m.Path), p, m.SHA256})
+			}
+		}
+	}
+	for _, x := range all {
+		if a.wanted(x.sum) && !slices.Contains(a.pages, x.page) {
+			a.pages = append(a.pages, x.page)
+			if plain, err := url.PathUnescape(x.page); err == nil && plain != x.page {
+				a.pages = append(a.pages, plain)
+			}
+		}
+	}
+	for _, x := range all {
+		if other := "keep:" + s.source.Name + "/" + x.name; slices.Contains(a.pages, x.page) && !a.wanted(x.sum) && x.name != cleanName(a.ref.Name) && !slices.Contains(a.Moved, other) {
+			a.Moved = append(a.Moved, other)
+		}
+	}
+}
+
+// page writes an address so that two people write it the same: without https://, www. and a / at its end. A bare host is
+// no page: everybody names it.
+func page(address string) string {
+	_, rest, ok := strings.Cut(address, "://")
+	if !ok || !strings.HasPrefix(strings.ToLower(address), "http") {
+		return ""
+	}
+	host, path, _ := strings.Cut(strings.TrimRight(rest, "/"), "/")
+	if path == "" {
+		return ""
+	}
+	return strings.TrimPrefix(strings.ToLower(host), "www.") + "/" + path
+}
+
+// pageBefore says that what stands before a host is not part of a longer one.
+func pageBefore(before string) bool {
+	if n := len(before); n >= 4 && strings.EqualFold(before[n-4:], "www.") {
+		before = before[:n-4]
+	}
+	return before == "" || !alnum(before[len(before)-1]) && before[len(before)-1] != '-' && before[len(before)-1] != '.'
+}
+
+// another says that what stands there is in the citation of an original that there is, and that is not this one.
+func (a *Asked) another(text string, at int) bool {
+	m := inCitation.FindStringSubmatch(text[:at])
+	if m == nil {
+		return false
+	}
+	name := strings.TrimRight(m[2]+restOfName.FindString(text[at:]), ".,;:!?*_")
+	key := m[1] + "/" + name
+	is, known := a.others[key]
+	if !known {
+		is, _ = a.f.called(Ref{Source: strings.ToLower(m[1]), Name: name})
+		a.others[key] = is
+	}
+	return is
+}
+
+func goesOnAs(rest string) bool {
+	return onward.MatchString(rest) || len(rest) > 1 && rest[0] == '?' && alnum(rest[1]) && !strings.HasPrefix(rest, "?utm_") // another page
+}
+
+// places gives where a text stands in another one.
+func places(text, x string) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		for from := 0; ; {
+			i := strings.Index(text[from:], x)
+			if i < 0 || !yield(from+i) {
+				return
+			}
+			from += i + 1
+		}
+	}
+}
+
+// cutShort says that this mention ends in dots, and that its name begins as the one asked for does.
+func (a *Asked) cutShort(here string) bool {
+	m := short.FindStringSubmatch(here)
+	if m == nil || !strings.EqualFold(m[1], a.ref.Source) || len(m[2]) >= len(a.ref.Name) || !strings.HasPrefix(a.ref.Name, m[2]) {
+		return false
+	}
+	if end := strings.TrimRight(m[3], ".,;:!?)]}*_"); strings.HasPrefix(end, "/") || strings.HasSuffix(m[2], "/") { // visa/.../page.html
+		return len(end) > 1 && strings.HasSuffix(a.ref.Name, end)
+	}
+	return true
+}
+
+// Words gives what to search for by hand: the last part of its name, its number and its address.
+func (a *Asked) Words() (out []string) {
+	object, id, one := strings.Cut(a.ref.Name, "#")
+	name := strings.TrimSuffix(object, "/")
+	name = name[strings.LastIndexByte(name, '/')+1:]
+	if a.rows && one {
+		if len(a.numbers) == 0 {
+			name += "#" + id
+		} else {
+			name = id
+		}
+	} else {
+		name = a.ref.Name[strings.LastIndexByte(strings.TrimSuffix(a.ref.Name, "/"), '/')+1:]
+		name = strings.TrimSuffix(name, "/")
+	}
+	out = append(out, name)
+	for _, x := range append(slices.Clone(a.numbers), a.pages...) {
+		if !slices.Contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	return out
 }

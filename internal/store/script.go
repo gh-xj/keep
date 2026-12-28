@@ -182,7 +182,7 @@ func (s *Source) scriptEntry(k kept) Entry {
 }
 
 // takeScript puts the script by, through the same door as anything that comes in.
-func (c *captured) takeScript(dir, name string, o RunOptions) (err error) {
+func (c *captured) takeScript(s *Source, dir, name string, o RunOptions) (err error) {
 	const not = "Nothing was run, and nothing was stored"
 	if c.waived, err = readWaivers(o.NotALogin); err != nil {
 		return err
@@ -193,10 +193,12 @@ func (c *captured) takeScript(dir, name string, o RunOptions) (err error) {
 	if c.script == nil {
 		return nil
 	}
-	field, never, err := credentialIn(c.script.from, c.waived.pass)
+	d := s.door(c.waived)
+	field, never, err := d.ask(c.script.from)
 	if err == nil && field == "" && !c.waived.told {
-		field, err = loginInLines(c.script.from, c.waived.pass)
+		field, err = loginInLines(c.script.from, d.pass)
 	}
+	c.maybe = d.maybe
 	switch {
 	case err != nil:
 		return fmt.Errorf("%s: %w. %s", c.Script.Origin, err, not)

@@ -57,6 +57,7 @@ type Record struct {
 	Taken     time.Time `json:"taken"`
 	Declared  Declared  `json:"declared"`
 	Covers    string    `json:"covers,omitempty"`
+	Nothing   bool      `json:"nothing,omitempty"` // files with a quiet: there was nothing in that period
 	Failed    []string  `json:"failed,omitempty"`
 	Partial   bool      `json:"partial,omitempty"`
 	Folders   []string  `json:"folders,omitempty"` // files: the folders handed over, also empty ones
@@ -67,8 +68,9 @@ type Record struct {
 	Set       []Member  `json:"set,omitempty"`
 	Looks     []Look    `json:"looks,omitempty"` // put --saw
 	Pointers  *Pointers `json:"pointers,omitempty"`
-	Run       *Run      `json:"run,omitempty"`         // keep run
-	NotALogin []Waiver  `json:"not_a_login,omitempty"` // put --not-a-login
+	Run       *Run      `json:"run,omitempty"`            // keep run
+	NotALogin []Waiver  `json:"not_a_login,omitempty"`    // put --not-a-login
+	MayHold   []string  `json:"may_hold_login,omitempty"` // fields that are named like a login, and were stored
 	Sums      string    `json:"sums"`
 	Previous  string    `json:"previous,omitempty"`
 
@@ -88,6 +90,9 @@ type Record struct {
 
 	Unshown  []Unshown  `json:"-"` // files that came with a note latest will not show
 	Filled   *time.Time `json:"-"` // put: up to when check will count its period, nil if not at all
+	TooLong  bool       `json:"-"` // put: for longer than quiet there was only "nothing", so check rings
+	NoFrom   []string   `json:"-"` // files whose version before has a note from, and this one has none
+	MayIn    []string   `json:"-"` // put: the files that these fields are in
 	Unread   string     `json:"-"` // put: where the first row without a readable id or time is, and what it lacks
 	Unwaived []string   `json:"-"` // put --not-a-login: names that nothing needed
 }
@@ -324,6 +329,19 @@ func (s *Source) fill(r *Record, all []*arrival) {
 	now := &arrival{Record: *r, raw: []byte{'{'}}
 	p := s.proofs(append(slices.Clone(all), now))
 	from, _, err := ParsePeriod(r.Covers, s.Loc)
+	if r.Nothing && err == nil {
+		mine := s.nothings([]*arrival{now})[0]
+		r.Filled = &mine.to
+		var had []span
+		for _, x := range p {
+			had = append(had, x.span)
+		}
+		nothing := s.nothings(append(slices.Clone(all), now))
+		for _, x := range onlySaid(append(had, s.restarts(had, nothing, time.Time{})...), nothing, time.Time{}) {
+			r.TooLong = r.TooLong || s.tooLong(x) && !mine.from.Before(x.from) && mine.from.Before(x.to)
+		}
+		return
+	}
 	for i, x := range p { // the same again: an earlier arrival shows that period already
 		if err == nil && (x.arrival == now || !r.Partial && len(r.Failed) == 0 && !x.from.After(from) && x.to.After(from)) && (r.Filled == nil || x.to.After(*r.Filled)) {
 			r.Filled = &p[i].to

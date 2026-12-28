@@ -12,6 +12,7 @@ import (
 // A command that ran may not be one to run again, so what it printed is never thrown away.
 func TestWhatARunPrintedIsNotLost(t *testing.T) { // INV-30
 	w := newWorld(t)
+	w.strict()
 	w.papers()
 	body := "usage\ntok" + "en=" + madeUp + "\n"
 	f := w.write("said.txt", body)
@@ -53,8 +54,8 @@ func TestWhatARunPrintedIsNotLost(t *testing.T) { // INV-30
 		}
 		return nil
 	})
-	if len(held) != 2 || held["r.txt"] != body || held["r.txt.stderr"] != "oops\n" {
-		t.Fatal(len(held), "files, not the two that it printed")
+	if len(held) != 3 || held["run.json"] == "" || held["r.txt"] != body || held["r.txt.stderr"] != "oops\n" {
+		t.Fatal(len(held), "files, not the two that it printed and the one about the run")
 	}
 	line := func(text, begins string) string { // the command as it is printed, for a shell
 		t.Helper()

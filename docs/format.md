@@ -53,6 +53,9 @@ period it covers (or `none`), and missing months are found by that. A source wit
 
 ## source.yaml
 
+**`quiet` for files and `logins` need 0.5.4 on every machine that reads the source, before they are written here.** An older `keep` calls the file invalid, stores
+nothing there and exits 4 for it.
+
 ```yaml
 name: chats
 what: chat messages, as the exporter returns them
@@ -60,7 +63,8 @@ who: chat-collector               # who fetches it and gets asked when it breaks
 kind: rows
 every: 1d                         # somebody looks at least this often
 due: 45d                          # files, optional: how long after a period ends the next one may take to arrive
-quiet: 30h                        # rows: its longest normal silence, or none
+quiet: 30h                        # rows: its longest normal silence, or none; files, optional: for how long "nothing" may stand for its period
+logins: strict                    # optional: refuse what is only named like a login too; else it is stored with a warning
 zone: America/Los_Angeles         # its days and months are counted here, wherever you are
 id: [local_id, timestamp]         # rows: what makes two rows the same item
 time: timestamp                   # rows: when the item happened
@@ -74,7 +78,7 @@ void:                             # skipped by readers; delete the line to bring
   - {arrival: 3, why: ...}
 changed:                          # needed when every, due or quiet grows, from moves later, or id or time change;
                                   # from: what it was; on: the day it holds from, so earlier holes stay
-  - {what: quiet, from: 30h, to: 48h, on: 2027-02-01, why: ...}
+  - {what: quiet, from: 30h, to: 48h, on: 2027-02-01, why: ...}    # files that had no quiet: from: none
 ```
 
 An unknown field is an error, and so are a second `---` document and a line for an
@@ -85,12 +89,13 @@ arrival that does not exist. `kind` cannot change; declare a new source.
 `arrival`, `source`, `put` (when it was stored), `taken` (when the data was
 read at the source; earlier than `put` for a backfill; `--taken` with only a day
 means the end of it), `declared` (the
-declaration in force), `covers` (files: the period this claims), `failed`
+declaration in force), `covers` (files: the period this claims), `nothing` (files of a source with `quiet`:
+`put --nothing --covers` said that there was nothing in that period), `failed`
 (parts the collector could not read), `partial` (it did not look at everything;
 such an arrival is no look and fills no period or silence, but its data is kept
 and read; when every part has been read, one put without it, `--nothing` if all is
 in, says so), `folders` (files: the folders handed over, also empty ones),
-`handed`, `kept`, `new_versions` (counts), `doubts` (why it was marked),
+`handed`, `kept`, `new_versions` (counts; the same bytes again are a look all the same), `doubts` (why it was marked),
 `set` (files: `path`, `modified`, `at`, `sha256`, `bytes`,
 `shrunk`), `sums` (hash of `SHA256SUMS`),
 `previous` (hash of the record before it).
@@ -99,6 +104,9 @@ in, says so), `folders` (files: the folders handed over, also empty ones),
 the door: one `{field, why}` each, never the value. The files were stored with that value
 in them. `check` shows it as a note at every run, also for a void arrival. Older programs
 pass over it.
+
+`may_hold_login` has the names of fields that are only named like a login (INV-17), and that were stored. Never a value. A
+`source.yaml` with `logins` is invalid for programs before 0.5.4.
 
 Since 0.3.0 it also says where things came from, because nobody can find that out
 later: `format` (1), `program` (name and version), `machine`, `by` (`--by`,
@@ -224,7 +232,7 @@ done | grep '^4a67fd1506934744'
 
 `<folder>` is the folder of the source, the one with `source.yaml` in it;
 `~/.local/share/keep/*` in its place looks through all sources there. The file is
-then `<folder>/arrivals/<arrival>/<path>`; hash it before you trust it. (A path with
+then `<folder>/arrivals/<arrival>/<path>` (its time there is the one the original had; when it was stored is `put` in the record); hash it before you trust it. (A path with
 a backslash or a line break in it is printed escaped, after a backslash.) No row?
 Try again with `''` for `'v1'`, because an id can be written in another way, and with
 `*.jsonl`, because the object can have a new name; every row is then tried, which
@@ -252,7 +260,8 @@ copy is gone.
 - An arrival stored later than now is marked: the clock was wrong.
 - Rows are read by today's `id` and `time`; a row that lacks those fields is read
   by the ones it arrived under. A time without an offset is in the zone its
-  arrival recorded; `-0800` and `-08:00` are read, a name such as `PST` is not.
+  arrival recorded; `-0800` and `-08:00` are read. A name such as `PST` is read only when that zone itself is
+  called so at that moment (`PST` in winter in `America/Los_Angeles`); any other name could be several places, and is not.
 - Two spellings of one id are one id: `"\u00e9"` and `"é"`, `7` and `7.0`.
 - Void arrivals do not count, for reading or for holes.
 - A part in `failed` rings until the next arrival without it: that one says that
@@ -271,8 +280,18 @@ copy is gone.
   no file fills none. A period counts at most up to `taken`, because what came
   later cannot be in it: a month that was read on the 10th is there up to the 10th.
 
-  **"I looked, and there was nothing new"** is no proof of a period, so `--nothing --covers DAY` does not
-  fill one: a collector whose login has run out would turn every month green by itself. There are four ways to say it:
+  **"I looked, and there was nothing new"** is no proof of a period, so without `quiet` `--nothing --covers DAY` does not
+  fill one: a collector whose login has run out would turn every month green by itself. There are five ways to say it:
+
+  0. Somebody looks every day and often there is nothing: declare how long that may go on, `quiet: 3d`. Then
+     `keep put bank --nothing --covers 2026-12-27` stands for that day. `check` names those days each time, `newest` does not
+     count them, and it rings (`only-nothing`) when for longer than `quiet` there was nothing else, from the first such day to
+     the last. When something comes at last the long stretch stays a problem, until a line under `explained` says that it was
+     true; the count then starts anew. `quiet: none` is refused here. To add `quiet` to a source that has data takes a line
+     under `changed`, `{what: quiet, from: none, to: 3d, on: DAY, why: ...}`: it holds from that day on. What was said before
+     `quiet` was declared goes on counting for nothing; say it again.
+     **Every program that reads the source has to be 0.5.4 or later first**: an older one calls a `source.yaml` of files with `quiet`
+     invalid, stores nothing there and exits 4 for it (never green), and reads the other sources as before.
 
   1. Days without anything are normal: do not name periods. The look counts, and `every` rings when nobody looks.
      `keep put bank --covers none new.pdf`, and on an empty day `keep put bank --nothing`
@@ -358,6 +377,7 @@ last moment; without `to` it still goes on), `arrival` and `count`:
 |---|---|
 | `silent` | rows: no item for longer than `quiet` |
 | `no-data` | files: no period covers these days |
+| `only-nothing` | files: for longer than `quiet` there was only `put --nothing` |
 | `not-looked` | nobody looked for longer than `every`; without `from`: never |
 | `parts-not-read` | the last look could not read `count` parts |
 | `marked` | an arrival is stored but looks wrong: explain it or make it void |
@@ -390,11 +410,12 @@ not know as a problem.
 
 `check --citing REFERENCE --refs-in ... --json` prints one object per place: `file`, `line`, `text` and
 `how`: empty for a citation of those very bytes, else `with another hash` (cut short, mistyped, or of something else), `without a hash`,
-`under another name`, `only its hash` or `the folder or object it is in`. A line is named once, for the first of these that is in it.
-A last object always comes, also when nothing was found: `places` and `files_read` (how many), with no place a `note` that this
+`under another name`, `cut short, may be it`, `only its hash`, `only its number` (an ID of 8 characters or more, or 12 hex digits in a file name),
+`only its address` (that of its note `from`), `the folder or object it is in`, or `uses [LABEL]`: a line that points to a place in the same file which begins with that label. A line is named once, for the first of these that is in it.
+A last object always comes, also when nothing was found: `places` (how many, without the last two kinds), `uses` and `whole` (how many of those two) and `files_read`, with no place a `note` that this
 does not show that nothing cites it, and `not_read`, which lists the files and folders that were passed over, and the files that are not plain UTF-8 text all through:
 what can be read of those is searched. The text is searched as it stands and with the escapes of JSON, HTML, links, quoted-printable mail,
-Markdown, TeX and git undone, also when the name itself looks like one (`page=10.html`). Not found: a name that is cut short or put together by a program (`{a,b}.html`, `keep:talks/ann#v1, #v2`),
+Markdown, TeX and git undone, also when the name itself looks like one (`page=10.html`). Not found: a name that is cut short without dots or put together by a program (`{a,b}.html`, `keep:talks/ann#v1, #v2`),
 source and name in two fields, a hash in groups or of fewer than 12 characters without the name, what is in base64 outside of mail, and a name in letters outside ASCII in quoted-printable mail that is not UTF-8. `.git` is not looked into, and that is not said. A hidden file that was not named is only named in `not_read` when it cites something.
 
 `check --refs-in --json` prints one object per text instead: `file`, `references`, `bad`,
@@ -402,8 +423,8 @@ source and name in two fields, a hash in groups or of fewer than 12 characters w
 name something without a hash, which is not looked at), `error` (only when
 the text could not be read) and `refs`, each with `line`, `source`, `sha256`, `ok`, `older`,
 `pointed`, `failed_command` (what a command printed that failed) and, when it does not hold,
-`problem`. No name of a kept file is in it. When hidden folders, or hidden files with `keep:` in them, were passed over, a last object has only
-`hidden_not_read`, their paths.
+`problem`. No name of a kept file is in it. When hidden folders, or hidden files with `keep:` in them, were passed over, a last object has
+`hidden_not_read`, their paths. When only folders were named and nothing in them cites anything, the last object has `references`, 0, and a `note` that says so; the exit code is 1 then as for a citation that does not hold, so a script tells the two apart by this.
 
 Whatever else takes `--json` and cannot answer prints one object with `error`, the text that
 is also on standard error; the exit code says which kind it is.
@@ -412,7 +433,7 @@ is also on standard error; the exit code says which kind it is.
 `arrival`, `put`, `taken`, `handed`, `kept`, `new_versions`, and only where there is
 something to say `by`, `covers`, `failed` (how many parts), `partial`, `marked`,
 `explained`, `void`, `nothing`, `only_pointers`, `pointers` (how many),
-`run` (how the command ended, without its command line and folder), `not_a_login`. No name of a file.
+`run` (how the command ended, without its command line and folder), `not_a_login`, `may_hold_login`. No name of a file.
 
 Exit codes, of every command:
 

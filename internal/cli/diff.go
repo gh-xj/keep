@@ -34,8 +34,8 @@ func (c *diffCmd) Run(g *cli) error {
 		fmt.Fprintln(g.err, "only a pointer: these bytes are not kept, they were read from where they are")
 	}
 	for _, side := range []store.Side{d.Old, d.New} {
-		if side.Run.Failed() {
-			fmt.Fprintf(g.err, "%s was printed by a command that failed: %s\n", side.Title, side.Run.How())
+		if side.Failure != "" {
+			fmt.Fprintf(g.err, "%s was printed by a command that failed: %s\n", side.Title, side.Failure)
 		}
 	}
 	if d.Passed {

@@ -114,6 +114,9 @@ type Entry struct {
 	line []byte // of a row
 }
 
+// Failure says how the command failed that printed it, or "".
+func (e *Entry) Failure() string { return failure(e.Run, e.Notes) }
+
 type Latest struct {
 	List           []Entry
 	Newest         int // the newest arrival; give it to Since next time
@@ -122,6 +125,7 @@ type Latest struct {
 	Pointed        int      // files that are only pointed at
 	Aside          []string // where each of them is, when everything was to be written out
 	Failed         []string // files that were printed by a command that failed, and there is nothing better
+	Since          string   // what was asked for has failed since, and that was handed over
 	Passed         int      // files whose newest version is doubtful, so an older one was given
 }
 
@@ -275,8 +279,13 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			if came.Arrival <= o.Since {
 				continue
 			}
-			if came.Run.Failed() && !script {
-				l.Failed = append(l.Failed, fmt.Sprintf("(%s): %s", came.Run.How(), path))
+			if how := failure(came.Run, came.Notes); how != "" && !script {
+				l.Failed = append(l.Failed, fmt.Sprintf("(%s): %s", how, path))
+			}
+			if k, ok := now[failedFolder+"/"+path]; ok && path == object && later(all, k.by, m.by) {
+				if how := failure(k.by.Run, k.by.Notes); how != "" {
+					l.Since = fmt.Sprintf("a command for it has failed since (%s); what it printed is kept as %s", how, k.Path)
+				}
 			}
 			if list && script {
 				l.List = append(l.List, s.scriptEntry(m))
@@ -353,6 +362,12 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 		return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is%s", s.Name, o.Object, s.Name, s.alike(all, o.Object))}
 	}
 	return l, nil
+}
+
+// later says that one arrival was read after another one.
+func later(all []*arrival, a, b *arrival) bool {
+	order := inOrder(all)
+	return slices.Index(order, a) > slices.Index(order, b)
 }
 
 // firstWith gives the arrival that first brought these bytes under this name, or nil. One of a command

@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -88,6 +89,18 @@ func (r *Run) How() string {
 	return how
 }
 
+// failedNote is the key under which put is told that a command failed: it did not see that itself.
+const failedNote = "failed-command"
+
+// failure says how the command failed that printed this, or "": by keep run itself, or by the note that it wrote into the
+// command to hand refused output over.
+func failure(r *Run, notes map[string]string) string {
+	if r.Failed() {
+		return r.How()
+	}
+	return notes[failedNote]
+}
+
 type RunOptions struct {
 	Command []string
 	Name    string
@@ -109,6 +122,7 @@ type captured struct {
 	script *input // nil when there is none, or only its place and hash are kept
 	stop   chan os.Signal
 	waived *waivers
+	maybe  []string // fields of the script that are named like a login
 }
 
 func (c *captured) record() *Run {
@@ -123,6 +137,7 @@ type ErrRan struct {
 	Why, How, Field string
 	Output, NotKept string // the folder, or why there is none
 	Put, Delete     string // commands to copy
+	Failed          bool   // it is no answer, and goes to failed/ when it is handed over
 	Never           bool   // that field is never let through, so it has to be taken out of the file first
 	Nothing         bool   // it printed nothing, so there is no folder
 }
@@ -140,15 +155,21 @@ func (e ErrRan) Error() string {
 		may += " may have a login in it, and"
 	}
 	text += may + " is set aside in " + e.Output + ", for you only, so do not run the command again just for this."
+	if e.Failed {
+		text += " It is no answer, so handed over it goes to the folder " + failedFolder + "/ and does not take the place of a good one."
+	}
+	if e.Field != "" {
+		text += "\n  if it is a login, and in the end:  " + e.Delete
+	}
 	switch {
 	case e.Field == "":
-		text += "\n  when that is mended:              " + e.Put
+		text += "\n  when that is mended:               " + e.Put + "\n  and in the end:                    " + e.Delete
 	case !e.Never:
-		text += "\n  only if it is no login, say why:  " + e.Put
+		text += "\n  only if it is no login, say why:   " + e.Put
 	default:
-		text += "\n  that field is never let through: take it out of the file, then: " + e.Put
+		text += "\n  that field is never let through; to keep the rest, take it out of the file, then: " + e.Put
 	}
-	return text + "\n  then, or if it is a login:        " + e.Delete
+	return text
 }
 
 // setAside gives the output its names and leaves nothing else in the folder. It may hold a login, so it is never left where
@@ -216,8 +237,8 @@ func (h *Home) setAside(dir string, names map[string]string) (files []string, er
 	return files, nil
 }
 
-// shellWord writes a word so that a shell takes it as one.
-func shellWord(s string) string {
+// ShellWord writes a word so that a shell takes it as one.
+func ShellWord(s string) string {
 	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:,+@") == "" {
 		return s
 	}
@@ -225,6 +246,52 @@ func shellWord(s string) string {
 }
 
 const stderrExt = ".stderr"
+
+// ranFile lies beside the output that setAside keeps and says which command printed it, for put. The command line is not
+// printed: the door does not know every login.
+const ranFile = "run.json"
+
+var inSetAside = regexp.MustCompile(`^(.*/keep-[0-9]+)/0/`)
+
+// ranThere gives the notes about the command for a file out of such a folder, and nil for any other file.
+func ranThere(file string, taken map[string]string) (map[string]string, *Run) {
+	m := inSetAside.FindStringSubmatch(file)
+	if m == nil {
+		return nil, nil
+	}
+	b, err := os.ReadFile(filepath.Join(m[1], ranFile))
+	var r Run
+	if err != nil || json.Unmarshal(b, &r) != nil || len(r.Command) == 0 {
+		return nil, nil
+	}
+	line := make([]string, len(r.Command))
+	for i, w := range r.Command {
+		line[i] = ShellWord(w)
+	}
+	notes := map[string]string{unusedKey(taken, "command"): strings.Join(line, " ")}
+	if x := r.Script; x != nil && len(x.SHA256) == 64 { // its bytes are not kept then
+		notes[unusedKey(taken, "script")] = x.Origin + " sha256:" + x.SHA256[:16]
+	}
+	return notes, &r
+}
+
+func unusedKey(taken map[string]string, k string) string {
+	for taken[k] != "" {
+		k += "-"
+	}
+	return k
+}
+
+// Leftover gives the folders of runs before whose output was refused and is still there.
+func Leftover() (dirs []string) {
+	all, _ := filepath.Glob(filepath.Join(os.TempDir(), "keep-[0-9]*", ranFile))
+	for _, f := range all {
+		if d, err := filepath.Abs(filepath.Dir(f)); err == nil {
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
+}
 
 // failedFolder is where the output of a failed command goes when it is handed over: put does not know how the command ended, and
 // under its own name it would be the newest version of a good answer.
@@ -261,7 +328,7 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 		}
 	}()
 	c := &captured{Run: Run{Command: o.Command, OK: o.OK, MustSay: o.MustSay}}
-	if err := c.takeScript(dir, name, o); err != nil {
+	if err := c.takeScript(s, dir, name, o); err != nil {
 		return nil, err
 	}
 	out, errOut := filepath.Join(dir, "stdout"), filepath.Join(dir, "stderr")
@@ -288,11 +355,14 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 			e.Nothing = true
 			return e
 		}
+		if b, err := json.Marshal(c.Run); err == nil { // without it the output is still there, and only the command is forgotten
+			_ = os.WriteFile(filepath.Join(dir, ranFile), b, 0o600)
+		}
 		leave, e.Output = true, dir
-		e.Delete = "rm -r " + shellWord(dir)
+		e.Delete = "rm -r " + ShellWord(dir)
 		failed := c.Failed() || broken != nil // put cannot see that, and would take it for an answer
 		add := func(flag, value string) {     // in one word, since the value can begin with -
-			e.Put += " --" + flag + "=" + shellWord(value)
+			e.Put += " --" + flag + "=" + ShellWord(value)
 		}
 		e.Put = "keep put " + s.Name
 		under := path.Join(o.Under, path.Dir(name))
@@ -305,7 +375,7 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 		if o.Covers != "" {
 			add("covers", o.Covers)
 		}
-		add("taken", c.Start.Format("2006-01-02T15:04:05Z")) // it is as old as the run, not as the handing over
+		add("taken", c.End.Format(time.RFC3339Nano)) // as if it had been stored at once: another one may be of the same second
 		if o.By != "" {
 			add("by", o.By)
 		}
@@ -313,23 +383,19 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 		for _, k := range slices.Sorted(maps.Keys(notes)) {
 			add("note", k+"="+notes[k])
 		}
-		if failed {
+		if e.Failed = failed; failed {
 			how := e.How
 			if broken != nil {
 				how += ", and what it printed is cut short"
 			}
-			k := "failed-command"
-			for notes[k] != "" {
-				k += "-"
-			}
 			e.Put += " --partial"
-			add("note", k+"="+how)
+			add("note", unusedKey(notes, failedNote)+"="+how)
 		}
 		if field != "" && !never {
 			add("not-a-login", field+"=WHY")
 		}
 		for _, f := range files {
-			e.Put += " " + shellWord(f)
+			e.Put += " " + ShellWord(f)
 		}
 		return e
 	}
@@ -353,10 +419,15 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 		} else if i.Size() == 0 && f.from == errOut {
 			continue
 		}
-		if field, never, err := credentialIn(f.from, func(_, _ string) bool { return false }); err != nil {
+		asked := s.door(&waivers{})
+		if field, never, err := asked.ask(f.from); err != nil {
 			return nil, lost(fmt.Errorf("%w.", err), "", false)
 		} else if field != "" {
-			return nil, lost(fmt.Errorf("the field %q in its %s holds a login credential.", field, f.what), field, never)
+			holds := "holds a login credential."
+			if asked.doubt {
+				holds = "is named like a login, and this source is declared with logins: strict."
+			}
+			return nil, lost(fmt.Errorf("the field %q in its %s %s", field, f.what, holds), field, never)
 		}
 		c.files = append(c.files, input{from: f.from, path: f.path, piped: true})
 	}
@@ -374,7 +445,7 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 			if m.Bytes > 0 && said.Read == "" {
 				said.Read = r.Refs[i]
 			}
-			if m.Bytes > 0 && (i > 0 || !c.NoAnswer && len(c.NotSaid) == 0) { // an empty file is not to be copied as evidence, nor what is known to lack the answer
+			if m.Bytes > 0 && (i > 0 || !said.Blank && len(c.NotSaid) == 0) { // an empty file is not to be copied as evidence, nor what is known to lack the answer
 				refs = append(refs, r.Refs[i])
 			}
 		}
@@ -571,6 +642,14 @@ var (
 // loginIn gives the name of the first listed field that the command line gives a value, or "". The names
 // and what is no login are those of the door for files. It never changes the line.
 func loginIn(command []string) string {
+	for _, arg := range command {
+		if isKeyIn(arg) {
+			return "private key"
+		}
+		if label := formOf(arg, true, func(_, _ string) bool { return false }); label != "" {
+			return label
+		}
+	}
 	where, _ := loginAs(command, func(_, _ string) bool { return false })
 	return where
 }
@@ -636,6 +715,9 @@ func findLogin(command []string, found func(name, value string) bool) string {
 			name, value := arg[m[2]:m[3]], upTo.FindString(arg[m[1]:])
 			if m[6] < m[7] || arg[m[4]:m[5]] == ":" && strings.Contains(plainName(name), "cookie") {
 				value = strings.TrimSpace(upToQuote.FindString(arg[m[1]:]))
+			}
+			if m[0] > 0 && arg[m[0]-1] == '\\' && strings.IndexByte("nrt", name[0]) >= 0 && holds(name[1:], value) { // printf 'x\npassword: ...'
+				return name[1:]
 			}
 			if holds(name, value) {
 				return name
@@ -810,6 +892,39 @@ func firstLines(path string) (out []string, quiet bool, err error) {
 	return out, len(out) == 0 && len(b) < 4096, nil
 }
 
+const before, behind = 5, 5 // so many bytes around a text say whether a number goes on there
+
+// A number goes on over these. Not over a space: in "page 1 100 rows" there are two.
+var (
+	numberBefore = regexp.MustCompile("(?:[0-9]|[0-9][_'.]|[0-9](?:\u2019|\u00a0|\u202f|\u2009)|[0-9][eE][+-]?|0[xX][0-9A-Fa-f]*|0[bB]|(?:^|[\\s:=(\\[,\"'|{>])(?:[-+.]|\u2212)|(?:^|[\\s:=(\\[,\"'|{>])[-+]\\.)$")
+	numberBehind = regexp.MustCompile("^(?:[0-9]|[_'.][0-9]|(?:\u2019|\u00a0|\u202f|\u2009)[0-9]|[eE][+-]?[0-9])")
+)
+
+// says looks for a text that stands by itself where it begins or ends with a number: 0 rows is not in 10 rows, nor in 1.0 rows,
+// and rows: 1 is not in rows: 1,000. A place too near to an end of the block is left to the next one, which has it too.
+func says(b, text []byte, first, last bool) bool {
+	digit := func(i int) bool { return i >= 0 && i < len(b) && b[i] >= '0' && b[i] <= '9' }
+	for from := 0; ; {
+		at := bytes.Index(b[from:], text)
+		if at < 0 {
+			return false
+		}
+		at += from
+		from = at + 1
+		end := at + len(text)
+		if !first && at < before || !last && end+behind > len(b) {
+			continue
+		}
+		if digit(at) && (numberBefore.Match(b[max(0, at-before):at]) || at > 1 && b[at-1] == ',' && digit(at-2) && digit(at+1) && digit(at+2) && !digit(at+3)) {
+			continue
+		}
+		if digit(end-1) && (numberBehind.Match(b[end:min(len(b), end+behind)]) || end < len(b) && b[end] == ',' && digit(end+1) && digit(end+2) && digit(end+3) && !digit(end+4)) {
+			continue
+		}
+		return true
+	}
+}
+
 // notIn gives those of the texts that a file does not have in it, byte for byte.
 func notIn(file string, texts []string) (missing []string, err error) {
 	if len(texts) == 0 {
@@ -824,13 +939,15 @@ func notIn(file string, texts []string) (missing []string, err error) {
 	for _, t := range texts {
 		longest = max(longest, len(t))
 	}
-	buf, have := make([]byte, longest+1<<16), 0
+	longest += before + behind + 1
+	buf, have, first := make([]byte, longest+1<<16), 0, true
 	for {
 		n, err := f.Read(buf[have:])
 		have += n
 		for i, t := range texts {
-			found[i] = found[i] || bytes.Contains(buf[:have], []byte(t))
+			found[i] = found[i] || says(buf[:have], []byte(t), first, err != nil)
 		}
+		first = first && have < longest
 		if errors.Is(err, io.EOF) {
 			break
 		}

@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +45,7 @@ func (c *runCmd) Run(g *cli) error {
 		ok = append(ok, n)
 	}
 	r, err := g.home.Run(c.Source, store.RunOptions{Command: command, Name: c.Name, Under: c.Under, Covers: c.Covers, Timeout: c.Timeout, Notes: c.Note, By: c.By, MustSay: c.MustSay, OK: ok, NotALogin: c.NotALogin})
+	g.leftover(err)
 	if r == nil {
 		return err
 	}
@@ -58,6 +60,7 @@ func (c *runCmd) Run(g *cli) error {
 	if len(r.Unwaived) > 0 {
 		fmt.Fprintf(g.err, "%s: --not-a-login was not needed, nothing was let through for: %s\n", r.Source, strings.Join(r.Unwaived, ", "))
 	}
+	g.mayHold(r, false)
 	for _, d := range r.Doubts {
 		fmt.Fprintf(g.err, "%s: arrival %d is stored but marked: %s: %d. keep check stays red until source.yaml explains or voids it\n", r.Source, r.Arrival, d.What, d.Count)
 		g.code = exitMarked
@@ -85,13 +88,15 @@ func (c *runCmd) Run(g *cli) error {
 	}
 	if !c.Refs {
 		r.Refs = nil
+	} else if r.Said.Blank && !r.Run.Failed() {
+		fmt.Fprintf(g.err, "%s: no line to cite an empty output by: it looks the same when the word, the folder or the encoding was wrong. Let the same command also find something that must be there, and ask for it with --must-say\n", r.Source)
 	}
 	size := fmt.Sprintf("%d lines, %d bytes", r.Said.Lines, r.Said.Bytes)
 	if r.Said.Lines == 1 {
 		size = strings.Replace(size, "lines", "line", 1)
 	}
 	if c.JSON {
-		return errors.Join(err, g.json(map[string]any{"source": r.Source, "arrival": r.Arrival, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "run": r.Run, "output": map[string]any{"lines": r.Said.Lines, "bytes": r.Said.Bytes}}))
+		return errors.Join(err, g.json(map[string]any{"source": r.Source, "arrival": r.Arrival, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "may_hold_login": append([]string{}, r.MayHold...), "run": r.Run, "output": map[string]any{"lines": r.Said.Lines, "bytes": r.Said.Bytes}}))
 	}
 	if !r.Run.Failed() { // that would read as if all were well
 		status := g.out
@@ -104,6 +109,24 @@ func (c *runCmd) Run(g *cli) error {
 		fmt.Fprintln(g.out, l)
 	}
 	return err
+}
+
+// leftover speaks of what runs before this one printed and keep refused: it may hold a login, and nobody else will.
+func (g *cli) leftover(err error) {
+	var ran store.ErrRan
+	errors.As(err, &ran)
+	dirs := slices.DeleteFunc(store.Leftover(), func(d string) bool { return d == ran.Output })
+	if len(dirs) == 0 {
+		return
+	}
+	for i := range dirs {
+		dirs[i] = store.ShellWord(dirs[i])
+	}
+	some, more := dirs, ""
+	if n := len(dirs) - 3; n > 0 {
+		some, more = dirs[:3], fmt.Sprintf(" and %d more", n)
+	}
+	fmt.Fprintf(g.err, "note: what earlier runs printed and could not be stored may hold a login, and still lies there: %d: %s%s. When you need it no more: rm -r and the name\n", len(dirs), strings.Join(some, ", "), more)
 }
 
 // raw gives the texts and the command as they were given. The library that reads the command line turns

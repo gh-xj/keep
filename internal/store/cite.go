@@ -111,6 +111,18 @@ func (s *Source) rowEntries(object string, rows []row, past []reading) (out []En
 	return out
 }
 
+// callIt reads --name.
+func (s *Source) callIt(name string) (string, error) {
+	c, ok := inside(name)
+	if s.Kind == Rows && ok && (!strings.HasSuffix(c, rowsExt) || c == rowsExt) {
+		return "", ErrUsage{"--name: a rows source takes OBJECT.jsonl, and OBJECT is what the rows are cited by, such as chat-ann.jsonl. " + nothingStored}
+	}
+	if !ok {
+		return "", ErrUsage{"--name takes a name inside the source, such as page.txt. " + nothingStored}
+	}
+	return c, nil
+}
+
 // piped puts what comes from standard input into a file, so that it passes the same door as any other.
 func (s *Source) piped(o *PutOptions) (in []input, done func(), err error) {
 	done = func() {}
@@ -123,18 +135,15 @@ func (s *Source) piped(o *PutOptions) (in []input, done func(), err error) {
 			n++
 		}
 	}
-	if n == 0 && o.Name == "" {
+	if n == 0 && (o.Name == "" || len(o.Paths) > 0) {
 		return nil, done, nil
 	}
-	if s.Kind == Rows {
-		return nil, done, ErrUsage{"- is for files; a rows source takes <object>.jsonl files"}
-	}
 	if n != 1 || o.Name == "" {
-		return nil, done, ErrUsage{"what comes from standard input needs one - and its name: ... | keep put " + s.Name + " --name page.txt -"}
+		return nil, done, ErrUsage{"what comes from standard input needs one - and its name: ... | keep put " + s.Name + " --name " + map[string]string{Files: "page.txt", Rows: "OBJECT.jsonl"}[s.Kind] + " -"}
 	}
-	name, ok := inside(o.Name)
-	if !ok {
-		return nil, done, ErrUsage{"--name takes a name inside the source, such as page.txt"}
+	name, err := s.callIt(o.Name)
+	if err != nil {
+		return nil, done, err
 	}
 	f, err := os.CreateTemp("", "keep-") // for this user only
 	if err != nil {

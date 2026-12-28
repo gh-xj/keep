@@ -28,7 +28,7 @@ func readWaivers(given []string) (*waivers, error) {
 	w := &waivers{given: map[string]Waiver{}, used: map[string]bool{}}
 	for _, g := range given {
 		field, why, _ := strings.Cut(g, "=")
-		if why = strings.TrimSpace(why); why == "" || why == "WHY" || !canHoldLogin(ownName(field)) {
+		if why = strings.TrimSpace(why); why == "" || why == "WHY" || !canHoldLogin(ownName(field)) && !slices.Contains([]string{"auth", inAnAddress}, field) && !slices.ContainsFunc(forms, func(f form) bool { return plainName(f.label) == plainName(field) }) {
 			return nil, ErrUsage{"--not-a-login takes FIELD=WHY: a field that keep refused, and why its value is no login"}
 		}
 		w.given[plainName(ownName(field))] = Waiver{field, why}
@@ -44,16 +44,27 @@ func (w *waivers) pass(name, value string) bool {
 		return false
 	}
 	w.table = w.table || value == ""
+	if w.tells(value) {
+		return false
+	}
+	w.used[n] = true
+	return true
+}
+
+// tells says that a reason has a value in it, which would be written down with it.
+func (w *waivers) tells(value string) bool {
+	if len(w.given) == 0 {
+		return false
+	}
 	for _, part := range append(strings.FieldsFunc(value, between), strings.TrimSpace(value)) {
 		for _, x := range w.given {
 			if len(part) >= shortest && strings.Contains(x.Why, part) {
 				w.told = true
-				return false
+				return true
 			}
 		}
 	}
-	w.used[n] = true
-	return true
+	return false
 }
 
 func between(r rune) bool { return strings.ContainsRune(" \t\r\n\"'`;,=:&()", r) }

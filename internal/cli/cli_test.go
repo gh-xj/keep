@@ -21,11 +21,12 @@ import (
 // world is a throwaway home with its own list of sources and its own clock.
 type world struct {
 	*testing.T
-	dir string
+	dir     string
+	refuses bool // see strict
 }
 
 func newWorld(t *testing.T) *world {
-	w := &world{t, t.TempDir()}
+	w := &world{T: t, dir: t.TempDir()}
 	t.Setenv("KEEP_SOURCES", w.p("cfg/sources.yaml"))
 	t.Setenv("KEEP_ROOT", w.p("root"))
 	store.Localtime = filepath.Join(w.dir, "localtime") // the tests speak of the days of one zone, wherever they run
@@ -59,7 +60,16 @@ func (w *world) write(name, body string) string {
 	return p
 }
 
+// strict declares every source from here on with logins: strict, so that what is only named like a login is refused too.
+func (w *world) strict() { w.refuses = true }
+
 func (w *world) keep(want int, args ...string) (stdout, stderr string) {
+	w.Helper()
+	if w.refuses && args[0] == "declare" {
+		defer func() {
+			w.rewrite("root/"+args[1]+"/source.yaml", "zone: ", "logins: strict\nzone: ")
+		}()
+	}
 	w.Helper()
 	var o, e bytes.Buffer
 	if got := Execute(args, &o, &e); got != want {
@@ -506,6 +516,7 @@ func TestNothingPrivateIsPrinted(t *testing.T) { // INV-15
 
 func TestCredentials(t *testing.T) { // INV-17
 	w := newWorld(t)
+	w.strict()
 	w.chat()
 	w.set("31d")
 	value := strings.Repeat("z9", 8)
@@ -514,7 +525,7 @@ func TestCredentials(t *testing.T) { // INV-17
 		"# Netscape HTTP Cookie File\n.example.org\tTRUE\t/\tTRUE\t0\tsid\t" + value + "\n", "GET /\nSet-Cookie: " + value + "\n", "export API_KEY=" + value + "\n", "title,username,password\nx,y,z\n",
 	} {
 		_, e := w.keep(1, "put", "bank", "--covers", "none", w.write(fmt.Sprintf("in/%d", i), body))
-		w.has(e, "login credential")
+		w.has(e, "login")
 		if strings.Contains(e, value) {
 			t.Fatalf("the value was printed: %s", e)
 		}
@@ -697,6 +708,7 @@ func TestOnlineOnlyFileSaysWhatToDo(t *testing.T) {
 // What stands in the place of a login is no login, in text and in JSON alike; what may be one still is.
 func TestNoLoginAfterAll(t *testing.T) { // INV-17
 	w := newWorld(t)
+	w.strict()
 	w.set("31d")
 	for i, l := range []string{
 		"password: changeme", "password: CHANGE_ME", "password: ********", "token: ••••••••••••", "token: xxxxxxxx...", "token: sk-xxxxxxxxxxxx",
@@ -721,6 +733,7 @@ func TestNoLoginAfterAll(t *testing.T) { // INV-17
 // A login in a header: its scheme, or a short cookie before it, does not hide it.
 func TestLoginInAHeader(t *testing.T) { // INV-17
 	w := newWorld(t)
+	w.strict()
 	w.set("31d")
 	v := strings.Repeat("Zq7", 8) // made up
 	put := func(want int, i int, body string) {
@@ -759,6 +772,7 @@ func TestLoginInAHeader(t *testing.T) { // INV-17
 
 func TestLoginsInMoreFiles(t *testing.T) { // INV-17
 	w := newWorld(t)
+	w.strict()
 	w.papers()
 	v := "Zq7mK2p" + "Rt9wXv4b"
 	n := 0

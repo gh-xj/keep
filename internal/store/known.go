@@ -126,7 +126,7 @@ func (h *Home) known(name string) *Report {
 	}
 	if !r.LastLook.IsZero() { // whether a look is overdue is a matter of now
 		r.Problems = slices.DeleteFunc(r.Problems, func(p Problem) bool { return p.Code == NotLooked })
-		r.Source.checkOverdue(r, h.Now())
+		r.Source.checkOverdue(r, nil, h.Now())
 	}
 	return r
 }

@@ -230,7 +230,7 @@ func TestListSaysWhatACheckWould(t *testing.T) { // INV-27
 		"nowhere to remember": func(w *world) { w.remove("cfg/state"); w.write("cfg/state", "a file") },
 	} {
 		t.Run(name, func(t *testing.T) {
-			w := &world{t, w.dir}
+			w := &world{T: t, dir: w.dir}
 			w.remove("root")
 			w.remove("cfg")
 			cp("root as it was", "root")

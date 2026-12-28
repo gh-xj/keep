@@ -28,6 +28,9 @@ func readNotes(given []string) (map[string]string, error) {
 			return nil, ErrUsage{"--note " + k + ": a login is never kept. " + nothingStored}
 		}
 		out[k] = cleanAddress(v)
+		if label := formOf(out[k], false, func(_, _ string) bool { return false }); label != "" {
+			return nil, fmt.Errorf("--note %s has a %s in it, and a login is never written down with where something came from. %s", k, label, nothingStored)
+		}
 	}
 	return out, nil
 }
