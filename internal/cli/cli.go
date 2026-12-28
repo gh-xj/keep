@@ -21,7 +21,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.7.0"
+var version = "0.8.0"
 
 const (
 	exitOK = iota
@@ -32,12 +32,12 @@ const (
 )
 
 type cli struct {
-	Declare declareCmd `cmd:"" help:"Say once what a source is: who fetches it, how often, how long it may be silent."`
+	Declare declareCmd `cmd:"" help:"Say once what a source is: who fetches it, how often, how long it may be silent. With --here: make the .keep of the project in this folder, for its originals."`
 	Put     putCmd     `cmd:"" help:"Store what came in, whole or not at all. Also to say that you looked and there was nothing."`
 	Add     addCmd     `cmd:"" help:"Store files, standard input or what a command printed into the folder of a task, and print the line to cite each by: keep add PROJECT:TASK FILE..., PROJECT:TASK - < FILE, PROJECT:TASK -- COMMAND ARGS.... A command that failed is stored too: exit 3."`
 	Latest  latestCmd  `cmd:"" help:"Give back what is kept: every row or file once, in its newest version, rows in order of time. With only a SOURCE, list what there is."`
 	Ls      lsCmd      `cmd:"" aliases:"list" help:"List the sources: last look, newest item, size, number of problems, and when that was checked. Quick; what changed since is checked now."`
-	Check   checkCmd   `cmd:"" help:"Look for holes, silence, and lost or changed files. Exits 1 when there is one, 4 when a source could not be looked at; one line each."`
+	Check   checkCmd   `cmd:"" help:"Look for holes, silence, and lost or changed files. Exits 1 when there is one, 4 when a source could not be looked at; one line each. With --refs-in: say whether every citation in a text holds."`
 	Diff    diffCmd    `cmd:"" help:"Say what differs between two references, or between the newest version of a name and the one before it. Exits 0 when the same, 1 when different, 4 when it could not be compared."`
 
 	Version kong.VersionFlag `help:"Print the version."`
@@ -109,6 +109,7 @@ func (c *declareCmd) Run(g *cli) error {
 	if err := g.home.Declare(s); err != nil {
 		if c.Here && errors.Is(err, store.ErrBack) { // nothing to complain about: it is what --here is for
 			fmt.Fprintf(g.out, "%s: %s is on the list of this computer\n", s.Name, s.Folder)
+			g.rules(s)
 			return nil
 		}
 		return err // also store.ErrBack: nothing given now was used
@@ -128,13 +129,30 @@ func (c *declareCmd) Run(g *cli) error {
 		fmt.Fprintf(g.err, "%s: note: there are projects here that keep their own originals: %s%s. What a task of theirs rests on goes there, or its citations do not open on another computer: keep add PROJECT:TASK FILE%s\n", s.Name, strings.Join(names, ", "), more, list)
 	}
 	if c.JSON {
-		return g.json(map[string]any{"source": s.Name, "folder": s.Folder, "zone": s.Zone, "kind": s.Kind})
+		out := map[string]any{"source": s.Name, "folder": s.Folder, "zone": s.Zone, "kind": s.Kind}
+		return g.jsonThen(out, "to_commit", g.rules(s))
 	}
 	if text := s.Never(); text != "" && !c.Here {
 		fmt.Fprintf(g.err, "%s: note: %s\n", c.Name, text)
 	}
 	fmt.Fprintf(g.out, "%s: declared in %s; days and months are counted in %s\n", c.Name, s.Yaml(), s.Zone)
+	g.rules(s)
 	return nil
+}
+
+// rules says how the rules of a project get into git, and why at once: they are what keeps git clean off the originals.
+func (g *cli) rules(s *store.Source) string {
+	if !s.InProject() {
+		return ""
+	}
+	line, open := s.ToCommit()
+	if line != "" {
+		fmt.Fprintf(g.err, "to commit: %s\n", line)
+	}
+	if line != "" && open {
+		fmt.Fprintf(g.err, "%s: note: as long as git does not have .keep/.gitignore, git clean -fd deletes it, and run once more the originals too\n", s.Name)
+	}
+	return line
 }
 
 type putCmd struct {
@@ -398,6 +416,7 @@ func (c *latestCmd) Run(g *cli) error {
 			given = "keep:" + source + "/" + name
 		} else if source, _, _ := strings.Cut(strings.TrimPrefix(given, "keep:"), "/"); store.WithoutHash(given) != "" {
 			if _, err := g.home.Open(source); err != nil {
+				g.asked = strings.TrimPrefix(given, "keep:")
 				return err
 			}
 		}
@@ -432,7 +451,8 @@ func (c *latestCmd) Run(g *cli) error {
 			}
 			e, named, _ := f.Look(ref)
 			if err == nil && !named {
-				fmt.Fprintln(g.err, "note: it is kept under that name only in an arrival that source.yaml calls void")
+				text, _ := f.Void(ref)
+				fmt.Fprintln(g.err, "note: "+text)
 			}
 			if err == nil && e != nil && e.Failure() != "" {
 				fmt.Fprintf(g.err, "printed by a command that failed: %s\n", e.Failure())
@@ -442,7 +462,11 @@ func (c *latestCmd) Run(g *cli) error {
 		if err := say(f.Open(ref, io.Discard)); err != nil {
 			return err
 		}
-		e, _, _ := f.Look(ref)
+		e, named, _ := f.Look(ref)
+		if !named {
+			text, _ := f.Void(ref)
+			return errors.New(text)
+		}
 		if e == nil {
 			return errors.New("the bytes are there, but not as a file under that name, so there is nothing more to say about them")
 		}
@@ -601,7 +625,21 @@ func (c *lsCmd) Run(g *cli) error {
 		}
 		t = append(t, []string{r.Name, kind, who, look, newest, strconv.Itoa(r.Items), strconv.Itoa(r.Arrivals), fmt.Sprintf("%.1f", float64(r.Bytes)/1e6), strconv.Itoa(len(r.Problems)), checked})
 	}
-	return t.print(g.out)
+	if err := t.print(g.out); err != nil {
+		return err
+	}
+	for _, r := range rs {
+		if len(c.Sources) == 0 || !r.Blind {
+			continue
+		}
+		for _, p := range r.Problems { // the table only counts them
+			fmt.Fprintln(g.err, problemLine(r, p))
+		}
+		for _, h := range hintLines(r) {
+			fmt.Fprintln(g.err, h)
+		}
+	}
+	return nil
 }
 
 type checkCmd struct {
@@ -663,6 +701,9 @@ func notRead(r *store.Report) string {
 	}
 	if r.Cloud > 0 {
 		out = append(out, fmt.Sprintf("%d arrivals are only in the cloud, and this program cannot read them", r.Cloud))
+		if r.Unseen > 0 {
+			out = append(out, fmt.Sprintf("files of these that nothing here could be compared with: %d", r.Unseen))
+		}
 	}
 	if r.Coming > 0 {
 		out = append(out, fmt.Sprintf("not here whole yet: %d arrivals of another computer", r.Coming))
@@ -795,6 +836,13 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 				} else {
 					text += ". That is written: keep " + strings.Fields(c)[0] + " " + source + " " + store.ShellWord(name)
 				}
+			} else if project, name := g.home.Finder().MovedTo(path); project != "" && !strings.HasPrefix(c, "check") {
+				if text += ". That has moved: keep " + strings.Fields(c)[0] + " " + project; name != "" {
+					text += " " + store.ShellWord(name)
+				}
+			}
+			for _, l := range g.home.OffList(none.Name) {
+				text += ".\n" + l // each ends with a command
 			}
 		}
 		fmt.Fprintf(stderr, "keep: %s\n", text)

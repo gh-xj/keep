@@ -97,10 +97,13 @@ func asJSON(r *store.Report) sourceJSON {
 
 func problemLine(r *store.Report, p store.Problem) string { return r.Name + ": " + p.Text }
 
-// noteLines leaves out how much was not read where the ok line says it.
+// noteLines leaves out what was not read, or is not here yet, where the ok line says it.
 func noteLines(r *store.Report, withUnread bool) []string {
 	out := []string{}
 	for _, n := range r.Notes {
+		out = append(out, r.Name+": note: "+n)
+	}
+	if n := notRead(r); withUnread && n != "" {
 		out = append(out, r.Name+": note: "+n)
 	}
 	if u := unread(r); withUnread && u != "" {

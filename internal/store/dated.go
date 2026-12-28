@@ -41,6 +41,21 @@ func (a *arrival) readName(name string) time.Time {
 	return a.Taken
 }
 
+// ownTime is the time that a file gets when it is written out: that of the original, as in arrivals/. No original is younger
+// than its reading; where the record says so it was a copy, and the time of reading is nearer. So put --taken file, which goes
+// by it, never takes an old version for a newer one.
+func (a *arrival) ownTime(name string, m Member) time.Time {
+	for _, x := range a.Set {
+		if x.Path == name {
+			m = x
+		}
+	}
+	if m.Modified.IsZero() || m.Modified.After(a.Taken) {
+		return a.Taken
+	}
+	return m.Modified
+}
+
 // membersInOrder gives the files of all arrivals that count, oldest reading first, each by its own time.
 func membersInOrder(all []*arrival) iter.Seq2[*arrival, Member] {
 	order, key := ordered(all)

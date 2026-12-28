@@ -226,6 +226,7 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 		if !task && whose != source && (!strings.Contains(under, ":") || !slices.Contains(h.names(), whose)) {
 			whose = "" // a folder like any other
 		}
+		how := ""
 		switch {
 		case !s.project && whose != "":
 			all, err := h.projects() // it may have moved into one, and old commands go on working
@@ -237,8 +238,20 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 					return x.takes(rest, fmt.Sprintf("%s in %s has moved to the source %s", whose, source, x.Name))
 				}
 			}
+			known := s.Kind == Files && slices.Contains(h.names(), whose)
+			if in := strings.TrimPrefix(rest, failedFolder+"/"); known && strings.Contains(under, ":") {
+				return stop("%s or %s? The source is given as %s, and what stands before a colon is a project. Name no source to store into %s; a folder of %s is written %s.",
+					source, whose, source, whose, source, ShellWord(strings.TrimSuffix(rest, in)+path.Join(whose, in)))
+			}
 			if owned.MatchString(under) {
 				under = whose + "/" + rest
+			}
+			if known {
+				say := "--under "
+				if h.home.Adds {
+					say = "keep add "
+				}
+				how = fmt.Sprintf("%s is a project too; to store there, name no source: %s", whose, say+ShellWord(whose+":"+rest))
 			}
 		case s.project && whose == s.Name:
 			under = rest
@@ -249,9 +262,15 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 			return stop("which folder of %s? Say --under %s:TASK; --under . is no folder.%s", source, source, s.lastUsed())
 		}
 		if s.project || h.home.Adds && under != "" { // add says a new folder for every source
-			return s.takes(under, "")
+			return s.takes(under, how)
 		}
-		return Goes{Source: source, Under: under}, nil
+		if s.Kind == Files && under != "" {
+			all, _, _ := s.load() // only for the note; put says what is wrong with it
+			if text, twin := newFolder(all, under); twin {
+				how = strings.TrimPrefix(how+"; "+text, "; ")
+			}
+		}
+		return Goes{source, under, how}, nil
 	}
 	if whose != "" {
 		s, err := h.home.Open(whose)
@@ -310,11 +329,39 @@ func (s *Source) takes(under, how string) (Goes, error) {
 		if err != nil {
 			return Goes{}, ErrUnreached{err}
 		}
-		if len(lastFolders(all, func(f string) bool { return f == strings.TrimPrefix(under, failedFolder+"/") })) == 0 {
-			how = strings.TrimPrefix(how+"; new folder", "; ")
+		if text, _ := newFolder(all, under); text != "" {
+			how = strings.TrimPrefix(how+"; "+text, "; ")
 		}
 	}
 	return Goes{s.Name, under, how}, nil
+}
+
+// newFolder says that nothing is in that folder yet, and names one that is there and differs from it, or from one above it,
+// only in spelling. What a name means nobody knows here, so it is said and nothing else.
+func newFolder(all []*arrival, under string) (text string, twin bool) {
+	under = strings.TrimPrefix(under, failedFolder+"/")
+	like := func(same func(f string) bool) []string { return lastFolders(all, same) }
+	if len(like(func(f string) bool { return f == under })) > 0 {
+		return "", false
+	}
+	for i := range under + "/" {
+		if i < len(under) && under[i] != '/' {
+			continue
+		}
+		p := under[:i]
+		if len(like(func(f string) bool { return f == p })) > 0 {
+			continue
+		}
+		if x := like(func(f string) bool { return fold(f) == fold(p) }); len(x) > 0 {
+			return "new folder; there is " + x[0] + " already, which differs only in spelling", true
+		}
+	}
+	return "new folder", false
+}
+
+// fold takes out of a name what people write one way or the other: W-0204, w0204, w_0204.
+func fold(name string) string {
+	return strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(name))
 }
 
 // Enlist puts the .keep of a project that came from another computer on the list of this one.
@@ -600,4 +647,171 @@ func (h *Home) movedAway(s *Source, paths []string) error {
 		}
 	}
 	return nil
+}
+
+// wentInto is a folder of a source that moved into a project, as the was of its config.yaml says.
+type wentInto struct {
+	project, folder string
+	unread          bool // its config.yaml cannot be read now, so nobody knows what moved there
+}
+
+// wases gives them all. A project that cannot be read now stops nothing: the old name goes on answering without it.
+func (f *Finder) wases() []wentInto {
+	if f.was != nil {
+		return f.was
+	}
+	f.was = []wentInto{}
+	folders, _ := f.home.folders()
+	for _, n := range slices.Sorted(maps.Keys(folders)) {
+		if !isProject(folders[n]) {
+			continue
+		}
+		s, err := f.home.Open(n)
+		if err != nil {
+			f.was = append(f.was, wentInto{project: n, unread: true})
+			continue
+		}
+		for _, w := range s.Was {
+			f.was = append(f.was, wentInto{project: n, folder: w})
+		}
+	}
+	return f.was
+}
+
+// after gives what is current of a file in the project that its folder moved into, when that is not what the old source has.
+// later says that it is the newer one of the two: the project had both, or it was read later.
+func (f *Finder) after(source, name string, old kept) (from wentInto, now Entry, later bool) {
+	for _, w := range f.wases() {
+		rest, ok := strings.CutPrefix(source+"/"+name, w.folder+"/")
+		if !ok || w.project == source {
+			continue
+		}
+		s, err := f.shelf(w.project)
+		if err != nil {
+			continue
+		}
+		if x, ok := s.current()[rest]; ok && x.SHA256 != old.SHA256 {
+			e := Entry{Ref: reference(w.project, rest, x.SHA256), Taken: x.by.read(x.Member).In(s.source.Loc)}
+			return w, e, s.has(Ref{Name: rest, Sum: old.SHA256}) || e.Taken.After(old.by.read(old.Member))
+		}
+	}
+	return wentInto{}, Entry{}, false
+}
+
+// movedNote says so to whoever asks by the old name, or gives "".
+func (f *Finder) movedNote(source, name string, old kept) string {
+	from, now, _ := f.after(source, name, old)
+	if from.project == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s has moved to the project %s, which has another version, read %s: %s", from.folder, from.project, now.Taken.Format(Printed), now.Ref)
+}
+
+// MovedOn gives the project that has a newer version of a cited file than the source it is cited from, or "".
+func (f *Finder) MovedOn(r Ref) string {
+	s, err := f.shelf(r.Source)
+	if err != nil || s.source.Kind != Files {
+		return ""
+	}
+	old, ok := s.current()[r.Name]
+	if !ok {
+		return ""
+	}
+	from, now, later := f.after(r.Source, r.Name, old)
+	if _, sum, _ := strings.Cut(now.Ref, " sha256:"); !later || strings.HasPrefix(r.Sum, sum) {
+		return ""
+	}
+	return from.project
+}
+
+// MovedTo finds what somebody asks for as SOURCE/NAME in the project it moved into, for when that source is not there any more.
+func (f *Finder) MovedTo(old string) (project, name string) {
+	for _, w := range f.wases() {
+		rest, ok := strings.CutPrefix(old, w.folder+"/")
+		if !ok {
+			continue
+		}
+		s, err := f.shelf(w.project)
+		if err != nil {
+			continue
+		}
+		for p := range s.current() {
+			if covered(rest, p) {
+				return w.project, rest
+			}
+		}
+	}
+	return "", ""
+}
+
+func (s *shelf) current() map[string]kept {
+	if s.now == nil {
+		s.now = s.source.current(s.all)
+	}
+	return s.now
+}
+
+// covered says that a file is what was asked for: by its name, by a folder with a / at its end, or as one of all.
+func covered(asked, name string) bool {
+	return name == asked || (asked == "" || strings.HasSuffix(asked, "/")) && strings.HasPrefix(name, asked)
+}
+
+// beside says what an answer by the old name leaves out: files that only the project has, and that a project could not be read.
+// now is what the old source has.
+func (f *Finder) beside(source, asked string, now map[string]kept) (note string) {
+	for _, w := range f.wases() {
+		folder, ok := strings.CutPrefix(w.folder, source+"/")
+		if w.unread { // most likely a folder with the name of the project
+			folder, ok = w.project, true
+		}
+		rest, in := strings.CutPrefix(asked, folder+"/")
+		if !in && covered(asked, folder+"/") {
+			rest, in = "", true
+		}
+		if !ok || !in || w.project == source {
+			continue
+		}
+		s, err := f.shelf(w.project)
+		if w.unread {
+			for p := range now {
+				if covered(asked, p) && strings.HasPrefix(p, folder+"/") {
+					note = joined(note, fmt.Sprintf("the project %s cannot be read now, and %s/%s may have moved there", w.project, source, folder))
+					break
+				}
+			}
+			continue
+		}
+		if err != nil || !s.whole {
+			note = joined(note, fmt.Sprintf("the project %s, where %s has moved, could not be read whole, so something newer may be there", w.project, w.folder))
+		}
+		if err != nil {
+			continue
+		}
+		only := 0
+		for p := range s.current() {
+			if _, has := now[folder+"/"+p]; !has && covered(rest, p) && !strings.HasPrefix(p, failedFolder+"/") {
+				only++
+			}
+		}
+		if only > 0 && covered(rest, rest+"x") { // of a single file the answer is an error, which says it
+			note = joined(note, fmt.Sprintf("only in the project %s, where %s has moved: %d files: %s", w.project, w.folder, only, askFor(w.project, rest)))
+		}
+	}
+	return note
+}
+
+// there says where a file is that the old source never had, or gives "".
+func (f *Finder) there(source, asked string) string {
+	project, name := f.MovedTo(source + "/" + asked)
+	if project == "" {
+		return ""
+	}
+	return "It is in the project " + project + ": " + askFor(project, name)
+}
+
+func askFor(project, name string) string {
+	if name == "" {
+		return "keep latest " + project
+	}
+	return "keep latest " + project + " " + ShellWord(name)
 }

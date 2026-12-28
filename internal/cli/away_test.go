@@ -25,6 +25,8 @@ func TestAnothersGapIsSaidAndBlocksNothing(t *testing.T) { // INV-34
 	got, e := w.keep(0, "latest", "trips", "W-1/a.txt")
 	w.want(got, "a\n")
 	w.has(e, "not here whole yet: 1 arrivals of another computer, so something newer may have been stored there")
+	_, e = w.keep(4, "diff", "trips", "W-1/a.txt")
+	w.has(e, "not here whole yet: 1 arrivals of another computer, so something newer may have been stored there")
 	out, _ := w.keep(0, "check")
 	w.has(out, "not here whole yet: 1 arrivals of another computer")
 	w.age("two", 48*time.Hour) // two days later it counts as lost

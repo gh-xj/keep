@@ -485,7 +485,7 @@ func (h *Home) Declare(s *Source) error {
 	if err := cmp.Or(s.settle(), s.validate()); err != nil {
 		return err
 	}
-	if s.Name == failedFolder {
+	if _, err := readSource(folder); err != nil && s.Name == failedFolder { // before 0.7.0 a project could be called so, and it can still be listed
 		return ErrUsage{"failed is the folder for the output of failed commands; take another name. Nothing was declared"}
 	}
 	if s.Name == lookIn {

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -242,6 +244,7 @@ type Finder struct {
 	loaded map[string]*shelf
 	moved  map[string]Moved // references that hold, but elsewhere than they say
 	known  map[string]bool
+	was    []wentInto // see wases
 }
 
 type shelf struct {
@@ -264,7 +267,7 @@ type heldAs struct {
 }
 
 func (h *Home) Finder() *Finder {
-	return &Finder{h, map[string]*shelf{}, map[string]Moved{}, map[string]bool{}}
+	return &Finder{h, map[string]*shelf{}, map[string]Moved{}, map[string]bool{}, nil}
 }
 
 // Where finds what somebody wrote as one path, with the source as its first part or left out. It gives "" when
@@ -277,6 +280,10 @@ func (f *Finder) Where(path string) (source, name string) {
 	path = cleanName(path)
 	for _, n := range names {
 		rest, whole := strings.CutPrefix(path, n+"/")
+		if !whole { // as add and --under write it
+			rest, whole = strings.CutPrefix(path, n+":")
+			rest = strings.TrimSpace(rest)
+		}
 		if !whole {
 			rest = path
 		}
@@ -530,7 +537,7 @@ func (f *Finder) Open(r Ref, w io.Writer) error {
 				if _, there, _ := f.look(x); there && !here {
 					if f.opensElsewhere(r, io.Discard) {
 						m := f.moved[r.key()]
-						m.Void = own.voidFor(r)
+						_, m.Void = own.voidFor(r)
 						f.moved[r.key()] = m
 					}
 				}
@@ -644,20 +651,60 @@ func (f *Finder) went(r Ref) (Ref, bool) {
 	return r, false
 }
 
-// voidFor gives what the declaration says of the void arrival that has these bytes under this name.
-func (s *shelf) voidFor(r Ref) string {
+// Void says of a reference that Look finds only in void arrivals which one that is, and why it is void.
+func (f *Finder) Void(r Ref) (text, why string) {
+	if x, went := f.went(r); went && f.moved[r.key()].Went {
+		r = x
+	}
+	s, err := f.shelf(r.Source)
+	if err != nil {
+		return "it is kept under that name only in an arrival that is void", ""
+	}
+	found, why := s.voidFor(r)
+	if len(found) == 0 {
+		return "it is kept under that name only in an arrival that is void", ""
+	}
+	more := ""
+	if n := len(found) - 1; n > 0 {
+		more = fmt.Sprintf("; void too, and with the same: %d more", n)
+	}
+	return fmt.Sprintf("it is kept under that name only in arrival %d of %s, which %s calls void: %s%s", found[0], r.Source, filepath.Base(s.source.yaml()), why, more), why
+}
+
+// voidFor gives the void arrivals that have these bytes under this name, and what the declaration says of the first.
+func (s *shelf) voidFor(r Ref) (found []int, why string) {
 	for _, a := range s.all {
-		if a.void && slices.ContainsFunc(a.Set, func(m Member) bool {
-			return cleanName(m.Path) == cleanName(r.Name) && strings.HasPrefix(m.SHA256, r.Sum)
-		}) {
-			for _, v := range s.source.Void {
-				if v.Arrival == a.Arrival {
-					return cmp.Or(strings.Join(strings.Fields(v.Why), " "), "no reason is given")
-				}
+		if !a.void || !s.brought(a, r) {
+			continue
+		}
+		if found = append(found, a.Arrival); len(found) > 1 {
+			continue
+		}
+		for _, v := range s.source.Void {
+			if v.Arrival == a.Arrival {
+				why = cmp.Or(strings.Join(strings.Fields(v.Why), " "), "no reason is given")
+				break
 			}
 		}
 	}
-	return ""
+	return found, why
+}
+
+// brought says that this arrival has the bytes under this name.
+func (s *shelf) brought(a *arrival, r Ref) bool {
+	if s.source.Kind == Rows {
+		for i := strings.LastIndexByte(r.Name, '#'); i > 0; i = strings.LastIndexByte(r.Name[:i], '#') {
+			if marks, _ := a.marks(r.Name[:i]); marks[r.Sum[:16]] {
+				return true
+			}
+		}
+		return false
+	}
+	is := func(name, sum string) bool {
+		return cleanName(name) == cleanName(r.Name) && strings.HasPrefix(sum, r.Sum)
+	}
+	return a.Run != nil && a.Run.Script != nil && is(a.Run.Script.Path, a.Run.Script.SHA256) ||
+		slices.ContainsFunc(a.Set, func(m Member) bool { return is(m.Path, m.SHA256) })
 }
 
 // has says that a source of files kept these bytes under this name, void or not.
@@ -878,22 +925,10 @@ func (s *shelf) counts(r Ref) bool {
 				if a.void {
 					continue
 				}
-				for _, p := range []string{rowsPath(o), seenPath(o)} {
-					if a.sums[p] == "" {
-						continue
-					}
-					b, err := a.readKept(p)
-					if err != nil {
-						s.good[o][""] = true // damaged, so nobody can tell; check says so
-						continue
-					}
-					for _, l := range bytes.Split(b, []byte{'\n'}) {
-						if p == seenPath(o) {
-							s.good[o][string(l)] = true
-						} else if len(l) > 0 {
-							s.good[o][hash(l)[:16]] = true
-						}
-					}
+				marks, whole := a.marks(o)
+				maps.Copy(s.good[o], marks)
+				if !whole {
+					s.good[o][""] = true // damaged, so nobody can tell; check says so
 				}
 			}
 		}
@@ -902,4 +937,29 @@ func (s *shelf) counts(r Ref) bool {
 		}
 	}
 	return false
+}
+
+// marks gives the rows of an object that this arrival brought or saw again, by the start of their hash.
+func (a *arrival) marks(object string) (out map[string]bool, whole bool) {
+	out, whole = map[string]bool{}, true
+	for _, p := range []string{rowsPath(object), seenPath(object)} {
+		if a.sums[p] == "" {
+			continue
+		}
+		b, err := a.readKept(p)
+		if err != nil {
+			whole = false
+			continue
+		}
+		for _, l := range bytes.Split(b, []byte{'\n'}) {
+			switch {
+			case len(l) == 0: // behind the last line break
+			case p == seenPath(object):
+				out[string(l)] = true
+			default:
+				out[hash(l)[:16]] = true
+			}
+		}
+	}
+	return out, whole
 }

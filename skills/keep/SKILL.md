@@ -8,7 +8,7 @@ description: Use when a conclusion rests on something from outside (a web page, 
 A conclusion is worth what it rests on. `keep` holds that, and gives a line that opens it
 again. It knows nothing of tasks, trackers or reports; the folder and the line are yours.
 
-Needs `keep --version` 0.7.0 or later. `keep ls` shows the sources.
+Needs `keep --version` 0.8.0 or later. `keep ls` shows the sources.
 
 ## Store it when you have it: `add`
 
@@ -28,7 +28,7 @@ to copy, `(here)` marks the project you stand in. Take the one that is meant; if
 it is, ask, do not guess. No `.keep` yet, and the originals should go with the project:
 `keep declare ledger --here --what "..." --who me`. `latest`, `diff` and `ls` take the name always:
 `keep latest ledger W-0129/`. In a linked git work tree the originals go into the `.keep` of the main
-checkout. Commit what the line `to commit:` names; it holds hashes, not originals.
+checkout. Commit what the line `to commit:` names, from any folder; it holds hashes, not originals.
 
 A source that is no project is named with `--source`: `keep add visa/fees --source notes page.html`.
 

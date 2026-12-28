@@ -123,7 +123,7 @@ What it is handed, and what a command prints, is stored as it is and not searche
 neither encrypted nor ignored is refused, and `check` looks again every time,
 because the rules can change after the file is stored. If git cannot answer,
 that is a failure. The `SHA256SUMS` of a project's `.keep` are meant to be in git, names and hashes
-and all.
+and all, and `check` has a note when they are not after a day.
 *Test:* a new folder outside the encryption rules; rules removed afterwards; a
 broken `git`.
 
@@ -140,7 +140,9 @@ belong together, for a row its id and its object too, and the answer for a line 
 else is checked with it. What looks like a reference and cannot be read is a bad one; a
 name without a hash is pointed out. Bytes are
 cited by the name they were just given, also when they were kept under another one before; every name stays good.
-*Test:* a newer version, a damaged file, another source name, an empty report.
+What is only in a void arrival does not hold, and the answer names the arrival and the reason.
+*Test:* a newer version, a damaged file, another source name, an empty report; a file, a row and a file of a project,
+each void, with another row of that object seen again since.
 
 **INV-21  Where it came from is written down at once.** Each arrival says who
 handed it over, with which program, on which machine, and under which declaration;
@@ -210,7 +212,8 @@ project is never stored: not in the current project, not one that only it has. N
 command runs, and the answer has a line to copy for each project, this one marked. The nearest `.keep`
 gives the source only when no number is said. `closed` refuses everything. `put` never makes a
 `.keep`, and no original lies in a linked git work tree: its main checkout has the `.keep`, or nothing
-is stored. After `was`, old commands and old citations go on working. A name is made only for what has
+is stored. A project before a colon beside another source is refused. After `was`, old commands and old citations go on working, and
+say when the project has another version. A name is made only for what has
 none: standard input and the output of a command. A name that is no source and is most likely a file,
 or a command, is answered with the line to write, not with how to declare it.
 *Test:* from inside a project, another, a closed one and none: a whole task, a number alone (also
@@ -222,14 +225,14 @@ the same command twice, and one switch more; old files with `--taken file`.
 a project no two computers write one file but `config.yaml`, `.gitignore` and `README.md`. After a
 sync both see everything of both. What another computer stored and is not here whole is passed over
 for 24 hours, and rings after that, but when nothing at all is here whole `check` exits 4; it never stops `latest` or `diff`, which say that something newer
-may be there. What this one stored, or what was moved in, is lost at once. What had been seen comes before what was stored
+may be there. What this one stored, or what was moved in, is lost at once; when nothing vouches for the newest that was moved in, `check` says so. What had been seen comes before what was stored
 later, whatever the clocks said. Two computers that drew one number, or a copy of one computer's
 settings, go apart, and nothing that was stored changes. A second copy of a file is reported.
 *Test:* the originals deleted as `git clean -x` does it, with and without `.last-NNNN` and the number of the
 computer; two computers with a list and a copy each, synced both ways; each part of an arrival held back,
 on the first day and after it; bytes shared with an arrival on its way; one number drawn twice, before
 and after a sync; a number lost; a copied settings folder; a clock a year ahead, also a void one;
-arrivals with short numbers beside long ones; a conflicted copy of the rules.
+arrivals with short numbers beside long ones; a conflicted copy of the rules; `.last-1000` gone, garbage or behind.
 
 **INV-35  Every `.keep` is found, or reported.** Below `look-in`, a `.keep` that is not on the list, one
 that was moved, and a folder that nobody can look into are each a problem of `check` and of `ls`. A
@@ -253,7 +256,7 @@ way of writing the old folder.
 
 **INV-37  Not read is neither good nor lost.** A large file on a disk that is not attached or is another
 computer's, and one that is only in the cloud, are counted, not taken for read and not taken for gone.
-`check` says how many and why and exits 0; nothing is fetched for it without `--full`. In a project it
+`check` says how many and why, with `--json` too and beside a problem, and which files it could compare with nothing, and exits 0; nothing is fetched for it without `--full`. In a project it
 rings after 31 days, but never for a disk of another computer. What needs such a file exits 4. A large
 file is never put on a disk that is not there, its place is what the rules say, not what a link says,
 and a record names no disk. A folder for large files that was deleted from a disk that is there is a
@@ -265,7 +268,7 @@ if it were in the cloud, with and without `--full`, and one that cannot be fetch
 
 **INV-38  A date that nobody looked at is never shown as one that somebody knew.** With `--taken file` the record says so,
 and so do `latest`, `ls --arrivals` and the answer to `put`; each file goes by its own time, also where versions are put in
-order. Where one time stands for all (rows, `--covers`), files of different days are refused. Of an older record it is said
+order. What `latest --to` writes has the time of the original, so handed over again by it, it does not become the newest. Where one time stands for all (rows, `--covers`), files of different days are refused. Of an older record it is said
 that it may be so.
 *Test:* two files of different months, a day that was said, an old record; versions handed over in both orders; rows of two days.
 

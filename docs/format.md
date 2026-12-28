@@ -20,6 +20,7 @@ and only a person or an agent edits `source.yaml` and `config.yaml`.
 <project>/.keep/README.md              written by keep: what this is, and how to read it without keep
 <project>/.keep/arrivals/4170000012/   as above; see "A project's own .keep" for the number
 <project>/.keep/.last-4170             as .last, one for each computer, with that computer's id
+<project>/.keep/.last-1000             the same for what was moved in, written by whoever moved it: NUMBER HASH-OF-RECORD
 
 ~/.local/state/keep/read-<name>        when each large file was last read; can be thrown away
 ~/.local/state/keep/check-<name>       what the last check found, for `ls`; can be thrown away
@@ -111,11 +112,14 @@ has the lines to copy, the project of the current folder marked `(here)`. What s
 colon is always the name of a project, whatever its capitals and the spaces around it, and one
 that is not there is refused; before a slash it is one when there is such a project, or a task
 follows. A source that is
-named says whose it is: `keep put trips FILE --under W-0040`. With no number to say, the
+named says whose it is: `keep put trips FILE --under W-0040`. Named beside a source that is no project,
+`PROJECT:FOLDER` with a project known here is refused (exit 2), and `PROJECT/TASK` is a folder of that source,
+with a note; only a name that no project here has may stand before a colon there. With no number to say, the
 nearest `.keep` above the current folder, links followed, gives the source: `--under firms` is
 a folder of it, and `--under .` is no folder. With no `--under` at all, files are not put into
 a project. Nothing is worked out from a branch, a path or what another project holds. A new
-folder is said, so that a wrong number shows.
+folder is said, so that a wrong number shows, and so is a folder that is there already and differs
+only in capitals, `-`, `_` or blanks (`w0040`); nothing is put there instead.
 
 `keep add` takes the folder as its first word, said the same way: `keep add trips:W-0040 FILE`, and
 `.` is no folder. A source that is not the project here is named with `--source`. It says the folder
@@ -126,7 +130,12 @@ every time. It takes no `--covers`, so a source with periods or with rows takes 
 would go below the old folder in `notes`, such as `--name trips/...` or another case of
 `trips`, is refused with the `--under` to say. An old citation is opened in the project by the
 `was` of a member in `record.json` (below), or by the `was` of `config.yaml` when the project
-has those bytes under the rest of the name.
+has those bytes under the rest of the name. Asked by the old name, `latest` and `diff` go on
+answering from `notes`, and note it when the project has another version under the rest of the name;
+`check --refs-in` says when that one is newer. `latest` also says how many files only the project has. A project
+that cannot be read, or not whole, stops none of this; `latest` and `diff` note it.
+Whoever moves arrivals in by hand takes the `void`, `explained` and `changed` lines along, with the new numbers: a
+forgotten `void` line brings a wrong arrival back, and nothing rings.
 
 **Numbers per computer.** An arrival of a project has a number of ten digits: four for the
 computer, six for its own count. `4170000012` is the 12th of computer 4170. The digits are
@@ -150,7 +159,10 @@ says `not here whole yet: N arrivals of another computer`, and a citation that n
 cannot be checked now (exit 4). After that what is missing is lost, and `check` rings. The same goes for a
 number that `after` in another record names, counted from when that record came. A lost number is never
 given again. What was moved in
-(1000) is lost at once. When no arrival is here whole, as after `git clone`, `check` exits 4. What is
+(1000) is lost at once, and a changed record of it rings at once. `keep` never writes `.last-1000`: when that is
+gone, damaged or behind, `check` rings and gives the line to write it again. It is only a note while the newest
+of these arrivals came less than 24 hours ago, because that file may still be on its way, while the file is only in the
+cloud, and when a later record names that arrival in `after`. When no arrival is here whole, as after `git clone`, `check` exits 4. What is
 missing or damaged of another computer blocks nothing: `latest` and `diff` answer, and say that
 something newer may have been stored there. What this computer stored itself is lost at once,
 and then `latest` refuses. Bytes that only another computer has stored are stored again here.
@@ -162,7 +174,11 @@ and each `SHA256SUMS`. So git has the rules, the names of the files and their ha
 and `record.json` (command lines, notes, addresses, paths) stay out. Who has only git sees what is
 missing. A file of `files/` or a `record.json` that git would hold is refused and reported
 (`plain-in-git`); `keep declare --here` writes a lost or changed `.gitignore` again.
-`git clean -x` deletes the originals: back up the folder like any other.
+A `.gitignore` takes out nothing that git has already: after `git add -f`, `check` names the command that does.
+`git clean -x` deletes the originals: back up the folder like any other. So does `git clean -fd`, run twice, as long as
+`.gitignore` is not in git: the first run deletes that, and every `SHA256SUMS` that is not in git yet. `keep declare --here`
+says what to commit; `check` has a note, no problem, when such a list is older than 24 hours, and the line that adds them. For a
+`SHA256SUMS` that is gone it gives the line that writes it again from the files.
 When `.git` is a file that names a folder which is not on this computer, as in a synced folder whose
 repository is on another one, git cannot be asked. Then that `.gitignore` answers: stored is only when it is
 byte for byte as `keep` writes it, with no other `.gitignore` in `arrivals/`, and a note says so. Commit on
@@ -190,7 +206,8 @@ disk of another computer (`large: none`), or when it is only in the cloud (macOS
 file of Dropbox that is online-only). The same goes for an arrival whose
 `record.json` or `SHA256SUMS` is only in the cloud, in a program that may not fetch it; its
 files are looked at as far as the other of the two, or a later arrival, says what they are, and
-what is lost or changed rings. That is neither good nor lost. A plain `check` says it in
+what is lost or changed rings. Where neither can be read, nor a later arrival says anything, `check` says how many files it
+could compare with nothing. That is neither good nor lost. A plain `check` says it in
 one line per source, `not read: N files (why)`, adds `the rest is ok` when nothing else is
 wrong, and exits 0. It downloads nothing to look; `check --full` reads what is in the cloud,
 and so downloads it. In a project, a file that could not be read for more than 31 days, and in
@@ -414,7 +431,7 @@ done | grep '^4a67fd1506934744'
 
 `<folder>` is the folder of the source, the one with `source.yaml` or `config.yaml` in it;
 `~/.local/share/keep/*` in its place looks through all sources there. The file is
-then `<folder>/arrivals/<arrival>/<path>` (its time there is the one the original had; when it was stored is `put` in the record); hash it before you trust it. (A path with
+then `<folder>/arrivals/<arrival>/<path>` (its time there is the one the original had; when it was stored is `put` in the record; `latest --to` gives the files it writes that time too, or that of reading when that is earlier); hash it before you trust it. (A path with
 a backslash or a line break in it is printed escaped, after a backslash.) No row?
 Try again with `''` for `'v1'`, because an id can be written in another way, and with
 `*.jsonl`, because the object can have a new name; every row is then tried, which
@@ -556,7 +573,8 @@ is then `null`), `next_look` (by then somebody has to look), `oldest` and `newes
 that is not on the list has `folder`, `in_project` and a `not-listed` problem.
 
 `text` of a problem, and each of `notes` and `hints`, is the line that `check` prints;
-where that has no line of its own, how many large files were not read is a note.
+where that has no line of its own, how many large files were not read is a note, and so is what could not be read,
+is only in the cloud or is not here whole yet.
 A problem also has a `code`, and where it has a meaning `from` and `to` (its first and
 last moment; without `to` it still goes on), `arrival` and `count`:
 
@@ -573,7 +591,7 @@ last moment; without `to` it still goes on), `arrival` and `count`:
 | `changed` | files, the record or the list of files are not what was stored |
 | `unreadable` | the arrivals, or files of one arrival, cannot be read |
 | `foreign` | something was not put there by keep |
-| `last-behind` | `.last` or `.last-NNNN` is gone or behind; the next put writes it again |
+| `last-behind` | `.last` or `.last-NNNN` is gone or behind; the next put writes it again, but not `.last-1000`, for which `hints` has the line |
 | `gone` | the folder or its declaration is gone |
 | `not-attached` | the disk it is on is not attached |
 | `not-listed` | it is not in the list of sources, so nobody checks it; also a `.keep` found below `look-in`, and arrivals in the `.keep` of a linked git work tree there, which `git worktree remove` would delete |
@@ -612,8 +630,8 @@ source and name in two fields, a hash in groups or of fewer than 12 characters w
 `older`, `examples` (lines that only show how to write one), `without_hash` (lines that
 name something without a hash, which is not looked at), `error` (only when
 the text could not be read) and `refs`, each with `line`, `source`, `sha256`, `ok`, `older`,
-`failed_command` (how the command failed that printed these bytes) and, when it does not hold,
-`problem`. No name of a kept file is in it. When hidden folders, or hidden files with `keep:` in them, were passed over, a last object has
+`failed_command` (how the command failed that printed these bytes), `void` (why the arrival it is cited from is
+void, also when it holds because a project has it now) and, when it does not hold, `problem`. No name of a kept file is in it. When hidden folders, or hidden files with `keep:` in them, were passed over, a last object has
 `hidden_not_read`, their paths. When only folders were named and nothing in them cites anything, the last object has `references`, 0, and a `note` that says so; the exit code is 1 then as for a citation that does not hold, so a script tells the two apart by this.
 
 Whatever else takes `--json` and cannot answer prints one object with `error`, the text that
@@ -631,8 +649,9 @@ something to say `by`, `covers`, `failed` (how many parts), `partial`, `marked`,
 `run` (how the command ended, without its command line and folder). No name of a file.
 
 `put` and `add` with `--json` also have, where there is something to say, `taken_from` (`file`), and at the end
-`to_commit` (the line that adds to git what is new in the project) and `no_task` (the task, when the tracker of
-the project, `.work/items/`, has none like that). `check --refs-in --json` ends with `quotes`: how many lines
+`to_commit` (the line that adds to git what is new in the project; it holds from any folder) and `no_task` (the task, when
+the tracker of the project, `.work/items/`, has none like that). `declare --here --json` has `to_commit` too.
+`check --refs-in --json` ends with `quotes`: how many lines
 quote the original, which `keep` does not compare.
 
 Exit codes, of every command:

@@ -25,6 +25,7 @@ func (c *diffCmd) Run(g *cli) error {
 		}
 		d, err = g.home.DiffRefs(a, b)
 	} else {
+		g.asked = c.Source + "/" + c.Name
 		d, err = g.home.DiffNewest(c.Source, c.Name)
 	}
 	if err != nil {

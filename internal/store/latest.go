@@ -241,7 +241,7 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 		}
 		return l, err
 	}
-	found := false
+	found, moved, notes := false, h.Finder(), []string{}
 	list := (object == "" || o.Cite && s.Kind == Files) && to == ""
 	if s.Kind == Files {
 		now, failed := s.current(all), s.onlyFailed(all)
@@ -281,6 +281,9 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				continue
 			}
 			found = true
+			if note := moved.movedNote(s.Name, path, m); note != "" && !script { // also when nothing came in here since
+				notes = append(notes, note)
+			}
 			if came.Arrival <= o.Since {
 				continue
 			}
@@ -314,11 +317,22 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			if err := h.handOn(s, at[n], p, m.Member, func(r io.Reader) error { return put(path, r) }); err != nil {
 				return l, err
 			}
+			if at := came.ownTime(path, m.Member); to != "" && !at.IsZero() {
+				if err := os.Chtimes(filepath.Join(to, filepath.FromSlash(path)), at, at); err != nil {
+					return l, err
+				}
+			}
 			l.Objects++
 			if newest[path].SHA256 != m.SHA256 {
 				l.Passed++
 			}
 		}
+		if n := len(notes); n > 0 {
+			if l.Warning = joined(l.Warning, notes[0]); n > 1 {
+				l.Warning += fmt.Sprintf("; the same for %d more", n-1)
+			}
+		}
+		l.Warning = joined(l.Warning, moved.beside(s.Name, o.Object, now))
 	} else {
 		since, cite := o.Since, o.Cite
 		for _, o := range objects(all) {
@@ -378,10 +392,20 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q: a command for it failed (%s). What it printed: keep latest %s '%s'", s.Name, o.Object, how, s.Name, strings.ReplaceAll(k.Path, "'", `'\''`))}
 			}
 		}
-		return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is%s", s.Name, o.Object, s.Name, s.alike(all, o.Object))}
+		return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is%s%s", s.Name, o.Object, s.Name, s.alike(all, o.Object), after(joined(moved.there(s.Name, o.Object), l.Warning)))}
 	}
 	return l, nil
 }
+
+// after puts a note behind an error.
+func after(note string) string {
+	if note == "" {
+		return ""
+	}
+	return ". " + note
+}
+
+func joined(a, b string) string { return strings.TrimSuffix(strings.TrimPrefix(a+"; "+b, "; "), "; ") }
 
 // later says that one arrival was read after another one.
 func later(all []*arrival, a, b *arrival) bool {
@@ -470,10 +494,10 @@ func currentRows(past []reading) (out []row, left int) {
 	return out, len(broken)
 }
 
-// alike names what has the same last name in another folder: ledger/W-0090/ was asked for, and there
-// is finance/W-0090/. It knows nothing about what a name means.
+// alike names what has the same last name in another folder, or differs only in spelling: ledger/W-0090/ was asked for, and
+// there is finance/W-0090/, or ledger/w0090/. It knows nothing about what a name means.
 func (s *Source) alike(all []*arrival, asked string) string {
-	last := func(p string) string { return p[strings.LastIndexByte(p, '/')+1:] }
+	last := func(p string) string { return fold(p[strings.LastIndexByte(p, '/')+1:]) }
 	name, folder := strings.CutSuffix(asked, "/")
 	if name = last(name); name == "" {
 		return ""
@@ -511,5 +535,5 @@ func (s *Source) alike(all []*arrival, asked string) string {
 	if n := len(out) - 5; n > 0 {
 		out, more = out[:5], fmt.Sprintf(" and %d more", n)
 	}
-	return "; under the same last name there is: " + strings.Join(out, ", ") + more
+	return "; there is: " + strings.Join(out, ", ") + more
 }

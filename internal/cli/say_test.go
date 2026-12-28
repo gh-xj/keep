@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -43,8 +44,13 @@ func TestWhatToCommitIsSaid(t *testing.T) {
 	w.keep(0, "declare", "trips", "--here", "--what", "x", "--who", "me")
 	f := w.write("in/a.txt", "a\n")
 	_, e := w.keep(0, "put", f, "--under", "trips:W-1")
+	top, err := filepath.EvalSymlinks(w.p("trips"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Chdir(w.dir) // it holds from any folder
 	line := w.commit(e)
-	for _, x := range []string{"git add -- .keep/arrivals/", "/SHA256SUMS", ".keep/config.yaml", ".keep/.gitignore", ".keep/README.md"} {
+	for _, x := range []string{"git -C " + top + " add -- .keep/arrivals/", "/SHA256SUMS", ".keep/config.yaml", ".keep/.gitignore", ".keep/README.md"} {
 		w.has(line, x)
 	}
 	if left := w.status(w.p("trips")); strings.Contains(left, "??") {
@@ -58,7 +64,7 @@ func TestWhatToCommitIsSaid(t *testing.T) {
 	}
 	_, e = w.keep(0, "add", "trips:W-2", f)
 	line = w.commit(e)
-	if !strings.HasPrefix(line, "git add -- ../.keep/arrivals/") || strings.Contains(line, "config.yaml") || strings.Count(line, "SHA256SUMS") != 1 {
+	if !strings.HasPrefix(line, "git -C "+top+" add -- .keep/arrivals/") || strings.Contains(line, "config.yaml") || strings.Count(line, "SHA256SUMS") != 1 {
 		t.Fatal(line)
 	}
 	// JSON has it at the end
@@ -66,18 +72,18 @@ func TestWhatToCommitIsSaid(t *testing.T) {
 	var j struct {
 		ToCommit string `json:"to_commit"`
 	}
-	if err := json.Unmarshal([]byte(out), &j); err != nil || !strings.HasPrefix(j.ToCommit, "git add -- ") || !strings.HasSuffix(out, `SHA256SUMS"}`+"\n") || strings.LastIndex(out, `"to_commit"`) < strings.LastIndex(out, `"source"`) {
+	if err := json.Unmarshal([]byte(out), &j); err != nil || !strings.HasPrefix(j.ToCommit, "git -C "+top+" add -- ") || !strings.HasSuffix(out, `SHA256SUMS"}`+"\n") || strings.LastIndex(out, `"to_commit"`) < strings.LastIndex(out, `"source"`) {
 		t.Fatal(err, out)
 	}
 	out, _ = w.keep(0, "put", f, "--under", "trips:W-4", "--json")
-	w.has(out, `,"to_commit":"git add -- ../.keep/arrivals/`)
-	// from another repository, and from a folder that is in none
+	w.has(out, `,"to_commit":"git -C `+top+` add -- .keep/arrivals/`)
+	// the same from another repository, and from a folder that is in none
 	w.write("house/x", "x")
 	w.git(w.p("house"), "init", "-q")
 	for _, at := range []string{"house", "in"} {
 		w.Chdir(w.p(at))
 		_, e = w.keep(0, "put", f, "--under", "trips:W-5-"+at)
-		if line = w.commit(e); !strings.HasPrefix(line, "git -C ../trips add -- .keep/arrivals/") {
+		if line = w.commit(e); !strings.HasPrefix(line, "git -C "+top+" add -- .keep/arrivals/") {
 			t.Fatal(line)
 		}
 	}
@@ -148,7 +154,7 @@ func TestTheReadmeOfAProjectSaysWhatIsInIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, x := range []string{"begins with 1000", "moved in", "keep latest trips W-0130/", "`.lock`", "`.last-*`"} {
+	for _, x := range []string{"begins with 1000", "moved in", "not the originals, nor `record.json`", "`git clean -fd`, run twice", "keep latest trips TASK/", "`.lock`", "`.last-*`"} {
 		w.has(string(b), x)
 	}
 	// what it says works without the program, also for bytes that were here already
@@ -156,9 +162,9 @@ func TestTheReadmeOfAProjectSaysWhatIsInIt(t *testing.T) {
 	w.keep(0, "put", f, "--under", "trips:W-0129")
 	w.keep(0, "put", f, w.write("in/b.txt", "b\n"), "--under", "trips:W-0130")
 	w.keep(0, "put", f, "--under", "trips:W-0130/again")
-	for line, n := range map[string]int{"ls -d arrivals/*/files/W-0130": 2, "grep -l W-0130/ arrivals/*/record.json": 2} {
+	for line, n := range map[string]int{"ls -d arrivals/*/files/TASK": 2, "grep -l TASK/ arrivals/*/record.json": 2} {
 		w.has(string(b), line)
-		c := exec.Command("sh", "-c", line)
+		c := exec.Command("sh", "-c", strings.ReplaceAll(line, "TASK", "W-0130"))
 		c.Dir = w.p("trips/.keep")
 		if out, err := c.Output(); err != nil || strings.Count(string(out), "\n") != n {
 			t.Error(line, err, string(out))

@@ -81,7 +81,7 @@ func TestWhoseTaskItIsHasToBeSaid(t *testing.T) { // INV-33
 	_, e := w.keep(2, "put", f, "--under", "W-0137")
 	w.has(e, "whole: --under house:W-0137, --under trips:W-0137 (here). Nothing") // where there is something for it comes first
 	w.has(ref("trips/W-0050/page.txt", f, "--under", "trips:W-0050"), "trips: folder W-0050 (new folder)")
-	if e := ref("trips/W-0050/page.txt", f, "--under", "trips:W-0050"); strings.Contains(e, "folder") {
+	if e := ref("trips/W-0050/page.txt", f, "--under", "trips:W-0050"); strings.Contains(e, ": folder") {
 		t.Error(e)
 	}
 	// without a number the place says which source

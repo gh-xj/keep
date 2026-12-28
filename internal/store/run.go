@@ -498,7 +498,7 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 			return "", uncitable(full)
 		}
 		if err := h.mayGo(s, []string{full}); err != nil {
-			return "", fmt.Errorf("%w. Nothing was run", err)
+			return "", fmt.Errorf("%w Nothing was run", err)
 		}
 		kept := filepath.Join(s.arrivalsDir(), number(0), "files", filepath.FromSlash(full))
 		places = append(places, kept)
@@ -512,7 +512,7 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 	if n, err := s.inPlainGit(places); err != nil {
 		return "", fmt.Errorf("%w. Nothing was run", err)
 	} else if n > 0 {
-		return "", fmt.Errorf("git would hold the files in plain text. %s. Nothing was run", s.outOfGit())
+		return "", fmt.Errorf("git would hold the files in plain text. Nothing was run. %s", s.outOfGit())
 	}
 	return name, nil
 }

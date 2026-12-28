@@ -506,7 +506,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if n, err := s.inPlainGit(paths); err != nil {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)
 	} else if n > 0 {
-		return nil, fmt.Errorf("git would hold %d files in plain text. %s. %s", n, s.outOfGit(), nothingStored)
+		return nil, fmt.Errorf("git would hold %d files in plain text. %s %s", n, nothingStored, s.outOfGit())
 	}
 
 	r.NoGit = s.noGit
@@ -610,6 +610,14 @@ func (s *Source) largeOutOfGit() string {
 
 // outOfGit says what to do when git would hold what is kept in plain text.
 func (s *Source) outOfGit() string {
+	if b, err := os.ReadFile(filepath.Join(s.Folder, ".gitignore")); s.project && err == nil && string(b) == gitRules {
+		if line := s.takeOut(); line != "" {
+			return "git has originals of it already, and .gitignore does not take those out. This does, and leaves the files on this disk; commit after it. If they were committed before, they stay in the history, and git deletes them wherever it goes from such a commit to the new one, as with git pull on another computer: copy them first. " + line
+		}
+		if p := s.stray(); p != "" {
+			return p + " lets them into git, and keep did not put it there: delete it"
+		}
+	}
 	if s.project {
 		return fmt.Sprintf("%s is gone or was changed; keep declare --here, in %s, writes it again", filepath.Join(s.Folder, ".gitignore"), filepath.Dir(s.Folder))
 	}

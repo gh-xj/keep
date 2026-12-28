@@ -35,6 +35,7 @@ type refJSON struct {
 	Older   bool   `json:"older"`
 	Failed  bool   `json:"failed_command"`     // what a command printed that failed
 	Moved   string `json:"found_in,omitempty"` // the source that has it, when it is not where the line says
+	Void    string `json:"void,omitempty"`     // why the arrival it is cited from is void
 	Problem string `json:"problem,omitempty"`
 }
 
@@ -298,7 +299,7 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 			x.Problem = err.Error()
 		default:
 			if m := f.Moved(r); m.Source != "" {
-				if x.Moved = m.Source; !quiet {
+				if x.Moved, x.Void = m.Source, m.Void; !quiet {
 					fmt.Fprintf(g.err, "%s:%d: note: %s\n", name, r.Line, m.How(r))
 				}
 			}
@@ -311,13 +312,16 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 				}
 			}
 			if !named {
-				x.Problem = "it is kept under that name only in an arrival that source.yaml calls void"
+				x.Problem, x.Void = f.Void(r)
 			}
-			if newer {
+			if in := f.MovedOn(r); newer || in != "" {
 				x.Older = true
 				j.Older++
 				if !quiet {
-					fmt.Fprintf(g.err, "%s:%d: note: a newer version of what is cited came in since\n", name, r.Line)
+					if in != "" {
+						in = ", in the project " + in
+					}
+					fmt.Fprintf(g.err, "%s:%d: note: a newer version of what is cited came in since%s\n", name, r.Line, in)
 				}
 			}
 		}

@@ -27,6 +27,13 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	w := &world{T: t, dir: t.TempDir()}
+	none, err := os.Open(os.DevNull) // add hands standard input on to a command, and it is not always go test that runs the tests
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := os.Stdin
+	os.Stdin = none
+	t.Cleanup(func() { os.Stdin = was; none.Close() })
 	t.Setenv("KEEP_SOURCES", w.p("cfg/sources.yaml"))
 	t.Setenv("KEEP_ROOT", w.p("root"))
 	store.Localtime = filepath.Join(w.dir, "localtime") // the tests speak of the days of one zone, wherever they run

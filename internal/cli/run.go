@@ -182,7 +182,7 @@ func (c *addCmd) Run(g *cli) error {
 		if !taskLike.MatchString(c.Folder) {
 			example = "keep add " + c.at(c.Folder) + " ... --source NAME"
 		}
-		err = store.ErrUsage{Text: "which project? There is no .keep in this folder or above it, so say it: " + example + " Nothing was stored or run. Known: " + cmp.Or(strings.Join(names, ", "), "none yet")}
+		err = store.ErrUsage{Text: "which project? There is no .keep in this folder or above it, so say it: " + example + ". Nothing was stored or run. Known: " + cmp.Or(strings.Join(names, ", "), "none yet")}
 	}
 	if err != nil {
 		return here.NoSource(err, true)

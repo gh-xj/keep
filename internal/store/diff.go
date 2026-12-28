@@ -111,17 +111,30 @@ func (h *Home) DiffNewest(source, name string) (d Diff, err error) {
 		return d, err
 	}
 	why, others := s.troubles(all, bad)
-	if d.Warning = others; why != "" {
+	if why != "" {
 		return d, unreached(fmt.Errorf("%s, so what is current is not known; run keep check", why))
 	}
+	moved := ""
 	if s.Kind == Rows {
 		d, err = s.diffRows(all, name)
 	} else {
 		d, err = h.diffFile(s, all, name)
+		now, f := s.current(all), h.Finder()
+		if old, ok := now[name]; ok {
+			moved = f.movedNote(source, name, old)
+		} else {
+			moved = f.there(source, name)
+		}
+		moved = joined(moved, f.beside(source, name, now))
 	}
+	if others != "" {
+		others += ", so something newer may have been stored there"
+	}
+	note := joined(others, moved)
 	if err != nil {
-		return d, unreached(err)
+		return d, unreached(fmt.Errorf("%w%s", err, after(note)))
 	}
+	d.Warning = note
 	return d, nil
 }
 
@@ -173,7 +186,7 @@ func (h *Home) diffFile(s *Source, all []*arrival, path string) (d Diff, err err
 	}
 	now, ok := s.current(only)[path]
 	if !ok {
-		return d, s.nothing(path)
+		return d, fmt.Errorf("%w%s", s.nothing(path), s.alike(all, path))
 	}
 	ordered := inOrder(only)
 	var last Member
@@ -247,7 +260,7 @@ func (s *Source) diffRows(all []*arrival, name string) (d Diff, err error) {
 			}
 		}
 	} else if !slices.Contains(objects(all), name) {
-		return d, s.nothing(name)
+		return d, fmt.Errorf("%w%s", s.nothing(name), s.alike(all, name))
 	}
 	past, err := s.allOf(all, object)
 	if err != nil {

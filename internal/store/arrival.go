@@ -198,10 +198,15 @@ func (s *Source) load() (all []*arrival, bad []problem, err error) {
 		if s.project {
 			byTime(all)
 			s.outside = map[string]bool{}
-			for _, a := range all {
+			for _, a := range append(all[:len(all):len(all)], s.clouded...) {
 				for _, m := range a.Set {
 					if m.Outside {
 						s.outside[m.At] = true
+					}
+				}
+				for rel := range a.sums { // its record is in the cloud and cannot say so; keep makes a link for nothing else
+					if to, _ := os.Readlink(filepath.Join(a.dir, filepath.FromSlash(rel))); a.raw == nil && !a.newer && to != "" {
+						s.outside[number(a.Arrival)+"/"+rel] = true
 					}
 				}
 			}
@@ -342,7 +347,7 @@ func (s *Source) loadOnce() (all []*arrival, bad []problem, err error) {
 		}
 		a.Arrival = n
 		// Nothing but its .last vouches for the newest of another computer: while that is new, a record that does not fit is on its way.
-		if l := s.others[s.computer(n)]; err == nil && !a.void && n == l.number && s.young(l.at) && hash(a.raw) != l.sum {
+		if l := s.others[s.computer(n)]; err == nil && !a.void && n == l.number && s.computer(n) != movedIn && s.young(l.at) && hash(a.raw) != l.sum {
 			s.coming[n] = true
 			continue
 		}
@@ -523,6 +528,7 @@ func (s *Source) troubles(all []*arrival, bad []problem) (mine, others string) {
 // edited lists the arrivals whose record is not the one the next arrival, or .last, vouches for.
 func (s *Source) edited(all []*arrival) (out []int) {
 	have := map[int]*arrival{}
+	all = append(all[:len(all):len(all)], s.clouded...) // the record can be here when the list of files is not
 	for _, a := range all {
 		have[a.Arrival] = a
 	}
@@ -535,7 +541,7 @@ func (s *Source) edited(all []*arrival) (out []int) {
 			want = next.Previous
 		} else if a.Arrival == s.lastNumber {
 			want = s.lastSum
-		} else if l := s.others[s.computer(a.Arrival)]; a.Arrival == l.number && !s.young(l.at) {
+		} else if l := s.others[s.computer(a.Arrival)]; a.Arrival == l.number && (s.computer(a.Arrival) == movedIn || !s.young(l.at)) {
 			want = l.sum
 		}
 		if want != "" && want != hash(a.raw) {

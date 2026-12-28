@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.8.0 — 2026-12-28
+
+- `put SOURCE --under PROJECT:FOLDER` and `add PROJECT:FOLDER --source SOURCE`, where SOURCE is no project and PROJECT
+  is known here, are refused (exit 2); before, the file went into SOURCE. `PROJECT/TASK` is still a folder of SOURCE,
+  and a note says that there is such a project.
+- After a folder moved into a project (`was`), `latest` and `diff` by the old name note that the project has another
+  version, and its line to cite; `check --refs-in` says when a newer version is in the project. The exit codes stay.
+  `latest` also notes how many files only the project has, and what to ask for them; a file that only the project has is
+  still exit 4, with the project named. When the project cannot be read, or not whole, a note says so.
+- `latest trips:W-1/a.txt` names the command that was meant, `keep latest trips W-1/a.txt`, as with a slash.
+- A source that is off the list: `latest` and `diff` by the old name say what to ask the project for.
+- `latest --to` gives the files the time of the original, or of reading when that is earlier. Before, they had the time of
+  writing, and `put --taken file` took an old version for the newest.
+- `latest` and `diff` name a folder or file that differs from what was asked for only in spelling (`W-0204`, `w0204`), and
+  `put` and `add` say so when they begin a new folder beside one. Nothing is redirected.
+- `diff` says again when something of another computer is missing, so something newer may have been stored there.
+- Originals that git has already, as after `git add -f`: `check` says that, and the `git rm --cached` that takes them
+  out and leaves them on the disk. Before, it said that `.gitignore` was changed, which it was not.
+- A citation of something void names the arrival and the reason, in `check --refs-in` and in `latest`, and
+  `config.yaml` where that is the file. `latest REF --json` said that there was no file under that name. The reason is
+  also in `check --refs-in --json`, as `void`.
+- A row that is only in a void arrival was taken for good once any later arrival had seen a row of that object again.
+- `declare --here` ends with a `to commit:` line (`to_commit` with `--json`): as long as git does not have the
+  `.gitignore` of `.keep`, `git clean -fd`, run twice, deletes the originals.
+- `ls NAME` says why it could not look. When a project of that name lies below `look-in`, `ls`, `check`, `latest` and
+  `diff` say where, and how to put it on the list.
+- A project that dropped off the list is one problem of `ls` and `check`, not two, when it is found both below `look-in`
+  and by its link.
+- `--help` names `declare --here` and `check --refs-in`; the README of a `.keep` says why `record.json` is not in git.
+- When `.last-1000` was gone, damaged or behind, the loss of the newest arrival that was moved in did not show. Now
+  `check` rings, with the line that writes it again; for the first day, while it may still be synced, it is a note.
+- A changed record of the newest arrival that was moved in rings at once, not after 24 hours.
+- A changed record rings also when its list of files is only in the cloud.
+- `check` says how many files it could compare with nothing because record and list are only in the cloud. `--json` says
+  in `notes` what is only in the cloud or not here whole yet, and the text says it beside a problem too.
+- A large file on a disk that is not attached is no longer called missing while its record is only in the cloud.
+- `check` has a note, with the line to add them, when lists of hashes are not in git after more than a day: `git clean -fd`
+  would delete them. For a list that is gone it gives the line that writes it again.
+- The line `to commit:` works from any folder: it always names the repository, `git -C /path/to/project add -- ...`.
+- The main checkout is found when it is a sparse one; before, a linked work tree of it was refused.
+- A project called `failed`, from before 0.7.0, can be put on the list of a new computer. A new one is still refused.
+
 ## 0.7.0 — 2026-12-28
 
 - **The output of a failed command is stored under `failed/`, and the line to cite it is written differently.**

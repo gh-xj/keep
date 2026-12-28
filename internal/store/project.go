@@ -257,6 +257,9 @@ func (s *Source) lasts() map[int]last {
 	for _, f := range found {
 		n, err := strconv.Atoi(strings.TrimPrefix(filepath.Base(f), ".last-"))
 		if l, ok := readLastFile(f); ok && err == nil && l.number/perComputer == n {
+			if n == movedIn && len(l.sum) != 64 { // cut off or made by hand: the number still counts
+				l.sum = ""
+			}
 			out[n] = l
 		}
 	}
@@ -467,13 +470,13 @@ A line such as ` + "`keep:%s/FOLDER/page.html sha256:0123456789abcdef`" + ` in a
 - ` + "`arrivals/NUMBER/SHA256SUMS`" + `: ` + "`cd arrivals/NUMBER && shasum -a 256 -c SHA256SUMS`" + ` proves that they are whole
 
 A NUMBER that begins with 1000 is of no computer: that arrival was moved in from another source.
-To find what one task rests on: ` + "`keep latest %s W-0130/`" + `. Without the program: ` + "`ls -d arrivals/*/files/W-0130`" + `;
-a file whose bytes were here already is not there twice, but ` + "`grep -l W-0130/ arrivals/*/record.json`" + ` finds it.
+To find what one task rests on: ` + "`keep latest %s TASK/`" + `. Without the program: ` + "`ls -d arrivals/*/files/TASK`" + `;
+a file whose bytes were here already is not there twice, but ` + "`grep -l TASK/ arrivals/*/record.json`" + ` finds it.
 ` + "`.lock`" + ` lets one hand-over wait for another, and ` + "`.last-*`" + ` note the newest arrival of each computer by its four digits, so
 that a deleted one is missed; git ignores both, leave them.
 
-Git holds the rules and the hashes, not the originals. Change and delete nothing below ` + "`arrivals/`" + `.
-` + "`git clean -x`" + ` would delete the originals, because git ignores them.
+Git holds the rules and the hashes, not the originals, nor ` + "`record.json`" + ` (command lines, addresses). Change and delete nothing below ` + "`arrivals/`" + `.
+` + "`git clean -x`" + ` would delete the originals, because git ignores them. Before ` + "`.gitignore`" + ` here is in git, so does ` + "`git clean -fd`" + `, run twice.
 With the program (https://github.com/gh-xj/keep): ` + "`keep latest %s`" + ` lists what there is, ` + "`keep check %s`" + ` says what is missing.
 `
 
@@ -559,6 +562,16 @@ func (h *Home) loose() (out []Loose) {
 			}
 			return nil
 		})
+	}
+	return out
+}
+
+// OffList says where below look-in a project of this name is that the list does not have, and how to put it there.
+func (h *Home) OffList(name string) (out []string) {
+	for _, l := range h.loose() {
+		if l.Err == nil && l.Stray == 0 && l.Name == name {
+			out = append(out, fmt.Sprintf("there is a project of that name in %s, which is not on the list. To put it there: cd %s && keep declare --here", l.Folder, ShellWord(filepath.Dir(l.Folder))))
+		}
 	}
 	return out
 }

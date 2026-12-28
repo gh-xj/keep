@@ -38,6 +38,8 @@ type Report struct {
 	Away     int       // of these, not looked at: the disk is not attached, or it cannot be read
 	Blind    bool      // nothing of it could be looked at
 	Cloud    int       // arrivals whose record is only in the cloud, where this program cannot read it
+	Unseen   int       // files of these that nothing here says anything about, so they were not compared
+	Early    bool      // something is only noted because it may still be on its way
 	Coming   int       // arrivals of other computers that are not here whole yet
 	NotRead  int       // files that cannot be read now, for a reason that passes
 	Why      []string  // those reasons
@@ -59,7 +61,12 @@ func (h *Home) each(names []string, atOnce int, look func(name string) *Report) 
 		if names, err = h.Names(); err != nil {
 			return nil, err
 		}
+		loose := h.loose()
 		for _, n := range h.unlisted() {
+			at := resolved(filepath.Join(h.Root, n))
+			if slices.ContainsFunc(loose, func(l Loose) bool { return l.Err == nil && l.Folder == at }) {
+				continue // said below, with its folder
+			}
 			r := &Report{Name: n, Checked: h.Now()}
 			r.add(NotListed, "it is not in the list of sources, so nobody checks it; declare it again to put it back")
 			out = append(out, r)
@@ -69,7 +76,7 @@ func (h *Home) each(names []string, atOnce int, look func(name string) *Report) 
 			r.blind(err)
 			out = append(out, r)
 		}
-		for _, l := range h.loose() {
+		for _, l := range loose {
 			r := &Report{Name: cmp.Or(l.Name, filepath.Base(l.Folder)), Folder: l.Folder, Checked: h.Now()}
 			if l.Err != nil {
 				r.Blind = true
@@ -105,6 +112,9 @@ func (h *Home) check(name string, full bool) *Report {
 		if errors.Is(err, errGone) {
 			r.Hints = append(r.Hints, h.written(r.Name)...)
 		}
+		if errors.As(err, new(ErrUndeclared)) {
+			r.Hints = append(r.Hints, h.OffList(name)...)
+		}
 		return r
 	}
 	r.Source = s
@@ -121,6 +131,9 @@ func (h *Home) check(name string, full bool) *Report {
 			r.note("arrival %d is void, and %s", p.arrival, p.text)
 		} else {
 			r.add(Altered, "arrival %d: %s", p.arrival, p.text).Arrival = p.arrival
+			if h := s.listAgain(p.arrival); h != "" {
+				r.Hints = append(r.Hints, h)
+			}
 		}
 	}
 	r.Arrivals = len(all)
@@ -261,6 +274,9 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 			}
 			continue
 		}
+		if a.part {
+			r.Unseen += onDisk - there
+		}
 		if err != nil {
 			r.add(Unreadable, "arrival %d: some of its files cannot be read", a.Arrival).Arrival = a.Arrival
 		}
@@ -276,7 +292,7 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 		}
 	}
 	unsaid := map[string]bool{} // large files of which no rule says where they are
-	for _, a := range all {
+	for _, a := range looked {
 		for _, m := range a.Set {
 			if m.Outside && !a.void && s.Large == nil && !s.apart {
 				unsaid[m.At] = true
@@ -318,6 +334,7 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 	if top := s.tops(all)[s.own]; s.lastNumber < top && top > s.own*perComputer {
 		r.add(LastBehind, ".last is gone or behind, so a lost newest arrival would not show; the next put writes it again")
 	}
+	s.checkMoved(r, looked)
 	if n := s.ahead(all); n > 0 {
 		r.add(NoSuchArrival, "%s has a line for arrival %d, which does not exist", filepath.Base(s.yaml()), n).Arrival = n
 	}
@@ -360,6 +377,10 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 		if r.add(PlainInGit, "git would hold its files in plain text"); s.project {
 			r.Hints = append(r.Hints, s.outOfGit())
 		}
+	} else if s.project && s.noGit == "" {
+		if line := s.notInGit(looked); line != "" { // no count: it would be another line each day
+			r.note("there are lists of hashes that are not in git after more than a day. git clean -fd deletes them, and then latest refuses. To add them: %s", line)
+		}
 	}
 	if s.project {
 		if outer := submoduleOf(s.Folder); outer != "" {
@@ -380,6 +401,82 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 	} else if n > 0 {
 		r.add(PlainInGit, "git would hold its large files in plain text")
 		r.Hints = append(r.Hints, s.largeOutOfGit())
+	}
+}
+
+// listAgain gives the line that writes a list of files again that is gone, as after git clean, or "". The hash in the record
+// proves the new one, so whatever else was changed rings as before.
+func (s *Source) listAgain(arrival int) string {
+	dir := filepath.Join(s.arrivalsDir(), number(arrival))
+	if _, err := os.Lstat(filepath.Join(dir, "record.json")); err != nil {
+		return ""
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "SHA256SUMS")); !notThere(err) {
+		return ""
+	}
+	return fmt.Sprintf("SHA256SUMS of arrival %d is gone. If git has it, take it from there; if not, this writes it again, and check then proves it by the record: "+
+		`(cd %s && find files seen saw.txt \( -type f -o -type l \) ! -name .DS_Store -exec shasum -a 256 {} + 2>/dev/null | LC_ALL=C sort -k2 > SHA256SUMS)`, arrival, ShellWord(dir))
+}
+
+// checkMoved says when nothing vouches for the newest arrival that was moved in. keep does not write .last-1000, so no put mends
+// it. What a later record names in `after` cannot be lost unseen, only changed.
+func (s *Source) checkMoved(r *Report, all []*arrival) {
+	if !s.project {
+		return
+	}
+	var top *arrival
+	newest, named := 0, 0
+	for _, a := range all {
+		if s.computer(a.Arrival) == movedIn && a.Arrival > newest {
+			top, newest = a, a.Arrival
+		}
+		for _, n := range a.After {
+			if s.computer(n) == movedIn {
+				named = max(named, n)
+			}
+		}
+	}
+	name := fmt.Sprintf(".last-%d", movedIn)
+	file := filepath.Join(s.Folder, name)
+	_, err := os.Lstat(file)
+	last := s.others[movedIn]
+	switch {
+	case top == nil && (err != nil || last.number > 0): // nothing was ever moved in, or it is missing, which is said
+		return
+	case max(last.number, named) > newest || last.number == newest && last.sum != "":
+		return
+	}
+	is := "behind"
+	if err != nil {
+		is = "gone"
+	} else if last.number == 0 || last.number == newest {
+		is = "damaged"
+	}
+	unseen := "if the newest arrival that was moved in were lost, that would not show"
+	if named == newest && top != nil {
+		unseen = "if the record of the newest arrival that was moved in were changed, that would not show"
+	}
+	if last.number == 0 && s.onlyCloud(file) {
+		r.Early = true
+		r.note("%s is only in the cloud, and this program cannot read it: %s", name, unseen)
+		return
+	}
+	if top != nil && is != "damaged" {
+		if i, err := os.Stat(top.dir); err == nil && s.young(i.ModTime()) {
+			r.Early = true
+			r.note("%s is %s, or not here yet: %s", name, is, unseen)
+			return
+		}
+	}
+	if text := name + " is " + is + ": " + unseen; named == newest && top != nil {
+		r.note("%s", text)
+	} else {
+		r.add(LastBehind, "%s", text)
+	}
+	if top == nil {
+		r.Hints = append(r.Hints, "no arrival that was moved in is here. If there never was one, delete "+file+"; if there was, put it back from a copy")
+	} else if top.raw != nil {
+		r.Hints = append(r.Hints, fmt.Sprintf("compare with a copy, or with the source it came from: if no arrival after %[1]d was lost and the record of %[1]d is unchanged, write it again: echo %[1]d %[2]s > %[3]s", newest, hash(top.raw), ShellWord(file)))
 	}
 }
 

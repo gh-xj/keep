@@ -198,7 +198,7 @@ func hashSize(common string) int {
 
 var objectFormat = regexp.MustCompile(`(?mi)^\s*objectformat\s*=\s*"?sha256`)
 
-// indexed reads the first paths of a git index (gitformat-index). What it does not understand ends it.
+// indexed reads the first paths of a git index (gitformat-index) that are meant to be on the disk. What it does not understand ends it.
 func indexed(r *bufio.Reader, hash, most int) (out []string) {
 	var head struct {
 		Sign           [4]byte
@@ -208,14 +208,19 @@ func indexed(r *bufio.Reader, hash, most int) (out []string) {
 		return nil
 	}
 	last, fixed := "", make([]byte, 40+hash+2)
-	for range min(int(head.Count), most) {
+	for range head.Count {
+		if len(out) == most {
+			break
+		}
 		if _, err := io.ReadFull(r, fixed); err != nil {
 			return out
 		}
-		size := len(fixed)
+		size, sparse := len(fixed), false
 		if fixed[size-2]&0x40 != 0 { // more flags
 			size += 2
-			_, _ = r.Discard(2)
+			more := make([]byte, 2)
+			_, _ = io.ReadFull(r, more)
+			sparse = more[0]&0x40 != 0 // skip-worktree: a sparse checkout leaves it out on purpose
 		}
 		same := 0
 		if head.Version == 4 { // so much of the end of the path before is left out, and the rest stays
@@ -239,7 +244,9 @@ func indexed(r *bufio.Reader, hash, most int) (out []string) {
 			return out
 		}
 		last = last[:same] + rest[:len(rest)-1]
-		out = append(out, last)
+		if !sparse {
+			out = append(out, last)
+		}
 		if head.Version < 4 { // filled up to a multiple of 8
 			_, _ = r.Discard((8 - (size+len(rest))%8) % 8)
 		}

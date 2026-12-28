@@ -255,7 +255,7 @@ func TestLatestSaysWhereItCouldBe(t *testing.T) { // INV-22
 	w.keep(0, "put", "notes", "--under", "finance/W-0090", w.write("in/a.txt", "1"), w.write("in/b.txt", "2"))
 	_, e := w.keep(4, "latest", "notes", "ledger/W-0090/")
 	w.has(e, "holds nothing called")
-	w.has(e, "under the same last name there is: finance/W-0090/ (2 files)")
+	w.has(e, "there is: finance/W-0090/ (2 files)")
 	_, e = w.keep(4, "latest", "notes", "a.txt")
 	w.has(e, "there is: finance/W-0090/a.txt")
 	_, e = w.keep(4, "latest", "notes", "nothing/of-that/")
