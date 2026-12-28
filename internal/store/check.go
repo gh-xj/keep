@@ -317,11 +317,6 @@ func (s *Source) checkDeclaration(r *Report, all []*arrival, now time.Time) {
 	if s.Kind == Rows && s.Quiet == "none" {
 		r.note("quiet is none: a silence of any length passes")
 	}
-	if s.Every == "none" && s.Due == "" {
-		r.note("every is none: nobody has to look, and what is missing at the end is not reported")
-	} else if s.Every == "none" {
-		r.note("every is none: nobody has to look")
-	}
 	if s.Due == "none" {
 		r.note("due is none: what is missing at the end is not reported")
 	}

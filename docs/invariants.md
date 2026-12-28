@@ -101,7 +101,7 @@ is a problem, not an absence, and so is one on a disk that is not attached.
 **INV-15  Nothing private is printed.** Output holds source names, dates, counts
 and arrival numbers. File and object names often carry a person's name, so they
 are not printed, with two exceptions: a refused `put` names the file that caused
-it to whoever handed it over, and `latest` and `put --refs` give what was asked for.
+it to whoever handed it over, and `latest`, `put` and `run` give the lines by which to cite what was asked for or just handed over.
 *Test:* marked strings in content and in file names, searched for in all output.
 
 **INV-16  The same problem is the same line.** `check` prints one line per
@@ -111,7 +111,7 @@ can ring on new lines only, so an old hole does not cover a new one.
 
 ## At the door
 
-**INV-17  A login beyond doubt is refused; what is only named like one is stored and said.** The value is never named.
+**INV-17  Logins are looked for where a source asks for it, and on every command line.** Without `logins` in its `source.yaml` a source stores what it is handed, private keys, cookies and tokens too, and says nothing: that is for a scanner of what is stored. The command line of `run` and every `--note` are always looked at, for `keep` writes them down itself. With `logins: sure` a login beyond doubt is refused, and what is only named like one is stored and said. The value is never named.
 *Refused*, the whole arrival: a private key (PEM, also inside a string, and age); a browser's cookies; a header `Authorization`, `Cookie`, `Set-Cookie`,
 `x-api-key` or `X-Auth-Token` with a value that no one writes by hand (16 characters or more, letters and digits, not words and numbers; for `Basic` a password with letters and digits), also behind `-H` and `-b` of `curl`; an address with a password as a line of `.git-credentials`, `curl -u NAME:PASSWORD`, `auth` of docker and npm, the secret key of AWS, the key data of a kubeconfig; and
 behind the name of a login a token whose form is known: GitHub, GitLab, Slack, npm, Stripe (live), Hugging Face, SendGrid, AWS access keys, Google `ya29.` and `AIza`, a JSON web token, `sk-...` of OpenAI, Anthropic and
@@ -135,7 +135,7 @@ program or a manual writes in place of one (`api_key=os.getenv("X")`,
 the reason may not be empty or repeat the value, that of another field, or a cell of the table, what else is listed in the same files is still refused, a
 browser cookie file or a jar of cookies is never let through, the record says which field
 and why, and `check` shows it at every run without failing.
-*Test:* each known form in a chat, in JSON, in an address and in a page, and what looks like it and is none; both answers of `run`, of its script, and of `--dry-run`; one per listed field, each longer name, switch and depth beside one much like it that is no login, one from standard input, and a chat message that merely talks about a
+*Test:* a source without `logins`, which takes all of it without a word; each known form in a chat, in JSON, in an address and in a page, and what looks like it and is none; both answers of `run`, of its script, and of `--dry-run`; one per listed field, each longer name, switch and depth beside one much like it that is no login, one from standard input, and a chat message that merely talks about a
 password, which must be stored. Let one field through with a second listed one behind it, in
 each form that is read; try it on a cookie file; hand the same over again without the switch.
 
@@ -157,9 +157,8 @@ it was made for, whatever came in under that name since. Bytes that are gone or
 changed are never given; a text without any reference is not called fine. Name and hash
 belong together, for a row its id and its object too, and the answer for a line does not depend on what
 else is checked with it. What looks like a reference and cannot be read is a bad one; a
-name without a hash is pointed out. The same
-bytes in one source are cited by one name, the first that is not void; only what a command
-printed is cited by the name that was asked for.
+name without a hash is pointed out. Bytes are
+cited by the name they were just given, also when they were kept under another one before; every name stays good.
 *Test:* a newer version, a damaged file, another source name, an empty report.
 
 **INV-21  Where it came from is written down at once.** Each arrival says who
@@ -232,6 +231,11 @@ only days about which nobody said anything, and not more "nothing". A
 source without `quiet`, and what was said before it was declared, are as they were.
 *Test:* a collector that says "nothing" every day; the same with a long period, with parts that failed, with the same file, and in a source that never
 had a period; `quiet` added later, dated too late, or explained; the line that `check` proposes, taken as it is; another hole explained, or a day in the middle.
+
+**INV-33  What is worked out is said, and what is not sure is asked for.** A folder comes from `places.yaml` and one number of a task, never from
+what was stored before; what was added to `--under` is said. When there is no such folder yet, but one for a task of that number elsewhere, nothing is stored and the
+folders are named. A name is made only for what has none: standard input and the output of a command.
+*Test:* two repositories with the same number, a link, two numbers, none, a folder without a line, a broken list; long addresses that differ at their end; the same command twice, and one switch more.
 
 ## Comparing
 

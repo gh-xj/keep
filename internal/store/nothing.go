@@ -141,8 +141,9 @@ func (s *Source) checkNothing(r *Report, had []span, stretches []said) {
 		} else {
 			s.during(r.add(OnlyNothing, "only \"nothing\" was said from %s to %s (quiet %s)", from, to, quiet), span{x.from, x.end})
 		}
-		if len(r.Hints) < 3 {
-			r.Hints = append(r.Hints, fmt.Sprintf("look at the source yourself: a collector that no longer gets in says \"nothing\" too. If it was true, add under explained: in %s:  - {from: %q, to: %q, why: ...}. If quiet was longer then, or was taken out since, add under changed: instead:  - {what: quiet, from: ..., to: %s, on: ..., why: ...}", s.yaml(), from, to, orNone(s.Quiet)))
+		if len(r.Hints) < 6 {
+			r.Hints = append(r.Hints, fmt.Sprintf("look at the source yourself: a collector that no longer gets in says \"nothing\" too. If it was true, add under explained: in %s:  - {from: %q, to: %q, why: ...}", s.yaml(), from, to),
+				fmt.Sprintf("or, if quiet was longer then, or was taken out since, add under changed: instead:  - {what: quiet, from: ..., to: %s, on: ..., why: ...}", orNone(s.Quiet)))
 		}
 	}
 	if n := len(days) - 3; n > 0 {

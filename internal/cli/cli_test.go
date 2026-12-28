@@ -21,12 +21,12 @@ import (
 // world is a throwaway home with its own list of sources and its own clock.
 type world struct {
 	*testing.T
-	dir     string
-	refuses bool // see strict
+	dir    string
+	logins string // what every source is declared with; newWorld says sure, since most tests of the door want one
 }
 
 func newWorld(t *testing.T) *world {
-	w := &world{T: t, dir: t.TempDir()}
+	w := &world{T: t, dir: t.TempDir(), logins: "sure"}
 	t.Setenv("KEEP_SOURCES", w.p("cfg/sources.yaml"))
 	t.Setenv("KEEP_ROOT", w.p("root"))
 	store.Localtime = filepath.Join(w.dir, "localtime") // the tests speak of the days of one zone, wherever they run
@@ -61,16 +61,18 @@ func (w *world) write(name, body string) string {
 }
 
 // strict declares every source from here on with logins: strict, so that what is only named like a login is refused too.
-func (w *world) strict() { w.refuses = true }
+func (w *world) strict() { w.logins = "strict" }
 
 func (w *world) keep(want int, args ...string) (stdout, stderr string) {
 	w.Helper()
-	if w.refuses && args[0] == "declare" {
+	if w.logins != "" && args[0] == "declare" {
 		defer func() {
-			w.rewrite("root/"+args[1]+"/source.yaml", "zone: ", "logins: strict\nzone: ")
+			f := w.p("root/" + args[1] + "/source.yaml")
+			if b, err := os.ReadFile(f); err == nil && !strings.Contains(string(b), "logins:") {
+				w.rewrite("root/"+args[1]+"/source.yaml", "zone: ", "logins: "+w.logins+"\nzone: ")
+			}
 		}()
 	}
-	w.Helper()
 	var o, e bytes.Buffer
 	if got := Execute(args, &o, &e); got != want {
 		w.Fatalf("keep %s: exit %d, want %d\n%s%s", strings.Join(args, " "), got, want, o.String(), e.String())
@@ -504,8 +506,11 @@ func TestNothingPrivateIsPrinted(t *testing.T) { // INV-15
 	add := func(a, b string) { all.WriteString(a + b) }
 	add(w.keep(0, "put", "chat", w.write("in/SECRETNAME.jsonl", msg(1, "2026-12-01T00:00:00Z", "SECRETTEXT")), "--failed", "SECRETPART"))
 	add(w.keep(3, "put", "chat", w.write("in/SECRETNAME.jsonl", "SECRETTEXT\n")))
-	add(w.keep(0, "put", "bank", "--covers", "none", w.write("in/SECRETFILE.pdf", strings.Repeat("SECRETTEXT", 9))))
-	add(w.keep(3, "put", "bank", "--covers", "none", w.write("in/SECRETFILE.pdf", "SECRETTEXT")))
+	named := func(a, b string) { // put gives back the names it was just given, in the line to cite them by
+		all.WriteString(strings.ReplaceAll(a, "keep:bank/SECRETFILE.pdf ", "") + b)
+	}
+	named(w.keep(0, "put", "bank", "--covers", "none", w.write("in/SECRETFILE.pdf", strings.Repeat("SECRETTEXT", 9))))
+	named(w.keep(3, "put", "bank", "--covers", "none", w.write("in/SECRETFILE.pdf", "SECRETTEXT")))
 	_ = os.Remove(w.p("root/chat/arrivals/000001/files/SECRETNAME.jsonl"))
 	add(w.keep(1, "check"))
 	add(w.keep(0, "ls"))

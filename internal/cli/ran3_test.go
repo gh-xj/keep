@@ -31,7 +31,7 @@ func TestAFailedAnswerIsNotTheNewestVersion(t *testing.T) { // INV-30
 	out, _ = w.keep(1, "run", "work", "--json", "--name", "c.txt", "--", "sh", "-c", `echo '{"cookies":[{"n":1}]}'; exit 7`) // that field is never let through
 	j = sayRan(t, out)
 	w.has(j.Put, "--partial")
-	w.has(j.Put, "--under=failed")
+	w.has(j.Put, "--under=./failed")
 	w.has(j.Error, "never let through")
 	if strings.Contains(j.Put, "--not-a-login") {
 		t.Error(j.Put)

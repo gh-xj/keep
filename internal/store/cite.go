@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 var noHash = regexp.MustCompile(`^keep:([a-z0-9][a-z0-9-]*)/(.+)$`)
@@ -124,7 +125,7 @@ func (s *Source) callIt(name string) (string, error) {
 }
 
 // piped puts what comes from standard input into a file, so that it passes the same door as any other.
-func (s *Source) piped(o *PutOptions) (in []input, done func(), err error) {
+func (s *Source) piped(o *PutOptions, now time.Time) (in []input, done func(), err error) {
 	done = func() {}
 	if o.run != nil {
 		return o.run.files, done, nil
@@ -138,12 +139,14 @@ func (s *Source) piped(o *PutOptions) (in []input, done func(), err error) {
 	if n == 0 && (o.Name == "" || len(o.Paths) > 0) {
 		return nil, done, nil
 	}
-	if n != 1 || o.Name == "" {
+	if n != 1 || o.Name == "" && s.Kind == Rows {
 		return nil, done, ErrUsage{"what comes from standard input needs one - and its name: ... | keep put " + s.Name + " --name " + map[string]string{Files: "page.txt", Rows: "OBJECT.jsonl"}[s.Kind] + " -"}
 	}
-	name, err := s.callIt(o.Name)
-	if err != nil {
-		return nil, done, err
+	name := ""
+	if o.Name != "" {
+		if name, err = s.callIt(o.Name); err != nil {
+			return nil, done, err
+		}
 	}
 	f, err := os.CreateTemp("", "keep-") // for this user only
 	if err != nil {
@@ -156,6 +159,15 @@ func (s *Source) piped(o *PutOptions) (in []input, done func(), err error) {
 	}
 	if size == 0 {
 		return nil, done, ErrUsage{"standard input was empty; what should have written to it probably failed. " + nothingStored}
+	}
+	if name == "" {
+		from := ""
+		for _, n := range o.Notes {
+			if v, ok := strings.CutPrefix(n, "from="); ok {
+				from = v
+			}
+		}
+		name = nameFor(from, f.Name(), now.In(s.Loc))
 	}
 	return []input{{from: f.Name(), path: name, piped: true}}, done, nil
 }

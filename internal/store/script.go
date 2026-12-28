@@ -195,7 +195,7 @@ func (c *captured) takeScript(s *Source, dir, name string, o RunOptions) (err er
 	}
 	d := s.door(c.waived)
 	field, never, err := d.ask(c.script.from)
-	if err == nil && field == "" && !c.waived.told {
+	if err == nil && field == "" && !c.waived.told && !d.off {
 		field, err = loginInLines(c.script.from, d.pass)
 	}
 	c.maybe = d.maybe

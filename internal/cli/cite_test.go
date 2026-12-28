@@ -119,7 +119,6 @@ func TestPutFromStandardInput(t *testing.T) { // INV-17, INV-28
 	w.has(e, "Nothing was stored")
 	_, e = w.piped(1, `{"access_token":"`+strings.Repeat("z9", 24)+`"}`, "put", "work", "--name", "t.json", "-")
 	w.has(e, `standard input: the field "access_token"`)
-	w.piped(2, "x", "put", "work", "-")                                         // no name
 	w.piped(2, "x", "put", "work", "--name", "a", w.p("in/two.txt"), w.p("in")) // more than one
 	w.piped(2, "x", "put", "work", "--name", "../a", "-")                       // outside
 	w.piped(2, "x", "put", "work", "--name", "a", "-", "-")                     // twice

@@ -21,7 +21,7 @@ func TestRunMustSay(t *testing.T) { // INV-30
 	if strings.Contains(out, "keep:bank/a.txt sha256:") {
 		t.Fatalf("a line to cite it by: %s", out)
 	}
-	w.has(e, `did not say "done" and "a,b"`)
+	w.has(e, `does not have "done" and "a,b"`)
 	w.has(e, "Read it: keep latest 'keep:bank/a.txt sha256:")
 	r := w.record("bank", "000002")
 	if !r.Partial || strings.Join(r.Run.MustSay, "|") != "rows: |done|a,b" || strings.Join(r.Run.NotSaid, "|") != "done|a,b" {
@@ -30,7 +30,7 @@ func TestRunMustSay(t *testing.T) { // INV-30
 	if got, _ := w.keep(0, "latest", "bank", "a.txt"); got != "rows: 12 | done\n" {
 		t.Fatalf("the good version was replaced: %q", got)
 	}
-	run(0, "head -c 65530 /dev/zero | tr '\\0' x; echo needle", "--must-say", "xneedle") // over the edge of a block
+	run(0, "head -c 65530 /dev/zero | tr '\\0' .; echo needle", "--must-say", ".needle") // over the edge of a block
 	run(0, "printf 'a\\nb'", "--must-say", "a\nb")
 	run(3, ":", "--must-say", "x")
 	run(2, "touch "+w.p("ran"), "--must-say", "")

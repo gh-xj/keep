@@ -60,7 +60,9 @@ func (c *checkCmd) citing(g *cli) error {
 		fmt.Fprintf(g.err, "note: from the same address there are other bytes too: %s; ask for that name as well\n", someOf(original.Moved))
 	}
 	places, uses, files, read, unread := 0, 0, map[string]bool{}, 0, 0
-	var whole []string // where only everything it is part of is named
+	records := map[string]int{} // ledgers: file -> places in it
+	said := []string{}          // the words quoted behind a citation
+	var whole []string          // where only everything it is part of is named
 	var over passedOver
 	given, done, passed := c.given(), map[string]bool{}, map[string]bool{}
 	for _, t := range texts(c.places()) {
@@ -112,7 +114,13 @@ func (c *checkCmd) citing(g *cli) error {
 			continue
 		}
 		lines := strings.Split(b, "\n")
+		ledger := isRecord(t.name) && !given[at]
 		for _, place := range withLabels(found, lines) {
+			if place.How == "" && len(said) < 3 {
+				if m := itSays.FindStringSubmatch(lines[place.Line-1]); m != nil && !slices.Contains(said, m[1]) {
+					said = append(said, m[1])
+				}
+			}
 			switch {
 			case place.How == store.Whole:
 				if whole = append(whole, fmt.Sprintf("%s:%d", t.title(), place.Line)); !c.JSON {
@@ -123,6 +131,10 @@ func (c *checkCmd) citing(g *cli) error {
 			default:
 				places++
 				files[t.name] = true
+			}
+			if ledger && !c.JSON {
+				records[t.title()]++
+				continue
 			}
 			p, how := placeJSON{File: t.title(), Line: place.Line, How: place.How, Text: strings.TrimSpace(lines[place.Line-1])}, ""
 			if c.JSON {
@@ -153,6 +165,13 @@ func (c *checkCmd) citing(g *cli) error {
 		}
 		fmt.Fprintf(g.err, "cited in %d places, in %d of the %d files that were read%s\n", places, len(files), read, more)
 	}
+	if len(records) > 0 {
+		n, names := 0, slices.Sorted(maps.Keys(records))
+		for _, x := range names {
+			n += records[x]
+		}
+		fmt.Fprintf(g.err, "of these in records: %d places in %d files: %s. A record of what was done is mostly not corrected; name the file itself, or ask with --json, to see the lines\n", n, len(names), strings.SplitN(firstOf(names, 3), ": ", 2)[1])
+	}
 	if len(whole) > 0 {
 		fmt.Fprintf(g.err, "note: lines that name only the folder or object it is in, which cites no part of it: %s\n", firstOf(whole, 3))
 	}
@@ -172,14 +191,12 @@ func (c *checkCmd) citing(g *cli) error {
 		g.code = exitUnreached
 	}
 	search := "grep -rnIF -D skip --exclude-dir=.git"
-	for _, x := range original.Words() {
+	for _, x := range append(original.Words(), said...) {
 		search += " -e " + store.ShellWord(x)
 	}
 	where := ""
-	for _, p := range c.places() {
-		if p != "-" {
-			where += " " + store.ShellWord(near(p))
-		}
+	for _, p := range outermost(c.places()) {
+		where += " " + store.ShellWord(near(p))
 	}
 	if where != "" {
 		where = ":\n  " + search + " --" + where
@@ -188,30 +205,76 @@ func (c *checkCmd) citing(g *cli) error {
 	return nil
 }
 
-// label is what a line begins with that others point to: - [k1] keep:..., or [^1]: keep:...
-var label = regexp.MustCompile("^[\\s>\"'`*+|(#-]*(?:[0-9]+[.)]\\s+)?\\[(\\^?[^\\]\\[\\s]{1,24})\\](?:[:\\s`*.,)|]|$)")
+// isRecord says that a file is a ledger, or was put away: nobody corrects those.
+func isRecord(file string) bool {
+	switch strings.ToLower(filepath.Ext(file)) {
+	case ".jsonl", ".ndjson":
+		return true
+	case ".json":
+		return inArchive.MatchString(filepath.ToSlash(file))
+	}
+	return false
+}
 
-var inBrackets = regexp.MustCompile(`\[([^\[\]]{1,80})\]`)
+var (
+	inArchive = regexp.MustCompile(`(?i)/(?:archived?|archives|history)/`)
+	itSays    = regexp.MustCompile(`sha256:[0-9a-f]{12,64}\S{0,2}\s+(?i:says)\s*:?\s*["“「]([^"“”「」\\]{6,120})["”」]`)
+)
+
+// outermost leaves out what is named twice, or is in a folder that is named too.
+func outermost(places []string) (out []string) {
+	for i, p := range places {
+		if p == "-" {
+			continue
+		}
+		at := absolute(p)
+		if !slices.ContainsFunc(places, func(q string) bool {
+			in, err := filepath.Rel(absolute(q), at)
+			return q != "-" && err == nil && in != "." && in != ".." && !strings.HasPrefix(in, "../") && !strings.Contains("/"+in+"/", "/.git/")
+		}) && !slices.ContainsFunc(places[:i], func(q string) bool { return q != "-" && absolute(q) == at }) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// label is what a line begins with that others point to: - [k1] keep:..., or [^1]: keep:..., or 【k1】
+var label = regexp.MustCompile("^[\\s>\"'`*+|(#-]*(?:[0-9]+[.)]\\s+)?(?:\\[(\\^?[^\\]\\[\\s]{1,24})\\]|【([^【】\\s]{1,24})】)(?:[:：\\s`*.,)|]|$)")
+
+var inBrackets = regexp.MustCompile(`\[([^\[\]]{1,80})\]|【([^【】]{1,80})】`)
 
 func labelOf(line string) string {
 	if m := label.FindStringSubmatch(line); m != nil && !strings.EqualFold(m[1], "x") { // - [x] is a task that is done
-		return strings.ToLower(m[1])
+		return strings.ToLower(m[1] + m[2])
 	}
 	return ""
 }
 
+var (
+	cites   = regexp.MustCompile(`(?i)keep:`)
+	begins  = regexp.MustCompile("^[\\s`*_:：.,)|\"'(<\\[-]*(?i:keep:|https?://|www\\.)") // a citation or an address, right behind a label
+	whole   = regexp.MustCompile(`(?i)keep:\S.*sha-?256:?\s?[0-9a-f]{12}`)               // a remark does not have that
+	inList  = regexp.MustCompile(`^\s*(?:[-*+]|[0-9]+[.)])\s`)
+	fence   = regexp.MustCompile("^\\s*(?:```|~~~)")
+	inCode  = regexp.MustCompile("`[^`]*`")
+	number  = regexp.MustCompile(`^[0-9]+$`)
+	isWord  = regexp.MustCompile(`[A-Za-z0-9_)\]]$`)
+	address = regexp.MustCompile(`^\((?:[a-z]+:|[#/.]|[^()\s]+\.[A-Za-z]+[)#])`)
+)
+
 // withLabels adds the lines of the same text that point to a place by its label: they say what rests on it.
+// Two sections of a file may each have their own [k1], so a line belongs to one line of that name only.
 func withLabels(found []store.Place, lines []string) []store.Place {
-	at, labels := map[int]bool{}, map[string]bool{}
+	at, mine := map[int]bool{}, map[string][]int{} // label -> the lines, from 0, on which it stands for the original
 	for _, p := range found {
 		if at[p.Line] = true; p.How == store.Whole {
 			continue
 		}
 		line := lines[p.Line-1]
-		l := labelOf(line)
-		for i := p.Line - 2; l == "" && i >= 0 && i >= p.Line-4; i-- { // it goes on from a line before, or stands under a heading
-			if above := lines[i]; strings.TrimLeft(line, " \t") != line || strings.HasPrefix(above, "#") {
-				l = labelOf(above)
+		l, n := labelOf(line), p.Line-1
+		for i := p.Line - 2; l == "" && i >= 0 && i >= p.Line-4; i-- { // it goes on from a line before, or stands under a heading or a label
+			if above := lines[i]; strings.TrimLeft(line, " \t") != line || strings.HasPrefix(above, "#") || !inList.MatchString(line) && strings.TrimSpace(line) != "" && (labelOf(above) != "" || cites.MatchString(above) && !inList.MatchString(above)) {
+				l, n = labelOf(above), i
 				at[i+1] = at[i+1] || l != ""
 				line = above
 				continue
@@ -219,28 +282,121 @@ func withLabels(found []store.Place, lines []string) []store.Place {
 			break
 		}
 		if l != "" {
-			labels[l] = true
+			mine[l] = append(mine[l], n)
 		}
 	}
-	if len(labels) == 0 {
+	if len(mine) == 0 {
 		return found
 	}
+	all := map[string][]int{} // every line that says what a label stands for
 	for i, line := range lines {
-		if at[i+1] || !strings.Contains(line, "[") || labels[labelOf(line)] { // the last is another one of that name
+		l := labelOf(line)
+		if mine[l] == nil {
 			continue
 		}
-	brackets:
+		next := ""
+		if i+1 < len(lines) && labelOf(lines[i+1]) == "" {
+			next = lines[i+1]
+		}
+		if behind := line[label.FindStringIndex(line)[1]:]; slices.Contains(mine[l], i) || begins.MatchString(behind) || whole.MatchString(line) || strings.TrimSpace(behind) == "" && begins.MatchString(next) {
+			all[l] = append(all[l], i)
+		}
+	}
+	type use struct {
+		line, at int
+		as       string
+	}
+	uses := map[string][]use{}
+	code, inFence := false, map[int]bool{}
+	for i, line := range lines {
+		if fence.MatchString(line) {
+			code = !code
+		}
+		inFence[i] = code
+	}
+	for i, line := range lines {
+		if at[i+1] || !strings.ContainsAny(line, "[【") || mine[labelOf(line)] != nil { // the last is another one of that name
+			continue
+		}
+		spans := inCode.FindAllStringIndex(line, -1)
 		for _, m := range inBrackets.FindAllStringSubmatchIndex(line, -1) {
-			for _, x := range strings.FieldsFunc(line[m[2]:m[3]], func(c rune) bool { return strings.ContainsRune(",;，、； \t", c) }) {
-				if labels[strings.ToLower(x)] {
-					found = append(found, store.Place{Line: i + 1, How: "uses [" + x + "]", At: m[0]})
-					break brackets
+			from, to := m[2], m[3]
+			if from < 0 {
+				from, to = m[4], m[5]
+			}
+			if line[m[0]] == '[' && address.MatchString(line[m[1]:]) { // a link
+				continue
+			}
+			code := inFence[i] || slices.ContainsFunc(spans, func(c []int) bool { return c[0] < m[0] && m[1] < c[1] })
+			if code && number.MatchString(line[from:to]) && isWord.MatchString(line[:m[0]]) { // row[1]
+				continue
+			}
+			for _, x := range strings.FieldsFunc(line[from:to], func(c rune) bool { return strings.ContainsRune(",;，、； \t", c) }) {
+				l := strings.ToLower(x)
+				if mine[l] != nil {
+					uses[l] = append(uses[l], use{i, m[0], x})
 				}
+			}
+		}
+	}
+	for l, of := range uses {
+		// Lines that say what a label stands for, with no use between them, are one list.
+		var lists [][]int
+		for _, d := range all[l] {
+			last := len(lists) - 1
+			if last < 0 || slices.ContainsFunc(of, func(u use) bool { return u.line > lists[last][len(lists[last])-1] && u.line < d }) {
+				lists = append(lists, nil)
+				last++
+			}
+			lists[last] = append(lists[last], d)
+		}
+		for _, u := range of {
+			meant := standsFor(u.line, lists, of[0].line, of[len(of)-1].line, lines)
+			if slices.ContainsFunc(meant, func(d int) bool { return slices.Contains(mine[l], d) }) && !at[u.line+1] {
+				at[u.line+1] = true
+				found = append(found, store.Place{Line: u.line + 1, How: "uses [" + u.as + "]", At: u.at})
 			}
 		}
 	}
 	slices.SortFunc(found, func(a, b store.Place) int { return a.Line - b.Line })
 	return found
+}
+
+// standsFor picks the list that a line means: the one before it or the one behind it, or both when that is not sure, since a
+// place too many costs a look and one that is missed is not corrected. It is sure when the headings say so, or the rest of
+// the file, where every list comes first or every one comes last, and the two do not contradict each other.
+func standsFor(line int, lists [][]int, firstUse, lastUse int, lines []string) []int {
+	i := 0
+	for i < len(lists) && lists[i][0] < line {
+		i++
+	}
+	if i == 0 {
+		return lists[0]
+	}
+	if i == len(lists) {
+		return lists[i-1]
+	}
+	last := lists[len(lists)-1]
+	listLast := firstUse < lists[0][0] && lastUse < last[0]
+	listFirst := firstUse > lists[0][0] && lastUse > last[0]
+	const none = 9
+	heading := func(from, to int) int { // the highest one between them
+		best := none
+		for _, l := range lines[from+1 : to] {
+			if n := len(l) - len(strings.TrimLeft(l, "#")); n > 0 && n < best && strings.HasPrefix(l[n:], " ") {
+				best = n
+			}
+		}
+		return best
+	}
+	before, behind := heading(lists[i-1][len(lists[i-1])-1], line), heading(line, lists[i][0])
+	switch {
+	case before <= behind && listLast || before < behind && !listFirst:
+		return lists[i]
+	case before > behind && !listLast || before == behind && before == none && listFirst: // two headings of one rank leave it open
+		return lists[i-1]
+	}
+	return append(slices.Clone(lists[i-1]), lists[i]...)
 }
 
 // passedOver is what a search did not look into, by what somebody may do about it.

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -720,20 +719,18 @@ func (s *shelf) outdated(r Ref) bool {
 	return false
 }
 
-// firstNames gives, by hash, what the bytes were called in the first arrival that has them.
-func firstNames(all []*arrival) map[string][]string {
+// namesOf gives, by hash, what the bytes were called, the first name first.
+func namesOf(all []*arrival) map[string][]string {
 	out := map[string][]string{}
 	for _, a := range all {
 		if a.void {
 			continue
 		}
-		here := map[string][]string{}
 		for _, m := range a.Set {
-			if out[m.SHA256] == nil {
-				here[m.SHA256] = append(here[m.SHA256], m.Path)
+			if !slices.Contains(out[m.SHA256], m.Path) {
+				out[m.SHA256] = append(out[m.SHA256], m.Path)
 			}
 		}
-		maps.Copy(out, here)
 	}
 	return out
 }

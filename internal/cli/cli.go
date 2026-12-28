@@ -18,7 +18,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.5.6"
+var version = "0.5.7"
 
 const (
 	exitOK = iota
@@ -85,12 +85,15 @@ func (c *declareCmd) Run(g *cli) error {
 	if c.JSON {
 		return g.json(map[string]any{"source": s.Name, "folder": s.Folder, "zone": s.Zone, "kind": s.Kind})
 	}
+	if text := s.Never(); text != "" {
+		fmt.Fprintf(g.err, "%s: note: %s\n", c.Name, text)
+	}
 	fmt.Fprintf(g.out, "%s: declared in %s/source.yaml; days and months are counted in %s\n", c.Name, s.Folder, s.Zone)
 	return nil
 }
 
 type putCmd struct {
-	Source  string   `arg:""`
+	Source  string   `arg:"" help:"Can be left out where places.yaml names it, for files that are there."`
 	Paths   []string `arg:"" optional:"" name:"path" help:"Files or folders. For rows: one OBJECT.jsonl per chat or account, or a folder of them."`
 	Covers  string   `help:"files: the period this covers, such as 2026-03 or 2026-03-05..2026-03-31, or none. Missing months are found by it. Not needed for a source declared with --every none."`
 	Taken   *string  `help:"When this was read at the source, if not now. For old exports. Without an offset it is a time in the zone of the source."`
@@ -101,16 +104,16 @@ type putCmd struct {
 	Of      []string `sep:"none" placeholder:"PART" help:"The list has this part, and all of it: an object, a folder, or raw__* for the names that begin with raw__; repeat for each. Each is then compared by itself. Add --partial when these are not all parts of the source."`
 	Pointer *string  `placeholder:"WHY" help:"files: do not keep the bytes, only write down where they are and their hash; for what is too large or will not last. Say why. The file can then be lost: when in doubt leave this out."`
 	Until   string   `placeholder:"DAY" help:"With --pointer: after this day it is no problem when the file is gone."`
-	Name    string   `help:"What the one file is to be called, or the content of standard input, when PATH is -: ... | keep put notes --name page.txt -. Rows: OBJECT.jsonl."`
-	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as one for each piece of research."`
+	Name    string   `help:"What the one file is to be called, or the content of standard input, when PATH is - (default for that: a name made from its address, or from the time). Rows: OBJECT.jsonl."`
+	Under   string   `placeholder:"FOLDER" help:"files: put them into this folder of the source, such as one for each piece of research. Where places.yaml has a line for the current folder: TASK goes below the folder named there, and what has a / in it is taken as it stands."`
 	Note    []string `sep:"none" placeholder:"KEY=VALUE" help:"Something worth knowing about this arrival that nobody can find out later, such as from=https://example.org/page; repeat for more. What may be a login is taken out of an address."`
 	List    string   `type:"path" placeholder:"LIST" help:"files: more files, each with its own address. A file, or - for standard input; on each line a PATH, a tab and the address, or KEY=VALUE, with a tab before each."`
 	By      string   `env:"KEEP_BY" help:"Who hands this over (default: $KEEP_BY)."`
-	Refs    bool     `help:"Print one line per file or row by which to cite it. What was kept before is cited by its first name. Paste the line into the report; keep latest opens it, keep check --refs-in verifies it."`
+	Refs    bool     `help:"Print only the lines by which to cite each file or row; without it they follow the answer, for up to three files. Paste the line into the report; keep latest opens it, keep check --refs-in verifies it."`
 	JSON    bool     `help:"Answer with one JSON object."`
 
 	DryRun    bool     `help:"Store nothing, only say what this would do, with the exit code it would have; with --refs also what each file would be called."`
-	NotALogin []string `name:"not-a-login" sep:"none" placeholder:"FIELD=WHY" help:"Only for a value that is no login: after a refusal let this field through, in these files, and say why; repeat for more. Kept on record and shown at every check, in place of a warning. A cookie file is never let through."`
+	NotALogin []string `name:"not-a-login" sep:"none" placeholder:"FIELD=WHY" help:"Only in a source with logins: sure or strict, and for a value that is no login: after a refusal let this field through, in these files, and say why; repeat for more. Kept on record and shown at every check, in place of a warning. A cookie file is never let through."`
 }
 
 // onlineOnly explains what macOS says when a program reads a file of iCloud or Dropbox that is not on this machine.
@@ -138,11 +141,25 @@ func (c *putCmd) Run(g *cli) error {
 			*l.to = append([]byte{}, b...) // empty is not the same as not given
 		}
 	}
+	here, err := g.home.WhereAmI()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(c.Source); here.Source != "" && (err == nil && (len(c.Paths) == 0 || g.home.Alike(c.Source) == "") || c.Source == "-") && !g.home.Finder().Known(c.Source) { // put FILE, where places.yaml names the source
+		c.Source, c.Paths = here.Source, append([]string{c.Source}, c.Paths...)
+	}
+	how := ""
+	if len(c.Paths) > 0 || c.List != "" || c.Under != "" {
+		if c.Under, how, err = here.Folder(g.home, c.Source, c.Under); err != nil {
+			return err
+		}
+	}
 	r, err := g.home.Put(c.Source, store.PutOptions{Paths: c.Paths, Covers: c.Covers, Taken: c.Taken, Failed: c.Failed, Partial: c.Partial, Nothing: c.Nothing,
 		Under: c.Under, Notes: c.Note, List: list, By: c.By, Saw: saw, Of: c.Of, Name: c.Name, In: os.Stdin, Pointer: c.Pointer, Until: c.Until, NotALogin: c.NotALogin, DryRun: c.DryRun})
 	if r == nil {
 		return onlineOnly(err)
 	}
+	g.folder(r, c.Under, how)
 	it, arrival := fmt.Sprintf("arrival %d", r.Arrival), any(r.Arrival)
 	if c.DryRun { // nothing that could be cited: it is not there. The names are for whoever asks for lines
 		if c.Refs && !c.JSON {
@@ -198,10 +215,13 @@ func (c *putCmd) Run(g *cli) error {
 	if len(r.Unwaived) > 0 {
 		fmt.Fprintf(g.err, "%s: %s: --not-a-login was not needed, nothing was let through for: %s\n", r.Source, it, strings.Join(r.Unwaived, ", "))
 	}
+	lines := r.Refs
 	if !c.Refs {
-		r.Refs = nil
+		if r.Refs = nil; len(lines) > few || r.Declared.Kind == store.Rows {
+			lines = nil
+		}
 	} else if r.Renamed > 0 {
-		fmt.Fprintf(g.err, "%s: kept before under another name, and cited by that one: %d\n", r.Source, r.Renamed)
+		fmt.Fprintf(g.err, "%s: the bytes were kept before under another name, %s; the new name is on record too%s\n", r.Source, r.Before, others(r.Renamed-1))
 	}
 	if c.JSON {
 		out := map[string]any{"source": r.Source, "arrival": arrival, "dry_run": c.DryRun, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "only_pointers": r.Pointers != nil, "not_a_login": through, "may_hold_login": append([]string{}, r.MayHold...)}
@@ -240,7 +260,7 @@ func (c *putCmd) Run(g *cli) error {
 	case r.Nothing && r.TooLong:
 		fmt.Fprintf(status, "; for longer than quiet %s there was only \"nothing\", so keep check rings: look at the source yourself, a collector that no longer gets in says it too", r.Declared.Quiet)
 	case r.Nothing:
-		fmt.Fprintf(status, "; \"nothing\" stands for %s, as long as it is for no more than quiet %s in a row", r.Covers, r.Declared.Quiet)
+		fmt.Fprintf(status, "; on record: nothing new for %s. After more than %s of that in a row it rings (quiet %s)", r.Covers, r.Declared.Quiet, r.Declared.Quiet)
 	case r.Filled == nil && c.Nothing && r.Declared.Quiet == "":
 		fmt.Fprintf(status, "; \"nothing\" does not show that %s is there, so check will miss it. If days without anything are normal here, say for how long: a line quiet: 3d in source.yaml, and under changed: {what: quiet, from: none, to: 3d, on: FIRST-SUCH-DAY, why: ...}; then say this again. Or the next file holds both: --covers FROM..TO", r.Covers)
 	case r.Filled == nil:
@@ -254,10 +274,26 @@ func (c *putCmd) Run(g *cli) error {
 		fmt.Fprint(status, "; partial, so it does not count as a look and fills no period")
 	}
 	fmt.Fprintln(status)
-	for _, l := range r.Refs {
+	for _, l := range lines {
 		fmt.Fprintln(g.out, l)
 	}
 	return err
+}
+
+// folder says which folder was worked out, so that a wrong one is seen at once.
+func (g *cli) folder(r *store.Record, under, how string) {
+	if how != "" {
+		fmt.Fprintf(g.err, "%s: folder %s (%s)\n", r.Source, under, how)
+	}
+}
+
+const few = 3 // so many files are cited at once, also when nobody asked for the lines
+
+func others(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; the same for %d more", n)
 }
 
 // mayHold warns of fields that are named like a login and were stored. The value is not said.

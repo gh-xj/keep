@@ -129,7 +129,7 @@ func TestAGoogleKeyInAPage(t *testing.T) { // INV-17
 			t.Error(n, e)
 		}
 	}
-	w.edit("work", "logins: strict\n")
+	w.rewrite("root/work/source.yaml", "logins: sure", "logins: strict")
 	w.keep(1, "put", "work", "--dry-run", w.write("in/x.html", "<html><script>\n"+key+"\n</script>\n"))
 }
 
@@ -171,7 +171,7 @@ func TestWhatOnlyLooksLikeACookie(t *testing.T) { // INV-17
 			t.Error(n, e)
 		}
 	}
-	w.edit("work", "logins: strict\n")
+	w.rewrite("root/work/source.yaml", "logins: sure", "logins: strict")
 	f := w.write("in/a.txt", "DATABASE_URL=postgres://app:"+v+"@db.example.org/x\n")
 	_, e = w.keep(1, "put", "work", f)
 	w.has(e, "'password in an address=WHY'")

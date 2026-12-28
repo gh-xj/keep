@@ -258,7 +258,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	piped, done, err := s.piped(&o)
+	piped, done, err := s.piped(&o, now)
 	defer func() { done() }()
 	if err != nil {
 		return nil, err
@@ -306,7 +306,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	}
 	for _, i := range in {
 		if i.ran.Failed() && !strings.HasPrefix(i.path, failedFolder+"/") {
-			return nil, fmt.Errorf("%s: the command that printed this failed (%s), and as %q it would be taken for an answer. Hand it over with --under %s. %s", i, i.ran.How(), i.path, path.Join(failedFolder, o.Under), nothingStored)
+			return nil, fmt.Errorf("%s: the command that printed this failed (%s), and as %q it would be taken for an answer. Hand it over with --under %s. %s", i, i.ran.How(), i.path, asWritten(path.Join(failedFolder, o.Under)), nothingStored)
 		}
 	}
 	if len(o.Paths) == 0 && len(o.Failed) > 0 {
@@ -600,7 +600,7 @@ const shrunk = "files that came back at less than half their size"
 func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stage string, sums map[string]string) error {
 	where := map[string]string{} // hash -> bytes already kept, relative to arrivals/
 	checked := map[string]bool{}
-	names := firstNames(all)
+	names := namesOf(all)
 	for _, a := range all {
 		for p, sum := range a.sums {
 			if where[sum] == "" {
@@ -660,12 +660,11 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 			}
 		}
 		r.Set = append(r.Set, m)
-		name := m.Path
-		if was := names[sum]; r.Run == nil && m.Bytes > 0 && len(was) > 0 && !slices.Contains(was, name) { // one thing, one name to cite it by
-			name = was[0]
+		if was := names[sum]; r.Run == nil && m.Bytes > 0 && len(was) > 0 && !slices.Contains(was, m.Path) {
 			r.Renamed++
+			r.Before = was[0]
 		}
-		r.Refs = append(r.Refs, reference(s.Name, name, sum))
+		r.Refs = append(r.Refs, reference(s.Name, m.Path, sum))
 	}
 	if x := r.Run; x != nil && x.Script != nil && x.Script.Path != "" {
 		m, _, err := keep(input{from: r.script.from, path: x.Script.Path, piped: true})

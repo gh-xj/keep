@@ -8,7 +8,7 @@ description: Use when a conclusion rests on something from outside (a web page, 
 A conclusion is worth what it rests on. `keep` holds that, and gives a line that opens it
 again. It knows nothing of tasks, trackers or reports; the folder and the line are yours.
 
-Needs `keep --version` 0.5.4 or later. The examples use a source called `notes`; `keep ls` shows yours.
+Needs `keep --version` 0.5.7 or later. The examples use a source called `notes`; `keep ls` shows yours.
 
 ## Before you fetch
 
@@ -29,7 +29,7 @@ No source fits? Declare it once (a `put` to an unknown name prints the line, for
 
 Save the page, the PDF, the JSON answer to a file, then, in the same step:
 
-    keep put notes --under visa/fees --refs --note from=https://example.org/page page.html
+    keep put notes --under visa/fees --note from=https://example.org/page page.html
 
 Where a file covers a period, name it. Read before today? Say when, or it counts as a look made now:
 
@@ -41,15 +41,16 @@ time this is normal; longer rings. Say it only when you got in and saw that ther
 Several pages at once, each with its own address: `--list LIST` in place of `--note` and
 the files; on each line a path, a tab, and the address (`printf '%s\t%s\n' a.html https://...`).
 
-Text that is in no file yet: `... | keep put notes --under visa/fees --refs --name page.txt -`. For rows the name is the object: `--name chat-ann.jsonl`, with `-` or one file.
+Text that is in no file yet: `... | keep put notes --under visa/fees -`; it gets a name from its address or the time, or say `--name page.txt`. For rows the name is the object: `--name chat-ann.jsonl`, with `-` or one file.
 
 Not sure what it will do? The same line with `--dry-run` says so, also what the file would be called, and stores nothing.
 
-It answers with one line per file:
+Is there a line for your folder in `~/.config/keep/places.yaml`? Then `keep put page.html --under TASK` is enough: source and folder are added, and the answer
+says so. Read it: when the task is of another repository, write the whole folder, `--under ledger/W-0137`.
+
+It answers with the line to cite each file by, up to three; for more, and for nothing but the lines, add `--refs`:
 
     keep:notes/visa/fees/page.html sha256:4a67fd1506934744
-
-If somebody kept the same file before, the line has the name they gave it; use it as it is.
 
 Paste that line where the conclusion stands: in the report, or in the task's
 record. Pass on to other agents the conclusion and the line, not a retelling.
@@ -60,15 +61,15 @@ record. Pass on to other agents the conclusion and the line, not a retelling.
 - Something nobody can save (a phone call, a screen): write down what you saw or
   heard at once, with the time, and keep that file. Say in the conclusion that it is
   your note and not the original.
-- Never hand over a login, a token or a cookie file. `keep` refuses what is one beyond doubt, stores with a WARNING what is only named like one, and
-  misses others. After a warning look at the value without printing it: a real one has to be changed where it is used, then taken out (SECURITY.md).
+- Never hand over a login, a token or a cookie file: `keep` stores it like anything else and says nothing. One got in? Change it where it is used, then take it out (SECURITY.md).
+  A source with `logins: sure` refuses what is one beyond doubt, and warns of what is only named like one.
 - The original stays where it is. `keep` copies; it never moves or deletes.
 
 ## What a command printed
 
-    keep run notes --under visa/fees --name hits.json --refs -- sqlite3 -json fees.db 'select * from fee'
+    keep run notes --under visa/fees --name hits.json -- sqlite3 -json fees.db 'select * from fee'
 
-It stores the output as `hits.json`, what went to standard error, if anything, as `hits.json.stderr`, and with
+It stores the output as `hits.json` (without `--name`: a name made from the command), what went to standard error, if anything, as `hits.json.stderr`, and with
 them the command line and how it ended. A pipe into `keep put` cannot see an exit
 code that is not 0, or that nothing came but an error; this can. It cannot see a wrong question or an empty
 result: the answer says how many lines came and shows the start of standard error, so read the result once.
@@ -77,7 +78,7 @@ result: the answer says how many lines came and shows the start of standard erro
   command counts as failed. A code that is an answer too, as 1 is for `grep` and `diff`: `--ok 0,1`.
 - A script on the line (`-- python3 -I count.py fees.db`) is kept too, as it was before the run, as
   `hits.json.script/count.py`; not the other files, nor what it imports. Only `keep latest notes visa/fees/hits.json.script/count.py`
-  gives it back; lists and `--to` leave it out. A login in it is refused before it runs.
+  gives it back; lists and `--to` leave it out.
 - What printed nothing gets no line to cite, and a 0 is no evidence by itself: a wrong word, folder or encoding gives it too. To cite "no hit", let the
   same command also count something that must be there, and ask for it: `--must-say 'known: 21' -- python3 count.py`, or `--ok 0,1 --must-say 'KNOWN' -- grep -rn -e KNOWN -e WANTED notes/`.
 - There is no shell: for a pipe write `-- bash -o pipefail -c 'a | b'`. Without `pipefail` a failure
@@ -85,11 +86,11 @@ result: the answer says how many lines came and shows the start of standard erro
 - Exit 3: **the command failed, and its output is stored all the same**. The answer says with
   which exit code and how to read it. Cite it only to show that it failed; for a result, mend it and run it again.
 - The command cannot ask you anything (no terminal). It is stopped after 10 minutes; `--timeout 1h` gives it longer.
-- A command line with a login in it is refused before it runs: it would be written down. A login beyond doubt in what it printed is refused after:
+- A command line with a login in it is refused before it runs: it would be written down. In a source with `logins: sure` one in what it printed is refused after:
   the answer says "the command did run" and gives two commands, to delete the output, and to hand it over if that is no login (what a failed command printed goes to `failed/NAME` that way).
   Use one of the two, and delete it in the end either way. Do not run it again just for this.
 
-## When it refuses something that is no login
+## When a source with `logins: sure` refuses something that is no login
 
 Find out what the value is, without printing it into a chat or a log (the name of the field, its length and where it came from mostly tell). A login: take it out. None: name the field and say why, without the value; it stays on record:
 `keep put notes --under visa/fees --refs --not-a-login 'token=the number of a page' page.json`

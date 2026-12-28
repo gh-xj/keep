@@ -85,7 +85,7 @@ func TestAKnownTokenInATextIsSaid(t *testing.T) { // INV-17
 			}
 		}
 	}
-	w.edit("work", "logins: strict\n")
+	w.rewrite("root/work/source.yaml", "logins: sure", "logins: strict")
 	w.keep(1, "put", "work", "--dry-run", w.write("in/x.txt", "take this one: "+known()["slack"]+"\n"))
 }
 
@@ -152,7 +152,7 @@ func TestASourceCanBeStrict(t *testing.T) { // INV-17
 	w := newWorld(t)
 	w.papers()
 	f := w.write("in/conf.txt", "api_key = "+madeUp+"\n")
-	w.edit("work", "logins: strict\n")
+	w.rewrite("root/work/source.yaml", "logins: sure", "logins: strict")
 	_, e := w.keep(1, "put", "work", "--dry-run", f)
 	w.has(e, "logins: strict")
 	w.keep(1, "put", "work", f)
@@ -195,7 +195,7 @@ func TestATokenInAChat(t *testing.T) { // INV-17
 	for _, bad := range []string{`{"id":"2","private_key":"-----BEGIN PRIV` + `ATE KEY-----\n` + made("", 64, anyChar) + `","n":1`, `{"id":"2","access_token":"` + tok + `","n":1`} {
 		w.keep(1, "put", "mail", w.write("bob.jsonl", bad+stamp))
 	}
-	w.edit("mail", "logins: strict\n")
+	w.rewrite("root/mail/source.yaml", "logins: sure", "logins: strict")
 	w.keep(1, "put", "mail", w.p("ann.jsonl"))
 }
 

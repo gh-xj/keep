@@ -96,9 +96,9 @@ func TestMustSayANumber(t *testing.T) { // INV-30
 		w.keep(c.want, "run", "work", "--name", "n.txt", "--must-say", c.must, "--", "cat", w.write("n", c.say))
 	}
 	for i := range 24 { // wherever the block ends
-		at := strings.Repeat("x", 1<<16-12+i)
+		at := "." + strings.Repeat("x", 1<<16-13+i)
 		w.keep(3, "run", "work", "--name", "n.txt", "--must-say", "0 rows", "--", "cat", w.write("n", at+" 10 rows"))
-		w.keep(0, "run", "work", "--name", "n.txt", "--must-say", "0 rows", "--must-say", "x", "--", "cat", w.write("n", at+" 0 rows"))
+		w.keep(0, "run", "work", "--name", "n.txt", "--must-say", "0 rows", "--must-say", ".", "--", "cat", w.write("n", at+" 0 rows"))
 	}
 }
 

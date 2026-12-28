@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -52,7 +53,7 @@ type Source struct {
 	Every     string      `yaml:"every"`
 	Due       string      `yaml:"due,omitempty"`
 	Quiet     string      `yaml:"quiet,omitempty"`
-	Logins    string      `yaml:"logins,omitempty"` // strict: refuse what is only named like a login too
+	Logins    string      `yaml:"logins,omitempty"` // sure: refuse what is one; strict: also what is only named like one; else nobody looks
 	Zone      string      `yaml:"zone"`
 	ID        []string    `yaml:"id,omitempty,flow"`
 	Time      string      `yaml:"time,omitempty"`
@@ -106,8 +107,8 @@ func (s *Source) validate() (err error) {
 			return fmt.Errorf("due: %w", err)
 		}
 	}
-	if s.Logins != "" && s.Logins != "strict" {
-		return fmt.Errorf("logins is %q; it can only be strict, which refuses what is only named like a login too; else leave it out", s.Logins)
+	if s.Logins != "" && s.Logins != "sure" && s.Logins != "strict" {
+		return fmt.Errorf("logins is %q; it can be sure, which refuses what is a login beyond doubt, or strict, which refuses what is only named like one too; without it nobody looks", s.Logins)
 	}
 	switch s.Kind {
 	case Rows:
@@ -254,20 +255,88 @@ func (h *Home) Names() ([]string, error) {
 	return out, err
 }
 
+// Never says what check will not do, or cannot, as the source is declared: once, when that can still be changed.
+func (s *Source) Never() string {
+	every, looks, _ := ParseSpan(s.Every)
+	if !looks {
+		text := "every is none: nobody has to look"
+		if s.Due == "" {
+			text += ", and what is missing at the end is not reported"
+		}
+		return text
+	}
+	if quiet, _, _ := ParseSpan(s.Quiet); s.Kind == Files && s.Quiet != "" && quiet < every {
+		return fmt.Sprintf("quiet %s is shorter than every %s, so the first --nothing rings already. Make quiet as long as every, or longer, in %s", s.Quiet, s.Every, s.yaml())
+	}
+	return ""
+}
+
 // ErrUndeclared carries the text that says how to declare a source.
-type ErrUndeclared struct{ Name, Known string }
+type ErrUndeclared struct{ Name, Known, Meant string }
+
+func (e ErrUndeclared) meant() string {
+	if e.Meant == "" {
+		return ""
+	}
+	return " Did you mean " + e.Meant + "?"
+}
+
+// Alike gives the declared name that this one was probably meant to be, or "".
+func (h *Home) Alike(name string) string {
+	names, _ := h.Names()
+	return alike(name, names)
+}
+
+// alike finds the name that was probably meant: the one with the fewest letters that differ, or one that has it as a part.
+func alike(name string, names []string) (best string) {
+	least := 1 + len(name)/4
+	for _, n := range names {
+		if d := distance(name, n); d <= least {
+			best, least = n, d-1
+		}
+	}
+	for _, n := range names {
+		if best == "" && len(name) >= 3 && slices.Contains(strings.Split(n, "-"), name) {
+			best = n
+		}
+	}
+	return best
+}
+
+// distance counts the letters to add, take away, change or swap with the next one.
+func distance(a, b string) int {
+	d := make([][]int, len(a)+1)
+	for i := range d {
+		d[i] = make([]int, len(b)+1)
+		for j := range d[i] {
+			switch {
+			case i == 0 || j == 0:
+				d[i][j] = i + j
+				continue
+			case a[i-1] == b[j-1]:
+				d[i][j] = d[i-1][j-1]
+			default:
+				d[i][j] = 1 + min(d[i-1][j-1], d[i-1][j], d[i][j-1])
+			}
+			if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] {
+				d[i][j] = min(d[i][j], 1+d[i-2][j-2])
+			}
+		}
+	}
+	return d[len(a)][len(b)]
+}
 
 func (e ErrUndeclared) Error() string {
-	return fmt.Sprintf(`no source is called %q. Nothing was stored. Known: %s
+	return fmt.Sprintf(`no source is called %q.%s Nothing was stored. Known: %s
 Declare it once, with your own words for the capitals, then put again:
   keep declare %s --kind files --what WHAT-IT-IS --who WHO-FETCHES-IT --every HOW-OFTEN
   keep declare %s --kind rows --what WHAT-IT-IS --who WHO-FETCHES-IT --every HOW-OFTEN --quiet LONGEST-NORMAL-SILENCE --id FIELDS --time FIELD
-files is an export, a statement or a folder that comes again from time to time; rows is something that keeps growing, one JSON object per line. Lengths of time look like 30h, 1d or 31d; none if nothing is expected.`, e.Name, e.Known, e.Name, e.Name)
+files is an export, a statement or a folder that comes again from time to time; rows is something that keeps growing, one JSON object per line. Lengths of time look like 30h, 1d or 31d; none if nothing is expected.`, e.Name, e.meant(), e.Known, e.Name, e.Name)
 }
 
 // Short is for whoever only wanted to read.
 func (e ErrUndeclared) Short() string {
-	return fmt.Sprintf("no source is called %q. Known: %s", e.Name, e.Known)
+	return fmt.Sprintf("no source is called %q.%s Known: %s", e.Name, e.meant(), e.Known)
 }
 
 // Open reads the declaration of one source.
@@ -288,7 +357,7 @@ func (h *Home) Open(name string) (s *Source, err error) {
 		if known == "" {
 			known = "none yet"
 		}
-		return nil, ErrUndeclared{name, known}
+		return nil, ErrUndeclared{name, known, alike(name, names)}
 	}
 	s, err = readSource(folder)
 	if errors.Is(err, fs.ErrNotExist) {

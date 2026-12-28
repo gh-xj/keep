@@ -86,7 +86,8 @@ type Record struct {
 	good    bool     // keep run: there was a good version already
 	dry     bool     // put --dry-run
 	Refs    []string `json:"-"` // how to cite what was handed over
-	Renamed int      `json:"-"` // files among them that were kept first under another name, and are cited by it
+	Renamed int      `json:"-"` // files among them that were kept before under another name
+	Before  string   `json:"-"` // the first name of the last one of them
 
 	Unshown  []Unshown  `json:"-"` // files that came with a note latest will not show
 	Filled   *time.Time `json:"-"` // put: up to when check will count its period, nil if not at all

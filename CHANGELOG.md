@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.5.7 — 2026-12-27
+
+> **`keep` no longer refuses private keys, cookies and tokens by itself.** A source without `logins` in its `source.yaml` stores what it is handed and does not look for logins, so it does not
+> warn of them either. For what 0.5.6 did, write `logins: sure` there (0.5.6 and older call that file invalid and exit 4); `logins: strict` is as before. If you leave it out, run a scanner such as
+> [gitleaks](https://github.com/gitleaks/gitleaks) over the folder of `keep` yourself, from time to time and before you copy it anywhere. A login on the command line of `run`, or in a `--note`, is refused as before.
+
+Less to decide before something is stored:
+
+- `places.yaml`, beside `sources.yaml`, says which source and folder belong to a place: `~/projects/taxes: {source: evidence, under: ledger}`. There `keep put page.html --under W-0137` is
+  enough, and the answer says what was added. Without `--under` the number of the task comes from the branch or the current folder. Where that is not sure, nothing is stored and the folders are named.
+- `put ... -` and `run` need no `--name`: standard input is named by its address or the time, the output of a command by the command. Such a name ends in a few letters of a hash, so that two pages or two commands never share one, and leaves out what may be a login or a mail address.
+- `put` and `run` give the line to cite by at once, for up to three files, on standard output after the answer. `--refs` prints only the lines, as before; `--json` is unchanged.
+
+What looked right and was not:
+
+- The same bytes under a new name are cited by the new name. The line had the first one, which could be that of a failed command.
+- `run --must-say 'known: 21'` is not content with `unknown: 21`, nor `rows: 5` with `5k`; a day with its hour behind it, a colour or the beginning of a hash is still found.
+- `run` that prints only 0 says that a wrong word, folder or encoding gives that too, unless `--must-say` asks for something.
+- `check --citing`: a label that stands for two things in two sections of a file is no longer mixed up, and where it is not clear which one is meant the line is shown; code (`row[1]`) and links are no labels; `【k1】` is one, and so is a citation right below a label.
+- `declare` says when `quiet` is shorter than `every`, which rings at the first "nothing".
+
+Easier to read:
+
+- A source whose name is misspelled: "Did you mean ...?" comes first.
+- `check --citing` counts places in records (`.jsonl`, archived `.json`) instead of printing them; the `grep` it ends with names no folder twice, looks for the folder where the file is called `page.html`,
+  and for other names from the same address and the words quoted behind `says`.
+- "Nothing" for a day is on record in plain words; the two ways to explain a long silence are on two lines; `every is none` is said once, by `declare`; a command that ended well and lacks a text is "NO ANSWER: exit 0, but ...".
+
 ## 0.5.6 — 2026-12-27
 
 - `keep --version` of 0.5.5 says 0.5.4. This one says 0.5.6, and is otherwise the same as 0.5.5.

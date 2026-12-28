@@ -5,6 +5,7 @@ and only a person or an agent edits `source.yaml`.
 
 ```
 ~/.config/keep/sources.yaml            name: folder, one line per source
+~/.config/keep/places.yaml             optional, written by hand; see below
 <folder>/source.yaml                   what the source declares; edited by hand
 <folder>/arrivals/000007/record.json   what this arrival was
 <folder>/arrivals/000007/SHA256SUMS    the files below, for `shasum -a 256 -c`
@@ -51,10 +52,24 @@ file handed over and says in which arrival its bytes are. Each one says which
 period it covers (or `none`), and missing months are found by that. A source with
 `every: none` expects nothing, so there it can be left out.
 
+## places.yaml
+
+Which source and folder belong to a place on this machine, so that nobody has to think of it at every `put`:
+
+```yaml
+~/projects/taxes: {source: evidence, under: ledger}
+~/projects/trips: {source: evidence, under: life}
+```
+
+The line for the nearest folder above the current one counts, links followed. There `keep put page.html --under W-0137` stores in
+`evidence` as `ledger/W-0137/page.html`, and says that `ledger` was added. `--under` with a `/` in it is taken as it stands (`./x` for `x`).
+Without `--under` the number of the task (`W-0137`, `ABC-12`) is taken from the name of the branch or from the path between that folder and the current one, when
+there is exactly one, and the source has a folder for one that is numbered like it (`W-...`) already; else nothing is stored and the folders used last are named. Two lines for one folder are an error. Nothing is stored either when `ledger/W-0137` is new and there is a `life/W-0137`.
+A source that is named is always the one that is meant; the line only counts when it is of that source. The file lies beside `sources.yaml`, so with `KEEP_SOURCES` set too.
+
 ## source.yaml
 
-**`quiet` for files and `logins` need 0.5.4 on every machine that reads the source, before they are written here.** An older `keep` calls the file invalid, stores
-nothing there and exits 4 for it.
+An older `keep` calls a file with a field or a value that it does not know invalid, stores nothing there and exits 4.
 
 ```yaml
 name: chats
@@ -64,7 +79,7 @@ kind: rows
 every: 1d                         # somebody looks at least this often
 due: 45d                          # files, optional: how long after a period ends the next one may take to arrive
 quiet: 30h                        # rows: its longest normal silence, or none; files, optional: for how long "nothing" may stand for its period
-logins: strict                    # optional: refuse what is only named like a login too; else it is stored with a warning
+logins: sure                      # optional: refuse what is a login beyond doubt, warn of what is named like one; strict: refuse both; without it nobody looks
 zone: America/Los_Angeles         # its days and months are counted here, wherever you are
 id: [local_id, timestamp]         # rows: what makes two rows the same item
 time: timestamp                   # rows: when the item happened
@@ -105,8 +120,7 @@ the door: one `{field, why}` each, never the value. The files were stored with t
 in them. `check` shows it as a note at every run, also for a void arrival. Older programs
 pass over it.
 
-`may_hold_login` has the names of fields that are only named like a login (INV-17), and that were stored. Never a value. A
-`source.yaml` with `logins` is invalid for programs before 0.5.4.
+`may_hold_login` has the names of fields that are only named like a login (INV-17), and that were stored. Never a value.
 
 Since 0.3.0 it also says where things came from, because nobody can find that out
 later: `format` (1), `program` (name and version), `machine`, `by` (`--by`,
@@ -411,7 +425,7 @@ not know as a problem.
 `check --citing REFERENCE --refs-in ... --json` prints one object per place: `file`, `line`, `text` and
 `how`: empty for a citation of those very bytes, else `with another hash` (cut short, mistyped, or of something else), `without a hash`,
 `under another name`, `cut short, may be it`, `only its hash`, `only its number` (an ID of 8 characters or more, or 12 hex digits in a file name),
-`only its address` (that of its note `from`), `the folder or object it is in`, or `uses [LABEL]`: a line that points to a place in the same file which begins with that label. A line is named once, for the first of these that is in it.
+`only its address` (that of its note `from`), `the folder or object it is in`, or `uses [LABEL]`: a line that points to a place in the same file which begins with that label (`[k1]`, `【k1】`, `[^1]`; a line with the citation right below it counts with it). Where a label stands for two things, in two sections of a file, a line belongs to the one in its own section, and is shown for both when the headings and the rest of the file leave that open; links `[1](https://...)` and code (`row[1]` in backticks or a fence) are none. A code in other brackets, such as （A4）, is not looked for: write the citation on the line that uses it, or use `[A4]`. A line is named once, for the first of these that is in it. Places in records (`.jsonl`, and `.json` in a folder `archive`) are only counted, unless the file is named itself; `--json` gives them all.
 A last object always comes, also when nothing was found: `places` (how many, without the last two kinds), `uses` and `whole` (how many of those two) and `files_read`, with no place a `note` that this
 does not show that nothing cites it, and `not_read`, which lists the files and folders that were passed over, and the files that are not plain UTF-8 text all through:
 what can be read of those is searched. The text is searched as it stands and with the escapes of JSON, HTML, links, quoted-printable mail,

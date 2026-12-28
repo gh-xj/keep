@@ -21,6 +21,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -56,11 +57,11 @@ type Script struct {
 
 // Failed says that what the command printed is not to be taken for an answer. It works on no run too.
 func (r *Run) Failed() bool {
-	return r != nil && (!r.ended() || r.NoAnswer || len(r.NotSaid) > 0)
+	return r != nil && (!r.Ended() || r.NoAnswer || len(r.NotSaid) > 0)
 }
 
-// ended says that it came to an end by itself, with a code that is an answer.
-func (r *Run) ended() bool {
+// Ended says that it came to an end by itself, with a code that is an answer.
+func (r *Run) Ended() bool {
 	return (r.Exit == 0 || slices.Contains(r.OK, r.Exit)) && r.Signal == "" && !r.TimedOut && r.Stopped == ""
 }
 
@@ -84,7 +85,7 @@ func (r *Run) How() string {
 		for i, x := range r.NotSaid {
 			said[i] = strconv.Quote(x)
 		}
-		how += ", and its output did not say " + strings.Join(said, " and ")
+		how += ", but what it printed does not have " + strings.Join(said, " and ")
 	}
 	return how
 }
@@ -370,7 +371,7 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 			under = path.Join(failedFolder, under)
 		}
 		if under != "." {
-			add("under", under)
+			add("under", asWritten(under))
 		}
 		if o.Covers != "" {
 			add("covers", o.Covers)
@@ -408,11 +409,12 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 	}
 	if err == nil {
 		c.NotSaid, err = notIn(out, o.MustSay)
+		said.Zero = len(o.MustSay) == 0 && said.Bytes <= 4096 && onlyZero(out)
 	}
 	if err != nil {
 		return nil, lost(fmt.Errorf("its output cannot be read: %w.", err), "", false)
 	}
-	c.NoAnswer = c.ended() && said.Blank && !said.Quiet
+	c.NoAnswer = c.Ended() && said.Blank && !said.Quiet
 	for _, f := range []struct{ from, path, what string }{{out, name, "standard output"}, {errOut, name + stderrExt, "standard error"}} {
 		if i, err := os.Stat(f.from); err != nil {
 			return nil, lost(fmt.Errorf("%w.", err), "", false)
@@ -458,6 +460,9 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 	if s.Kind == Rows {
 		return "", ErrUsage{"run is for files; a rows source takes <object>.jsonl files, with put"}
+	}
+	if o.Name == "" && len(o.Command) > 0 {
+		o.Name = nameOfRun(o.Command)
 	}
 	name, ok := inside(o.Name)
 	if !ok {
@@ -824,6 +829,7 @@ func isWordByte(b byte) bool {
 
 // Said is what whoever ran a command is told at once about what it printed.
 type Said struct {
+	Zero   bool // it printed only 0, and nobody said what else had to be there
 	Lines  int
 	Bytes  int64
 	Blank  bool     // nothing on standard output but blanks
@@ -892,7 +898,7 @@ func firstLines(path string) (out []string, quiet bool, err error) {
 	return out, len(out) == 0 && len(b) < 4096, nil
 }
 
-const before, behind = 5, 5 // so many bytes around a text say whether a number goes on there
+const before, behind = 16, 5 // so many bytes around a text say whether a number goes on there
 
 // A number goes on over these. Not over a space: in "page 1 100 rows" there are two.
 var (
@@ -900,8 +906,41 @@ var (
 	numberBehind = regexp.MustCompile("^(?:[0-9]|[_'.][0-9]|(?:\u2019|\u00a0|\u202f|\u2009)[0-9]|[eE][+-]?[0-9])")
 )
 
+// spelled says that a letter is one of a script that puts blanks between its words, so that two side by side are of one word.
+func spelled(r rune) bool { return unicode.In(r, unicode.Latin, unicode.Greek, unicode.Cyrillic) }
+
+var (
+	noLetter = regexp.MustCompile(`(?:\x1b\[[0-9;]*m|\\[nrt]|\\u[0-9a-fA-F]{4})$`) // a colour, or an escape of JSON
+	aUnit    = regexp.MustCompile(`^[kKmMgGtT](?:i?[bB])?(?:$|[^A-Za-z0-9])`)
+	aCode    = regexp.MustCompile(`[0-9][A-Za-z0-9]*$`)
+)
+
+func inWordBefore(before, text []byte) bool {
+	last, _ := utf8.DecodeLastRune(before)
+	first, _ := utf8.DecodeRune(text)
+	return spelled(last) && spelled(first) && !noLetter.Match(before[max(0, len(before)-16):])
+}
+
+// inWordBehind also says it of 5k and 5MB, but not of a day with its hour behind it, nor of the beginning of a hash.
+func inWordBehind(text, behind []byte) bool {
+	last, _ := utf8.DecodeLastRune(text)
+	next, _ := utf8.DecodeRune(behind)
+	if last >= '0' && last <= '9' {
+		return aUnit.Match(behind[:min(len(behind), 5)])
+	}
+	return spelled(next) && spelled(last) && !aCode.Match(text)
+}
+
+var zeros = regexp.MustCompile(`^\s*(?:(?:[^\n]*:)?[ \t]*0[ \t\r]*(?:\n\s*|$))+$`)
+
+// onlyZero is what a count prints that found nothing: 0, or a.txt:0 for each file.
+func onlyZero(file string) bool {
+	b, err := os.ReadFile(file)
+	return err == nil && zeros.Match(b)
+}
+
 // says looks for a text that stands by itself where it begins or ends with a number: 0 rows is not in 10 rows, nor in 1.0 rows,
-// and rows: 1 is not in rows: 1,000. A place too near to an end of the block is left to the next one, which has it too.
+// and rows: 1 is not in rows: 1,000. The same with letters: known is not in unknown. A place too near to an end of the block is left to the next one, which has it too.
 func says(b, text []byte, first, last bool) bool {
 	digit := func(i int) bool { return i >= 0 && i < len(b) && b[i] >= '0' && b[i] <= '9' }
 	for from := 0; ; {
@@ -913,6 +952,9 @@ func says(b, text []byte, first, last bool) bool {
 		from = at + 1
 		end := at + len(text)
 		if !first && at < before || !last && end+behind > len(b) {
+			continue
+		}
+		if inWordBefore(b[:at], text) || inWordBehind(text, b[end:]) {
 			continue
 		}
 		if digit(at) && (numberBefore.Match(b[max(0, at-before):at]) || at > 1 && b[at-1] == ',' && digit(at-2) && digit(at+1) && digit(at+2) && !digit(at+3)) {

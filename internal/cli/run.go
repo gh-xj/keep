@@ -14,11 +14,11 @@ import (
 type runCmd struct {
 	Source    string        `arg:"" help:"A source of files."`
 	Command   []string      `arg:"" passthrough:"" name:"command" help:"After --: the command and its arguments. No shell reads them."`
-	Name      string        `required:"" help:"What its standard output is to be called; its standard error, if any, is NAME.stderr."`
+	Name      string        `help:"What its standard output is to be called (default: a name made from the command, the same for the same command); its standard error, if any, is NAME.stderr."`
 	Under     string        `placeholder:"FOLDER" help:"Put them into this folder of the source."`
 	Covers    string        `help:"As for put: the period this covers, or none."`
 	Timeout   time.Duration `default:"10m" help:"End the command, and what it started, after this long."`
-	MustSay   []string      `sep:"none" placeholder:"TEXT" help:"What the output has to have in it, letter for letter; again for more. If it lacks one, the command counts as failed: exit 3, and no line to cite the output by."`
+	MustSay   []string      `sep:"none" placeholder:"TEXT" help:"What the output has to have in it, letter for letter and as whole words and numbers (5 is not in 5k, nor known in unknown); again for more. If it lacks one, the command counts as failed: exit 3, and no line to cite the output by."`
 	OK        []string      `name:"ok" placeholder:"CODES" help:"Exit codes that are an answer too, such as 0,1 for grep or diff."`
 	NotALogin []string      `name:"not-a-login" sep:"none" placeholder:"FIELD=WHY" help:"As for put, but only for the script that is kept: let this field of it through, with the reason."`
 	Note      []string      `sep:"none" placeholder:"KEY=VALUE" help:"As for put."`
@@ -44,11 +44,20 @@ func (c *runCmd) Run(g *cli) error {
 		}
 		ok = append(ok, n)
 	}
+	here, err := g.home.WhereAmI()
+	how := ""
+	if err == nil {
+		c.Under, how, err = here.Folder(g.home, c.Source, c.Under)
+	}
+	if err != nil {
+		return err
+	}
 	r, err := g.home.Run(c.Source, store.RunOptions{Command: command, Name: c.Name, Under: c.Under, Covers: c.Covers, Timeout: c.Timeout, Notes: c.Note, By: c.By, MustSay: c.MustSay, OK: ok, NotALogin: c.NotALogin})
 	g.leftover(err)
 	if r == nil {
 		return err
 	}
+	g.folder(r, c.Under, how)
 	if x := r.Run.Script; x != nil && x.Path != "" {
 		fmt.Fprintf(g.err, "%s: kept with it: %s, as it was before the run\n", r.Source, x.Path)
 	} else if x != nil {
@@ -74,7 +83,11 @@ func (c *runCmd) Run(g *cli) error {
 		if r.Said.Before != "" {
 			good = fmt.Sprintf("the good version from before is still there, and is what you get from: keep latest %s '%s'", r.Source, strings.ReplaceAll(r.Said.Before, "'", `'\''`))
 		}
-		fmt.Fprintf(g.err, "%s: THE COMMAND FAILED: %s. What it printed is kept as arrival %d, but not taken for an answer.%s\n%s: %s. Mend the command and run it again\n", r.Source, r.Run.How(), r.Arrival, open, r.Source, good)
+		failed := "THE COMMAND FAILED"
+		if r.Run.Ended() {
+			failed = "NO ANSWER"
+		}
+		fmt.Fprintf(g.err, "%s: %s: %s. What it printed is kept as arrival %d, but not taken for an answer.%s\n%s: %s. Mend the command and run it again\n", r.Source, failed, r.Run.How(), r.Arrival, open, r.Source, good)
 		g.code = exitMarked
 	}
 	for _, l := range r.Said.Stderr {
@@ -86,10 +99,16 @@ func (c *runCmd) Run(g *cli) error {
 	if r.Said.Blank && r.Said.Quiet && !r.Run.Failed() {
 		fmt.Fprintf(g.err, "%s: it printed nothing at all, neither output nor an error; if you expected something, look again\n", r.Source)
 	}
+	lines := r.Refs
 	if !c.Refs {
-		r.Refs = nil
+		if r.Refs = nil; len(lines) > few || r.Run.Failed() {
+			lines = nil
+		}
 	} else if r.Said.Blank && !r.Run.Failed() {
 		fmt.Fprintf(g.err, "%s: no line to cite an empty output by: it looks the same when the word, the folder or the encoding was wrong. Let the same command also find something that must be there, and ask for it with --must-say\n", r.Source)
+	}
+	if r.Said.Zero && !r.Run.Failed() {
+		fmt.Fprintf(g.err, "%s: it printed only 0. A wrong word, folder or encoding (UTF-16) gives that too: let the same command also count something that must be there, and ask for it with --must-say\n", r.Source)
 	}
 	size := fmt.Sprintf("%d lines, %d bytes", r.Said.Lines, r.Said.Bytes)
 	if r.Said.Lines == 1 {
@@ -105,7 +124,7 @@ func (c *runCmd) Run(g *cli) error {
 		}
 		fmt.Fprintf(status, "%s: arrival %d: %d new files, %d already kept; it printed %s\n", r.Source, r.Arrival, r.Kept, r.Handed-r.Kept, size)
 	}
-	for _, l := range r.Refs {
+	for _, l := range lines {
 		fmt.Fprintln(g.out, l)
 	}
 	return err

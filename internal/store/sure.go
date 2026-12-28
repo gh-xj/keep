@@ -16,12 +16,13 @@ import (
 // The door has two answers. What is a login beyond doubt is refused: a private key, a browser's cookies, a header with a login in
 // it, a token whose form is known behind the name of a login. What is only named like one and a token in the middle of a text, is stored, with a
 // warning that stays on record: most of the first are examples, numbers of a page and the like, and one old line must not keep a whole
-// mailbox or chat out. A refusal costs the original. A source can be declared with logins: strict,
-// and then both are refused.
+// mailbox or chat out. A refusal costs the original. With logins: strict both are refused. A source that
+// says neither, sure nor strict, is not searched at all: that is for a scanner of what is stored.
 
 // door is asked about every file of one hand-over.
 type door struct {
 	w      *waivers
+	off    bool // this source is not searched
 	strict bool
 	rows   bool     // mostly chats, and each line is somebody else's
 	page   bool     // this file is a web page
@@ -30,7 +31,7 @@ type door struct {
 }
 
 func (s *Source) door(w *waivers) *door {
-	return &door{w: w, strict: s.Logins == "strict", rows: s.Kind == Rows}
+	return &door{w: w, off: s.Logins == "", strict: s.Logins == "strict", rows: s.Kind == Rows}
 }
 
 func (d *door) pass(name, value string) bool {
@@ -87,6 +88,9 @@ func (d *door) warn(name string) bool {
 
 // ask gives the field or the form that keeps a file out, or "".
 func (d *door) ask(file string) (name string, never bool, err error) {
+	if d.off {
+		return "", false, nil
+	}
 	d.doubt = false
 	if d.page, err = isPage(file); err != nil {
 		return "", false, err

@@ -184,15 +184,19 @@ func TestCiteWhatWasThereFirst(t *testing.T) { // INV-20
 		t.Fatal(e)
 	}
 	w.write("in/new.eml", "news")
-	for range 2 { // the second time it has the second name too, and the answer is the same
+	for i := range 2 { // the name just given is the one to cite it by
 		two, e := put("b", "copy.eml", "new.eml", "empty")
-		if len(two) != 3 || two[0] != one[0] || !strings.HasPrefix(two[1], "keep:work/b/new.eml ") || !strings.HasPrefix(two[2], "keep:work/b/empty ") {
+		if len(two) != 3 || !strings.HasPrefix(two[0], "keep:work/b/copy.eml ") || !strings.HasPrefix(two[1], "keep:work/b/new.eml ") || !strings.HasPrefix(two[2], "keep:work/b/empty ") {
 			t.Fatalf("got %q, first %q", two, one)
 		}
-		w.has(e, "work: kept before under another name, and cited by that one: 1")
+		if i == 0 {
+			w.has(e, "work: the bytes were kept before under another name, a/letter.eml; the new name is on record too")
+		} else if strings.Contains(e, "another name") {
+			t.Error(e)
+		}
 		w.keep(0, "check", "--refs-in", w.write("report.md", strings.Join(two, "\n")))
 	}
-	if same, _ := put("a", "letter.eml", "copy.eml"); same[0] != one[0] || same[1] != one[0] {
+	if same, _ := put("a", "letter.eml", "copy.eml"); same[0] != one[0] || !strings.HasPrefix(same[1], "keep:work/a/copy.eml ") {
 		t.Fatalf("got %q", same)
 	}
 	_, e = w.keep(0, "put", "work", "--under", "c", w.p("in/copy.eml")) // names are for whoever asks for them

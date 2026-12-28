@@ -457,7 +457,7 @@ func TestRunIsCitedByItsOwnName(t *testing.T) { // INV-30, INV-20
 	out, _ := w.keep(0, "run", "bank", "--under", "new", "--name", "y.txt", "--refs", "--", "echo", "same")
 	w.has(out, "keep:bank/new/y.txt sha256:")
 	w.keep(0, "latest", strings.TrimSpace(out[strings.Index(out, "keep:"):]))
-	w.has(first(w.keep(0, "put", "bank", "--under", "third", "--refs", w.p("in/x.txt"))), "keep:bank/old/x.txt ") // put as before
+	w.has(first(w.keep(0, "put", "bank", "--under", "third", "--refs", w.p("in/x.txt"))), "keep:bank/third/x.txt ")
 }
 
 func TestRunHasNoDryRun(t *testing.T) { // INV-30

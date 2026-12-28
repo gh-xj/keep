@@ -154,6 +154,9 @@ func (f *Finder) Citing(r Ref) (*Asked, error) {
 	return a, err
 }
 
+// everybodys is a name that says nothing about what is in the file.
+var everybodys = regexp.MustCompile(`(?i)^(?:page|index|output|out|result|results|data|file|download|text|content|response|main|default|untitled|screenshot|readme)[-_ ]?[0-9]{0,2}(?:\.[a-z0-9]{1,5}){0,2}$`)
+
 const (
 	wrap = `(?:[ \t\r]*\n[ \t>*#|/;%]*)?` // a long name goes on in the next line
 	open = "[ \t\u00a0/`*_\"'(\\[]*"      // keep: `work/...`
@@ -569,8 +572,19 @@ func (a *Asked) Words() (out []string) {
 		name = a.ref.Name[strings.LastIndexByte(strings.TrimSuffix(a.ref.Name, "/"), '/')+1:]
 		name = strings.TrimSuffix(name, "/")
 	}
+	if m := everybodys.FindString(name); m != "" && !a.rows { // the folder says more
+		if above := strings.Split(strings.TrimSuffix(a.ref.Name, "/"), "/"); len(above) > 1 {
+			name = above[len(above)-2]
+		}
+	}
 	out = append(out, name)
-	for _, x := range append(slices.Clone(a.numbers), a.pages...) {
+	more := append(slices.Clone(a.numbers), a.pages...)
+	for _, m := range a.Moved {
+		if n := m[strings.LastIndexByte(m, '/')+1:]; !everybodys.MatchString(n) && len(more) < 12 {
+			more = append(more, n)
+		}
+	}
+	for _, x := range more {
 		if !slices.Contains(out, x) {
 			out = append(out, x)
 		}

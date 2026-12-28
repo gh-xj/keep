@@ -91,9 +91,9 @@ should have come did not.
 
 - What it stores is **plain text on your disk**, with the path a file came from and the name of your machine
   beside it. Encrypt the disk.
-- It refuses what is a login beyond doubt: private keys, a browser's cookies, tokens whose form is known. A field that is only
-  named like one (`password`, `api_key`) is stored, with a warning, and every `check` says so. That lowers the risk and proves nothing.
-  `logins: strict` in a `source.yaml` refuses both; `--not-a-login FIELD=WHY` lets one field through once, on record.
+- **It does not look for passwords, keys or cookies in what you hand it.** Run a scanner such as
+  [gitleaks](https://github.com/gitleaks/gitleaks) over its folder. `logins: sure` in a `source.yaml` makes that source refuse what is a login
+  beyond doubt and warn of what is only named like one; `logins: strict` refuses both.
 - Windows does not work. That a disk is not attached, rather than a folder gone, is only recognised under
   `/Volumes` on macOS.
 - By default the data is in `~/.local/share/keep/<source>` and the list of sources in
@@ -105,7 +105,7 @@ should have come did not.
 - What is on disk, and how to read it without `keep`: [`docs/format.md`](docs/format.md)
 - What it is and what it will not become: [`docs/core-belief.md`](docs/core-belief.md),
   [`docs/anti-patterns.md`](docs/anti-patterns.md)
-- It is young: the format on disk stays readable, the flags may still change. What you ran into belongs in an
+- It is young: before 1.0 the commands and the format on disk may change. Your originals stay as they are, byte for byte, and a release that changes the format comes with a way to convert what you have. What you ran into belongs in an
   issue: the command, what it answered, what you expected. See also [`CONTRIBUTING.md`](CONTRIBUTING.md) and
   [`SECURITY.md`](SECURITY.md).
 
