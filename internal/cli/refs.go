@@ -74,10 +74,18 @@ func texts(named []string) (out []text) {
 					}
 					return fs.SkipDir
 				}
-				b, err := os.ReadFile(p)
-				if info, e := os.Stat(p); err != nil && (e != nil || info.Mode().IsRegular() || info.IsDir()) || bytes.Contains(b, []byte("keep:")) {
+				info, err := os.Stat(p)
+				if err == nil && !info.Mode().IsRegular() && !info.IsDir() { // to open a pipe is to wait for whoever writes into it
+					out = append(out, text{name: p, link: true, faint: true})
+					return nil
+				}
+				var b []byte
+				if err == nil {
+					b, err = os.ReadFile(p)
+				}
+				if err != nil || bytes.Contains(b, []byte("keep:")) {
 					out = append(out, text{name: p, dark: true})
-				} else if err == nil { // .DS_Store and the like are not worth a word
+				} else { // .DS_Store and the like are not worth a word
 					out = append(out, text{name: p, faint: true})
 				}
 			case !d.IsDir():

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.5 — 2026-12-27
+
+- `check --refs-in FOLDER`, with and without `--citing`, waited for ever when a hidden named pipe lay in the folder, such as the `.env` that 1Password makes; to open one also asks 1Password for what is in it.
+  Pipes, sockets and devices in a folder are not opened any more, hidden or not, and `--citing` counts them among what was not looked at. The `grep` it ends with leaves them out too. 0.5.3 and older wait as well.
+- `run` said of output that earlier runs left behind only how to delete it. It may be of another session, and the only copy; that is said now.
+
 ## 0.5.4 — 2026-12-27
 
 > **First bring every machine that reads a source to 0.5.4, then write `quiet` (for files) or `logins` into its `source.yaml`.** An older `keep` calls such a

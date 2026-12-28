@@ -171,7 +171,7 @@ func (c *checkCmd) citing(g *cli) error {
 	if unread > 0 || original.Lost {
 		g.code = exitUnreached
 	}
-	search := "grep -rnIF --exclude-dir=.git"
+	search := "grep -rnIF -D skip --exclude-dir=.git"
 	for _, x := range original.Words() {
 		search += " -e " + store.ShellWord(x)
 	}

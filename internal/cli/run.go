@@ -126,7 +126,7 @@ func (g *cli) leftover(err error) {
 	if n := len(dirs) - 3; n > 0 {
 		some, more = dirs[:3], fmt.Sprintf(" and %d more", n)
 	}
-	fmt.Fprintf(g.err, "note: what earlier runs printed and could not be stored may hold a login, and still lies there: %d: %s%s. When you need it no more: rm -r and the name\n", len(dirs), strings.Join(some, ", "), more)
+	fmt.Fprintf(g.err, "note: what earlier runs printed and could not be stored may hold a login, and still lies there: %d: %s%s. It may be of another session, and the only copy: run.json in it has the command. Delete only what you left there yourself\n", len(dirs), strings.Join(some, ", "), more)
 }
 
 // raw gives the texts and the command as they were given. The library that reads the command line turns
