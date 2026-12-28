@@ -98,7 +98,7 @@ func (h *Home) look(name string, full bool) *Report {
 
 // learn writes no more than one line of hash and one of JSON; a line cut off, or two writers at once, does not fit its hash.
 func (h *Home) learn(r *Report, mark string) error {
-	if r.Coming+r.NotRead > 0 || len(r.Source.outside) > 0 { // a link does not tell what became of the file // what is let pass today may be a problem tomorrow, and nothing here changes by then
+	if r.Coming+r.Cloud+r.NotRead > 0 || len(r.Source.outside) > 0 { // a link does not tell what became of the file // what is let pass today may be a problem tomorrow, and nothing here changes by then
 		return h.forget(r.Source)
 	}
 	b, err := json.Marshal(r)

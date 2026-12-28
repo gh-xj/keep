@@ -182,3 +182,43 @@ func (w *world) detach(disk, at string) func() {
 		do(os.Rename(w.p("unplugged"), w.p(disk)))
 	}
 }
+
+// The old arrival was voided after its file had moved into a project: that one has it, so the old citation holds.
+func TestAnOldCitationOfWhatIsVoidWhereItWas(t *testing.T) { // INV-20
+	w := newWorld(t)
+	w.papers()
+	f := w.write("in/a.txt", "a\n")
+	old := strings.TrimSpace(first(w.keep(0, "put", "work", f, "--under", "house/W-1", "--refs")))
+	w.project("house", "was: [work/house]", "main", "a")
+	w.keep(0, "put", f, "--under", "house:W-1")
+	w.write("n.md", old+"\n")
+	w.keep(0, "check", "--refs-in", w.p("n.md"))
+	w.edit("work", "void:\n  - {arrival: 1, why: moved}\n")
+	out, e := w.keep(0, "check", "--refs-in", w.p("n.md"))
+	w.has(out+e, "house")
+	out, e = w.keep(0, "latest", old)
+	w.want(out, "a\n")
+	if strings.Contains(e, "calls void") {
+		t.Error(e)
+	}
+	// void there too, or damaged there: it does not hold
+	a := w.arrivalOf(".", 1)
+	kept := w.p("house/.keep/arrivals/" + a + "/files/W-1/a.txt")
+	os.Chmod(kept, 0o600)
+	if err := os.WriteFile(kept, []byte("b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.keep(1, "check", "--refs-in", w.p("n.md"))
+	if err := os.WriteFile(kept, []byte("a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.keep(0, "check", "--refs-in", w.p("n.md"))
+	c, err := os.OpenFile(w.p("house/.keep/config.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.WriteString("void:\n  - {arrival: " + a + ", why: x}\n")
+	c.Close()
+	out, _ = w.keep(1, "check", "--refs-in", w.p("n.md"))
+	w.has(out, "calls void")
+}

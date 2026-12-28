@@ -62,6 +62,13 @@ func (i input) String() string {
 
 const nothingStored = "Nothing was stored."
 
+func modified(file string) time.Time {
+	if i, err := os.Stat(file); err == nil {
+		return i.ModTime()
+	}
+	return time.Time{}
+}
+
 // gather lists the files behind the arguments. A folder handed to a rows source stands for its
 // contents; a files source keeps the folder's own name, so two folders cannot run into each other.
 func (s *Source) gather(paths []string, named bool) (out []input, folders, twice []string, err error) {
@@ -75,10 +82,17 @@ func (s *Source) gather(paths []string, named bool) (out []input, folders, twice
 			if !sameBytes(out[n].from, from) {
 				return fmt.Errorf("%s: two files would be called %s. %s", from, name, nothingStored)
 			}
-			if ran, _ := ranThere(from, nil); ran != nil {
-				out[n].from = from // the one of which it is known that a command printed it
+			ran, _ := ranThere(from, nil)
+			had, _ := ranThere(out[n].from, nil)
+			a, b := modified(out[n].from), modified(from)
+			if ran != nil || had == nil && b.After(a) { // the one of which it is known that a command printed it, or the newest
+				out[n].from, a, b = from, b, a
 			}
-			twice = append(twice, name)
+			left := name
+			if !a.Equal(b) {
+				left += fmt.Sprintf(" (with the time %s; left out: %s)", a.In(s.Loc).Format(Printed), b.In(s.Loc).Format(Printed))
+			}
+			twice = append(twice, left)
 			return nil
 		}
 		seen[name] = len(out)
@@ -296,13 +310,16 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		}
 	}
 	var days []time.Time
+	var ahead time.Time
 	if ownTime {
 		for _, i := range in {
 			if i.piped {
 				return nil, ErrUsage{"--taken file is the time of the files handed over, and standard input has none. " + nothingStored}
 			}
 			if f, err := os.Stat(i.from); err == nil {
-				days = append(days, f.ModTime())
+				if days = append(days, f.ModTime()); f.ModTime().After(now) {
+					ahead, days[len(days)-1] = f.ModTime().In(s.Loc), now
+				}
 			}
 		}
 		if len(days) == 0 {
@@ -400,7 +417,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared(), Looks: looks,
 		Format: 1, Yaml: s.yaml(), By: o.By, Program: h.Program, Notes: notes, Run: o.run.record(), dry: o.DryRun}
 	if ownTime {
-		r.TakenFrom, r.Days = byFile, days
+		r.TakenFrom, r.Days, r.Ahead = byFile, days, ahead
 	}
 	if o.run != nil {
 		r.script = o.run.script
@@ -774,18 +791,19 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 	}
 	r.Handed = len(in)
 	order := inOrder(all)
-	if len(order) > 0 && r.backfill() && r.Taken.Before(order[len(order)-1].Taken) {
-		return nil // an older state may well be smaller
-	}
 	now := s.current(all)
 	small, clash := 0, 0
 	for i, m := range r.Set {
 		was, ok := now[m.Path]
-		if ok && r.read(m).Before(r.Taken) && r.read(m).Before(was.by.read(was.Member)) {
-			continue // an older version of this one
+		if ok && (r.backfill() || r.read(m).Before(r.Taken)) && r.read(m).Before(was.by.read(was.Member)) {
+			if was.SHA256 != m.SHA256 && r.Run == nil {
+				r.Older = append(r.Older, m.Path)
+			}
+			continue // an older version of this one may well be smaller
 		}
-		if i == 0 && r.Run != nil {
-			r.good = ok && s.sound(was.by)
+		if i == 0 && r.Run != nil { // a failed one lies under failed/, the good one under the name itself
+			had, found := now[strings.TrimPrefix(m.Path, failedFolder+"/")]
+			r.good = found && s.sound(had.by)
 		}
 		if ok && was.SHA256 != m.SHA256 {
 			if r.Versions++; r.Run == nil && r.Notes["from"]+m.Notes["from"] == "" && s.entry(was.by, m.Path, was.SHA256).Notes["from"] != "" {
@@ -821,6 +839,9 @@ func (s *Source) emptied(r *Record, order []*arrival) (n int) {
 			a := order[i]
 			if a.Partial || len(a.Failed) > 0 || !slices.Contains(a.Folders, root) {
 				continue
+			}
+			if r.backfill() && r.Taken.Before(a.Taken) {
+				break // an older state may well be smaller
 			}
 			for f, was := range folders(a.Set) {
 				if (f == root || strings.HasPrefix(f, root+"/") && was >= 4) && is[f]*2 < was {

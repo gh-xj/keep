@@ -92,7 +92,7 @@ func TestRunThatFailsIsKeptAndSaid(t *testing.T) { // INV-30
 	if got != "the good and long answer of november\n" {
 		t.Fatalf("latest gives %q", got)
 	}
-	w.has(errs, "doubtful")
+	w.has(errs, "a command for it has failed since (exit 7); what it printed is kept as failed/a.txt")
 	r := w.record("bank", "000002")
 	if !r.Partial || r.Run.Exit != 7 || len(r.Doubts) > 0 || r.Set[0].Shrunk {
 		t.Fatalf("%+v %+v", r.Run, r)
@@ -118,7 +118,7 @@ func TestRunThatOnlyEverFailed(t *testing.T) { // INV-30: there is nothing bette
 	w.set("none")
 	w.sh(exitMarked, "bank", "a", "echo first; exit 1")
 	w.sh(exitMarked, "bank", "a", "echo second; kill -TERM $$")
-	if got, _ := w.keep(0, "latest", "bank", "a"); got != "second\n" {
+	if got, _ := w.keep(0, "latest", "bank", "failed/a"); got != "second\n" {
 		t.Fatalf("%q", got)
 	}
 	if r := w.record("bank", "000002"); r.Run.Signal != "terminated" || r.Run.Exit != -1 {
@@ -247,10 +247,10 @@ func TestWhatAFailedCommandPrintedIsCalledThat(t *testing.T) { // INV-30: whoeve
 	_, e = w.keep(0, "check", "--refs-in", w.write("r.md", ref))
 	w.has(e, "r.md:1: note: printed by a command that failed: exit 7")
 	w.has(first(w.keep(0, "check", "--json", "--refs-in", w.p("r.md"))), `"failed_command":true`)
-	w.has(first(w.keep(0, "latest", "bank", "a", "--json")), `"exit":7`)
+	w.has(first(w.keep(0, "latest", "bank", "failed/a", "--json")), `"exit":7`)
 	w.has(first(w.keep(0, "ls", "bank", "--arrivals")), "the command failed: exit 7")
-	w.sh(0, "bank", "a", "echo half") // the same bytes from one that did not fail
-	if _, e = w.keep(0, "latest", ref); strings.Contains(e, "failed") {
+	out, _ := w.sh(0, "bank", "a", "echo half") // the same bytes from one that did not fail
+	if _, e = w.keep(0, "latest", strings.TrimSpace(out)); strings.Contains(e, "failed") {
 		t.Fatal(e)
 	}
 }
@@ -259,7 +259,7 @@ func TestFailedOutputIsNeverTheBetterOne(t *testing.T) { // INV-30, INV-9
 	w := newWorld(t)
 	w.set("none")
 	w.sh(exitMarked, "bank", "a.txt", `printf "%0200d\n" 7; exit 1`)
-	_, e := w.keep(0, "latest", "bank", "a.txt") // nothing better: given, and said
+	_, e := w.keep(0, "latest", "bank", "failed/a.txt") // given, and said
 	w.has(e, "printed by a command that failed")
 	_, e = w.keep(0, "latest", "bank", "--to", w.p("all"))
 	w.has(e, "printed by a command that failed")
@@ -270,12 +270,12 @@ func TestFailedOutputIsNeverTheBetterOne(t *testing.T) { // INV-30, INV-9
 	w.sh(exitMarked, "bank", "b", "echo accepted; exit 1")
 	w.edit("bank", "explained:\n  - {arrival: 3, why: grep found nothing}\n")
 	w.sh(exitMarked, "bank", "b", "echo garbage; exit 1")
-	w.want(first(w.keep(0, "latest", "bank", "b")), "accepted\n")
+	w.want(first(w.keep(0, "latest", "bank", "failed/b")), "accepted\n")
 
 	w.sh(exitMarked, "bank", "c", "echo half; exit 7")
 	w.sh(0, "bank", "c", "echo whole")
-	_, e = w.keep(1, "diff", "bank", "c")
-	w.has(e, "printed by a command that failed: exit 7")
+	_, e = w.keep(exitUnreached, "diff", "bank", "c") // the failed run is no version of it
+	w.has(e, "there is only one version")
 }
 
 func TestRunIsNotRunForNothing(t *testing.T) { // INV-30: what would be refused anyway is refused before
@@ -396,7 +396,7 @@ func TestRunGivesNoLineForNothing(t *testing.T) { // INV-30: an empty file is no
 	w := newWorld(t)
 	w.set("none")
 	out, e := w.sh(exitMarked, "bank", "a", "echo why >&2; exit 2")
-	if out != "" || !strings.HasPrefix(toRead(e), "keep:bank/a.stderr ") {
+	if out != "" || !strings.HasPrefix(toRead(e), "keep:bank/failed/a.stderr ") {
 		t.Fatal(out, e)
 	}
 	out, _ = w.sh(0, "bank", "b", "true")
@@ -404,11 +404,11 @@ func TestRunGivesNoLineForNothing(t *testing.T) { // INV-30: an empty file is no
 		t.Fatal(out)
 	}
 	out, _ = w.keep(exitMarked, "add", "--source", "bank", ".", "--name", "c", "--json", "--", "sh", "-c", "echo why >&2; exit 2")
-	if strings.Contains(out, "keep:bank/c ") {
+	if strings.Contains(out, "keep:bank/failed/c ") {
 		t.Fatal(out)
 	}
 	_, e = w.keep(0, "latest", "bank", "--refs")
-	w.has(e, "printed by a command that failed (exit 2): a.stderr")
+	w.has(e, "printed by a command that failed (exit 2): failed/a.stderr")
 }
 
 func TestRunWritesDownWhere(t *testing.T) { // INV-30: a relative path means something only from there

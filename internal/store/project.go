@@ -718,8 +718,15 @@ const elsewhere = "none"
 
 const passes = 31 // days for which not being able to read a file is nobody's fault
 
+const cloudOnly = "only in the cloud"
+
 // OnlyInCloud says that the bytes of a file are not on this computer; to read them is to fetch them.
 var OnlyInCloud = inCloud
+
+func (s *Source) onlyCloud(p string) bool {
+	i, err := os.Stat(p)
+	return err == nil && OnlyInCloud(i)
+}
 
 // kept gives the file that holds what is kept at a place, such as 000012/files/a.txt. The rules say where a large file of a
 // project is, not the link that stands in its place.
@@ -744,9 +751,18 @@ func (s *Source) away(at string) string {
 		}
 	}
 	if i, err := os.Stat(s.kept(at)); err == nil && OnlyInCloud(i) {
-		return "only in the cloud"
+		return cloudOnly
 	}
 	return ""
+}
+
+// asFound gives the hash of a kept file as it is on the disk, or the one it should have when it cannot be read now.
+func (s *Source) asFound(at, want string) string {
+	if s.away(at) != "" {
+		return want
+	}
+	sum, _ := hashFile(s.kept(at))
+	return sum
 }
 
 // relink makes the links to large files again, where the rules say they are.

@@ -91,9 +91,14 @@ source outside of a project. The fields of `source.yaml` for files (`every`, `du
 originals. So the `.keep` of a project is the one of its main checkout: in a linked work tree
 `put`, `add` and `declare` use that one. When the main checkout has no such `config.yaml`, or
 there is no main checkout (a bare repository), or git's files cannot say which it is, nothing
-is stored or declared. A submodule has its own.
+is stored or declared.
+
+A **submodule** is emptied by `git submodule deinit`, with what git ignores in it. So no project is declared
+in one: declare the project around it. One that came with a `.keep` goes on, and `check` has a note on it.
 A repository that lies apart from its checkout (`git init --separate-git-dir`) does not say where that is:
 declare the project once in the main checkout, and work trees find it by the list.
+In a work tree whose main checkout cannot be found, only what is named and on the list is stored:
+`--under PROJECT:FOLDER`, `add PROJECT:FOLDER`, or a source by its name.
 
 A folder `.keep` without `config.yaml` has not come here whole, or lost it. From inside, `put`
 and `add` refuse (exit 4), or what belongs to that project would go to another one; `check`
@@ -182,10 +187,14 @@ hold the files in `at` either.
 
 A file is **not read** when the disk of its large files is not attached, when those are on a
 disk of another computer (`large: none`), or when it is only in the cloud (macOS says so of a
-file of Dropbox that is online-only). That is neither good nor lost. A plain `check` says it in
+file of Dropbox that is online-only). The same goes for an arrival whose
+`record.json` or `SHA256SUMS` is only in the cloud, in a program that may not fetch it; its
+files are looked at as far as the other of the two, or a later arrival, says what they are, and
+what is lost or changed rings. That is neither good nor lost. A plain `check` says it in
 one line per source, `not read: N files (why)`, adds `the rest is ok` when nothing else is
 wrong, and exits 0. It downloads nothing to look; `check --full` reads what is in the cloud,
-and so downloads it. In a project, a file that could not be read for more than 31 days is a
+and so downloads it. In a project, a file that could not be read for more than 31 days, and in
+any source such a record, is a
 problem (`not-read`, exit 1); what is on a disk of another computer never is. A citation, or
 `latest`, that needs such a file exits 4: it cannot be checked now. A whole source on a disk
 that is not attached is `not-attached`, as before.
@@ -261,7 +270,8 @@ there.
 `arrival`, `source`, `put` (when it was stored), `taken` (when the data was
 read at the source; earlier than `put` for a backfill; `--taken` with only a day
 means the end of it, and `--taken file` the time of the newest file handed over), `taken_from` (`file` with `--taken file`: nobody
-said when it was read, and each file goes by its own `modified`, also where versions are put in order), `declared` (the
+said when it was read, and each file goes by its own `modified`, also where versions are put in order; a keep
+before 0.6.2 goes by `taken` alone, so two computers can name different versions as the newest until both have 0.6.2), `declared` (the
 declaration in force), `covers` (files: the period this claims), `nothing`
 (`put --nothing` was said; `check` counts it only where `declared` has `quiet`), `failed`
 (parts the collector could not read), `partial` (it did not look at everything;
@@ -316,8 +326,11 @@ by that signal, and passed it on), `no_answer` (`exit` is 0, standard output has
 blanks, and standard error has something), `start` and `end`. A run failed when `exit` is neither 0 nor in `ok`, or there is one of
 `signal`, `timed_out`, `stopped`, `no_answer` and `not_said`. 0.5.0 did not write `no_answer`: a run whose first file is
 empty and that has a second one, `.stderr`, is read as if it did. Its arrival is
-`partial`, so it is no look and fills no period, and readers pass over its files where an
-earlier version is from no failed run, until `explained` names the arrival. Its references
+`partial`, so it is no look and fills no period. All of it, the script too, is stored under `failed/`
+before the folder and name (`failed/W-0040/page.txt`), once. Before 0.7.0 it was stored under the
+name itself, and there readers pass over it where an earlier version is from no failed run, until
+`explained` names the arrival. Under `failed/` the newest is current, also after one that was handed
+over with the note `failed-command`; `explained` does not move it out. Its references
 open like any other. A program older than 0.5.0 knows it only as `partial`, and gives the
 failed output as the newest. Output of a run is never marked for being small, and may be empty.
 

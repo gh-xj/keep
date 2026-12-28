@@ -8,7 +8,7 @@ description: Use when a conclusion rests on something from outside (a web page, 
 A conclusion is worth what it rests on. `keep` holds that, and gives a line that opens it
 again. It knows nothing of tasks, trackers or reports; the folder and the line are yours.
 
-Needs `keep --version` 0.6.3 or later. `keep ls` shows the sources.
+Needs `keep --version` 0.7.0 or later. `keep ls` shows the sources.
 
 ## Store it when you have it: `add`
 
@@ -73,8 +73,8 @@ result: the answer says how many lines came and shows the start of standard erro
   same command also count something that must be there, and ask for it: `--must-say 'known: 21' -- python3 count.py`, or `--must-say 'KNOWN' -- grep -rn -e KNOWN -e WANTED notes/`.
 - There is no shell: for a pipe write `-- bash -o pipefail -c 'a | b'`. Without `pipefail` a failure
   of `a` is not seen; with it, `... | head` counts as failed when `head` stops first, so leave it out there.
-- Exit 3 and no line: **the command failed, and its output is stored all the same**. The answer says with
-  which exit code and how to read it. Cite it only to show that it failed; for a result, mend it and run it again.
+- Exit 3 and no line: **the command failed, and its output is stored all the same**, under `failed/`
+  (`failed/visa/fees/hits.json`), so it is no version of a good one. The answer says with which exit code and how to read it. Cite it only to show that it failed; for a result, mend it and run it again.
 - The command cannot ask you anything (no terminal). It is stopped after 10 minutes; `--timeout 1h` gives it longer.
 - A command line with a login in it is refused before it runs: it would be written down.
 - "The command did run ... Nothing was stored": what it printed is set aside, so do not run it again just for this. Mend what is named, then use the two commands of the answer: to hand it over, and to delete it.

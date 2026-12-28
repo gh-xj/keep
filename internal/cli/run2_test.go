@@ -22,7 +22,7 @@ func TestRunMustSay(t *testing.T) { // INV-30
 		t.Fatalf("a line to cite it by: %s", out)
 	}
 	w.has(e, `does not have "done" and "a,b"`)
-	w.has(e, "Read it: keep latest 'keep:bank/a.txt sha256:")
+	w.has(e, "Read it: keep latest 'keep:bank/failed/a.txt sha256:")
 	r := w.record("bank", "000002")
 	if !r.Partial || strings.Join(r.Run.MustSay, "|") != "rows: |done|a,b" || strings.Join(r.Run.NotSaid, "|") != "done|a,b" {
 		t.Fatalf("%+v", r.Run)
@@ -86,9 +86,9 @@ func TestRunKeepsTheScript(t *testing.T) { // INV-30
 	w.has(out, "keep:bank/find.sh sha256:")
 	// a failed run has it too, and a damaged one is seen
 	w.keep(3, "add", "--source", "bank", ".", "--name", "c.txt", "--", "sh", w.write("bad.sh", "echo half; exit 1"))
-	w.keep(0, "latest", "bank", "c.txt.script/bad.sh")
+	w.keep(0, "latest", "bank", "failed/c.txt.script/bad.sh")
 	w.keep(0, "check", "--full")
-	p := w.p("root/bank/arrivals/000004/files/c.txt.script/bad.sh")
+	p := w.p("root/bank/arrivals/000004/files/failed/c.txt.script/bad.sh")
 	os.Chmod(p, 0o600)
 	os.WriteFile(p, []byte("other"), 0o600)
 	w.keep(1, "check", "--full")

@@ -3,6 +3,7 @@ package store
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -487,12 +488,16 @@ type Moved struct {
 	Source  string // another one, or its own when a row is in another object by now; "" when it is where it says
 	Renamed bool   // the file has another name there
 	Went    bool   // its folder moved into that project
+	Void    string // why the arrival it was cited from is void, or ""
 }
 
 // How says it without the name.
 func (m Moved) How(r Ref) string {
 	switch {
 	case m.Went:
+		if m.Void != "" {
+			return "it holds because " + m.Source + " has it now; where it was cited from it is void: " + m.Void
+		}
 		return "it has moved to " + m.Source
 	case m.Source == r.Source:
 		return "its object has another name by now"
@@ -520,6 +525,15 @@ func (f *Finder) Open(r Ref, w io.Writer) error {
 		if object, last = own.open(f.home, r, w, true); last == nil {
 			if object != "" {
 				f.moved[r.key()] = Moved{Source: r.Source}
+			} else if x, went := f.went(r); went { // void where it was, and good where it is
+				_, here, _ := f.look(r)
+				if _, there, _ := f.look(x); there && !here {
+					if f.opensElsewhere(r, io.Discard) {
+						m := f.moved[r.key()]
+						m.Void = own.voidFor(r)
+						f.moved[r.key()] = m
+					}
+				}
 			}
 			return nil
 		}
@@ -570,6 +584,9 @@ func (f *Finder) Open(r Ref, w io.Writer) error {
 	}
 	if elsewhere != nil {
 		return elsewhere
+	}
+	if own != nil && len(own.source.cloud) > 0 {
+		return ErrNotHere{fmt.Errorf("it cannot be checked now: something in %s is only in the cloud, and this program cannot read it", r.Source)}
 	}
 	if own != nil && len(own.source.coming) > 0 {
 		return ErrNotHere{fmt.Errorf("it cannot be checked now: something that another computer stored in %s is not here whole yet", r.Source)}
@@ -625,6 +642,22 @@ func (f *Finder) went(r Ref) (Ref, bool) {
 		}
 	}
 	return r, false
+}
+
+// voidFor gives what the declaration says of the void arrival that has these bytes under this name.
+func (s *shelf) voidFor(r Ref) string {
+	for _, a := range s.all {
+		if a.void && slices.ContainsFunc(a.Set, func(m Member) bool {
+			return cleanName(m.Path) == cleanName(r.Name) && strings.HasPrefix(m.SHA256, r.Sum)
+		}) {
+			for _, v := range s.source.Void {
+				if v.Arrival == a.Arrival {
+					return cmp.Or(strings.Join(strings.Fields(v.Why), " "), "no reason is given")
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // has says that a source of files kept these bytes under this name, void or not.

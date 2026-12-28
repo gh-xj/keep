@@ -274,9 +274,17 @@ func Leftover() (dirs []string) {
 	return dirs
 }
 
-// failedFolder is where the output of a failed command goes when it is handed over: put does not know how the command ended, and
-// under its own name it would be the newest version of a good answer.
+// failedFolder is where all that a failed command printed is stored, and where put wants it when it is handed over: under its
+// own name it would pass for a version of a good answer.
 const failedFolder = "failed"
+
+// aside gives the folder for what a failed command printed under this name: below failed/, once.
+func aside(under, name string) string {
+	if strings.HasPrefix(path.Join(under, name), failedFolder+"/") {
+		return under
+	}
+	return path.Join(failedFolder, under)
+}
 
 // Run runs a command and stores what it said, also when it failed. Everything that can be refused
 // without the command is refused before it runs.
@@ -348,7 +356,7 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 		e.Put = "keep put " + s.Name
 		under := path.Join(o.Under, path.Dir(name))
 		if failed {
-			under = path.Join(failedFolder, under)
+			under = aside(under, path.Base(name))
 		}
 		if under != "." {
 			add("under", asWritten(under))
@@ -397,13 +405,17 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 		}
 		c.files = append(c.files, input{from: f.from, path: f.path, piped: true})
 	}
-	r, err := h.Put(source, PutOptions{Under: o.Under, Notes: o.Notes, By: o.By, Partial: c.Failed(), run: c})
+	under := o.Under
+	if c.Failed() { // under its own name it would pass for a version of a good answer
+		under = aside(under, name)
+	}
+	r, err := h.Put(source, PutOptions{Under: under, Notes: o.Notes, By: o.By, Partial: c.Failed(), run: c})
 	if r == nil && err != nil {
 		return nil, lost(err)
 	}
 	if r != nil {
 		if r.good {
-			said.Before = r.Set[0].Path
+			said.Before = strings.TrimPrefix(r.Set[0].Path, failedFolder+"/")
 		}
 		r.Said = said
 		var refs []string
@@ -475,24 +487,27 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 		return "", fmt.Errorf("%w Nothing was run", err)
 	}
 	full := path.Join(under, name)
-	if !citable(s.Name, full) {
-		return "", uncitable(full)
-	}
 	if s.project {
 		if _, err := h.staying(); err != nil {
 			return "", fmt.Errorf("%w. Nothing was run", err)
 		}
 	}
-	if err := h.mayGo(s, []string{full}); err != nil {
-		return "", fmt.Errorf("%w. Nothing was run", err)
-	}
-	kept := filepath.Join(s.arrivalsDir(), number(0), "files", filepath.FromSlash(full))
-	places := []string{kept}
-	if file := scriptOf(o.Command); file != "" {
-		if script := full + scriptExt + "/" + filepath.Base(file); !citable(s.Name, script) {
-			return "", uncitable(script)
+	var places []string
+	for _, full := range []string{full, path.Join(aside(under, name), name)} { // where it goes, and where if it fails
+		if !citable(s.Name, full) {
+			return "", uncitable(full)
 		}
-		places = append(places, filepath.Join(kept+scriptExt, filepath.Base(file)))
+		if err := h.mayGo(s, []string{full}); err != nil {
+			return "", fmt.Errorf("%w. Nothing was run", err)
+		}
+		kept := filepath.Join(s.arrivalsDir(), number(0), "files", filepath.FromSlash(full))
+		places = append(places, kept)
+		if file := scriptOf(o.Command); file != "" {
+			if script := full + scriptExt + "/" + filepath.Base(file); !citable(s.Name, script) {
+				return "", uncitable(script)
+			}
+			places = append(places, filepath.Join(kept+scriptExt, filepath.Base(file)))
+		}
 	}
 	if n, err := s.inPlainGit(places); err != nil {
 		return "", fmt.Errorf("%w. Nothing was run", err)
@@ -983,8 +998,37 @@ func shortened(t string) string {
 // lineAt gives the line around a place in a file, and of a long one what is next to it: "accepted" may stand in "not accepted",
 // which only a reader can tell.
 func lineAt(f io.ReaderAt, at int64, size int) string {
-	const around = 120
-	from := max(0, at-around)
+	// The word that says it is a login can stand far before what is shown, so much more of the line is looked at.
+	line := cutOut(f, at, size, 1<<16)
+	if loginIn([]string{line}) != "" {
+		return hidden
+	}
+	// It can also stand on a line before, and only its value on this one.
+	b := make([]byte, min(at, 1<<16))
+	n, _ := f.ReadAt(b, at-int64(len(b)))
+	above := strings.FieldsFunc(string(b[:n]), func(r rune) bool { return r == '\n' || r == '\r' })
+	if i := bytes.LastIndexAny(b[:n], "\r\n"); i >= 0 && i < n-1 && len(above) > 0 { // the beginning of this one
+		above = above[:len(above)-1]
+	}
+	value := strings.TrimLeft(line, "… \t\"'")
+	for i, looked := len(above)-1, 0; i >= 0 && looked < 3; i-- {
+		name := strings.TrimSpace(above[i])
+		if name == "" {
+			continue
+		}
+		looked++
+		if name = strings.TrimRight(name, " \t\"'|>\\-+"); strings.HasSuffix(name, ":") || strings.HasSuffix(name, "=") {
+			if loginIn([]string{name + value}) != "" {
+				return hidden
+			}
+		}
+	}
+	return cutOut(f, at, size, 120)
+}
+
+// cutOut gives the line around a place, up to so many bytes on each side.
+func cutOut(f io.ReaderAt, at int64, size, around int) string {
+	from := max(0, at-int64(around))
 	b := make([]byte, int(at-from)+min(size, 2*around)+around)
 	n, err := f.ReadAt(b, from)
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -1005,9 +1049,6 @@ func lineAt(f io.ReaderAt, at int64, size int) string {
 	l := printable(strings.ToValidUTF8(string(b), ""))
 	if l == "" {
 		return ""
-	}
-	if loginIn([]string{l}) != "" {
-		return hidden
 	}
 	return begin + l + end
 }

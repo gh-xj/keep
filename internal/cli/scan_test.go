@@ -118,7 +118,7 @@ func TestWaysToFoolQuiet(t *testing.T) { // INV-32
 		"parts": func(s string, d int) []string {
 			return []string{"--nothing", "--covers", fmt.Sprintf("2026-12-%02d", d), "--partial"}
 		},
-		"failed": func(s string, d int) []string {
+		"unread": func(s string, d int) []string {
 			return []string{"--failed", "all", "--covers", fmt.Sprintf("2026-12-%02d", d)}
 		},
 		"same": func(s string, d int) []string {

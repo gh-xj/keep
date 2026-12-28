@@ -37,6 +37,7 @@ type Report struct {
 	Checked  time.Time // when all this was found
 	Away     int       // of these, not looked at: the disk is not attached, or it cannot be read
 	Blind    bool      // nothing of it could be looked at
+	Cloud    int       // arrivals whose record is only in the cloud, where this program cannot read it
 	Coming   int       // arrivals of other computers that are not here whole yet
 	NotRead  int       // files that cannot be read now, for a reason that passes
 	Why      []string  // those reasons
@@ -133,6 +134,11 @@ func (h *Home) check(name string, full bool) *Report {
 		}
 	}
 	h.checkFiles(s, r, all, full)
+	if r.Cloud > 0 && !slices.ContainsFunc(all, (*arrival).whole) {
+		r.Blind = true
+		r.add(Unreadable, "%d of its arrivals are only in the cloud, and this program cannot read them; nothing says that they are lost", r.Cloud)
+		return r
+	}
 	if r.Coming > 0 && !slices.ContainsFunc(all, (*arrival).whole) { // as after git clone, or git clean
 		r.Blind = true
 		r.add(Unreadable, "not one of its %d arrivals is here whole. Is it still being synced? Then wait. git does not bring them: get arrivals/ from a copy", r.Coming)
@@ -162,13 +168,15 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 	for _, n := range void {
 		r.note("arrival %d is void and no longer there", n)
 	}
-	r.Coming = len(s.coming)
+	r.Cloud = len(s.cloud)
+	r.Coming = len(s.coming) - r.Cloud
 	links, unread := 0, map[string]bool{}
 	have := map[string]string{} // place relative to arrivals/ -> hash as found
 	var places []string
-	rest := h.rest(s, r, all, full)
+	looked := append(all[:len(all):len(all)], s.clouded...)
+	rest := h.rest(s, r, looked, full)
 	var forgot error
-	for _, a := range all {
+	for _, a := range looked {
 		// Known names are asked for one by one, because some disks give a name back in another spelling.
 		missing, changed, there := 0, 0, 0
 		var unreadable error
@@ -241,6 +249,9 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 		})
 		err = errors.Join(err, unreadable)
 		extra := onDisk - there
+		if a.part {
+			extra = 0 // nobody can say
+		}
 		if a.newer {
 			continue // what it should hold is for that keep to say
 		}
@@ -279,13 +290,24 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 	if links > 0 {
 		r.note("links to large files that lead elsewhere than the rules say: %d; keep declare --here, in %s, makes them again", links, filepath.Dir(s.Folder))
 	}
-	if s.project {
-		if late, err := h.unreadFor(s, unread); err != nil {
-			r.cannotRemember(err)
-		} else if late > 0 {
-			r.add(NotRead, "files that could not be read for more than %d days: %d (%s)", passes, late, strings.Join(r.Why, "; ")).Count = late
-			r.Hints = append(r.Hints, "attach the disk; what is only in the cloud is fetched and read by keep check "+s.Name+" --full")
+	why := r.Why
+	if !s.project { // its own files may stay where they are for as long as they like
+		clear(unread)
+		why = nil
+	}
+	for n := range s.cloud {
+		if !s.voided(n) {
+			unread[number(n)+"/record.json"] = true
 		}
+	}
+	if r.Cloud > 0 && !slices.Contains(why, cloudOnly) {
+		why = append(why[:len(why):len(why)], cloudOnly)
+	}
+	if late, err := h.unreadFor(s, unread); err != nil {
+		r.cannotRemember(err)
+	} else if late > 0 {
+		r.add(NotRead, "files that could not be read for more than %d days: %d (%s)", passes, late, strings.Join(why, "; ")).Count = late
+		r.Hints = append(r.Hints, "attach the disk; what is only in the cloud is fetched and read by keep check "+s.Name+" --full")
 	}
 	if forgot != nil {
 		r.cannotRemember(forgot)
@@ -308,7 +330,10 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 		for _, m := range set {
 			from, _, _ := strings.Cut(m.At, "/")
 			n, _ := strconv.Atoi(from)
-			if have[m.At] != m.SHA256 && n != a.Arrival && !s.coming[n] {
+			if have[m.At] == "" && s.cloud[n] && n != a.Arrival {
+				have[m.At] = s.asFound(m.At, m.SHA256)
+			}
+			if have[m.At] != m.SHA256 && n != a.Arrival && (s.cloud[n] || !s.coming[n]) {
 				gone++
 			}
 		}
@@ -334,6 +359,11 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, full bool) {
 	} else if n > 0 {
 		if r.add(PlainInGit, "git would hold its files in plain text"); s.project {
 			r.Hints = append(r.Hints, s.outOfGit())
+		}
+	}
+	if s.project {
+		if outer := submoduleOf(s.Folder); outer != "" {
+			r.note("it is in a git submodule of %s: git submodule deinit deletes the originals. Copy them before that", outer)
 		}
 	}
 	if s.noGit != "" {

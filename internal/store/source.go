@@ -76,6 +76,8 @@ type Source struct {
 	apart   bool            // the list says large: none, and the rules say no large at all
 	outside map[string]bool // places, such as 000012/files/a.mov, whose bytes are where large says, filled by load
 	noGit   string          // git is not to be used here, and why that is no harm; filled by inPlainGit
+	cloud   map[int]bool    // those of coming whose record is only in the cloud and cannot be read; also own ones
+	clouded []*arrival      // what is known of those
 	coming  map[int]bool    // arrivals of other computers that are not here whole yet, filled by load and missing
 	at      time.Time       // now
 	stage   string          // where an arrival is built
@@ -472,12 +474,19 @@ func (h *Home) Declare(s *Source) error {
 	s.Folder = folder
 	if old, err := readSource(folder); err == nil && isProject(folder) && (s.Name == "" || s.Name == old.Name) { // it came with the project, or its .gitignore was lost
 		*s = *old
+	} else if _, none := os.Stat(declarationOf(folder)); isProject(folder) && notThere(none) {
+		if outer := submoduleOf(folder); outer != "" {
+			return noSubmodule(outer, s.Name)
+		}
 	}
 	if s.Zone == "" {
 		s.Zone = localZone()
 	}
 	if err := cmp.Or(s.settle(), s.validate()); err != nil {
 		return err
+	}
+	if s.Name == failedFolder {
+		return ErrUsage{"failed is the folder for the output of failed commands; take another name. Nothing was declared"}
 	}
 	if s.Name == lookIn {
 		return ErrUsage{"look-in has a meaning of its own in the list of sources; take another name"}

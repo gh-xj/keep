@@ -33,9 +33,19 @@ type Here struct {
 	home   *Home
 }
 
-// WhereAmI finds the nearest .keep. Without one everything has to be said.
-func (h *Home) WhereAmI() (*Here, error) {
+// WhereAmI finds the nearest .keep. Without one everything has to be said. In a work tree without a main checkout only what is
+// said, as a source or a folder of a project, and stands on the list can be stored: where one stands does not matter for that.
+func (h *Home) WhereAmI(source, under string) (*Here, error) {
 	s, err := h.nearest()
+	if no := (noKeep{}); errors.As(err, &no) {
+		here := &Here{home: h}
+		if source == "" || !h.listed(source) {
+			source, _, _ = here.whose(path.Clean(under))
+		}
+		if source != "" && source != no.name && h.listed(source) {
+			return here, nil
+		}
+	}
 	if err != nil {
 		return nil, ErrUnreached{fmt.Errorf("%w. %s", err, nothingStored)}
 	}
@@ -43,6 +53,11 @@ func (h *Home) WhereAmI() (*Here, error) {
 		return &Here{home: h}, nil
 	}
 	return &Here{Source: s.Name, s: s, home: h}, nil
+}
+
+func (h *Home) listed(name string) bool {
+	m, _, _ := h.list()
+	return m[name] != ""
 }
 
 var errHalf = errors.New("has no " + projectFile + ": it has not come here whole yet, or was deleted. What belongs to that project would go to another one")
@@ -77,6 +92,13 @@ func (h *Home) nearest() (*Source, error) {
 		if err == nil {
 			return s, nil
 		}
+		if no.error != nil && !notThere(err) {
+			if s, err := readSource(folder); err == nil {
+				no.name = s.Name
+			}
+			no.error = fmt.Errorf("%s: %w", folder, err)
+			return nil, no
+		}
 		if !notThere(err) {
 			return nil, fmt.Errorf("%s: %w", folder, err)
 		}
@@ -101,18 +123,44 @@ var owned = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*)[:/]([A-Z][A-Z0-9]{0,9}-[0-
 // a colon is a name, before a slash it is one when a task follows or when there is such a project. People write Health:W-0009
 // and health: lab too, so capitals and spaces around the name do not matter.
 func (h *Here) whose(under string) (project, rest string, task bool) {
+	if in, ok := strings.CutPrefix(under, failedFolder+"/"); ok && strings.Contains(in, ":") {
+		if project, rest, task = h.whose(in); project != "" && rest != "" {
+			rest = failedFolder + "/" + rest
+		}
+		return project, rest, task
+	}
 	name, rest, colon := strings.Cut(under, ":")
 	if colon = colon && !strings.Contains(name, "/"); !colon {
 		if name, rest, _ = strings.Cut(under, "/"); numbered.MatchString(name) {
 			return "", "", false
 		}
 	}
-	name, rest = strings.ToLower(strings.TrimSpace(name)), strings.Trim(strings.TrimSpace(rest), "/")
+	name, rest = strings.ToLower(strings.TrimSpace(name)), strings.Trim(tidy(rest), "/")
 	task = owned.MatchString(name + ":" + rest)
 	if name == "" || name == failedFolder || !colon && !task && (rest == "" || !slices.Contains(h.names(), name)) {
 		return "", "", false
 	}
 	return name, rest, task
+}
+
+// tidy takes the blanks around each name out of a path, and what does nothing in it. They cannot be seen, and would hide a task.
+func tidy(p string) string {
+	if p == "" {
+		return ""
+	}
+	parts := strings.Split(p, "/")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	if p = path.Clean(strings.Join(parts, "/")); p == "." {
+		return ""
+	}
+	return p
+}
+
+// climbs says that a path goes back up: from folder to folder, or out of the project that was named.
+func climbs(p string) bool {
+	return slices.ContainsFunc(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == ':' }), func(x string) bool { return strings.TrimSpace(x) == ".." })
 }
 
 // numbered is a task without saying whose. Every project counts its own from 1, and people work on one while they stand in
@@ -122,7 +170,7 @@ var numbered = regexp.MustCompile(`^(?:[A-Z][A-Z0-9]{0,9}|[a-z])-[0-9]+(?:[-_/]|
 
 // Whose says that --under names a project by itself, or a task of which that has to be asked, so that no source is missing.
 func (h *Here) Whose(under string) bool {
-	under = path.Clean(under)
+	under = tidy(under)
 	if whose, _, _ := h.whose(under); whose != "" {
 		return true
 	}
@@ -154,8 +202,20 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 	stop := func(format string, a ...any) (Goes, error) {
 		return Goes{}, ErrUsage{fmt.Sprintf(format, a...) + " " + nothingStored}
 	}
-	if under != "" {
-		under = path.Clean(under)
+	if climbs(under) {
+		return stop("%q goes up with ..: say the folder itself.", under)
+	}
+	if top := under != "" && tidy(under) == ""; top {
+		under = "."
+	} else {
+		under = tidy(under)
+	}
+	inside := under
+	for strings.HasPrefix(inside, failedFolder+"/") {
+		inside = strings.TrimPrefix(inside, failedFolder+"/")
+	}
+	if name, _, ok := strings.Cut(inside, ":"); ok && strings.EqualFold(strings.TrimSpace(name), failedFolder) {
+		return stop("failed is no project: it is the folder for the output of failed commands. Say PROJECT:failed/TASK.")
 	}
 	whose, rest, task := h.whose(under)
 	if source != "" {
@@ -227,7 +287,7 @@ func (h *Here) whoseIs(task string) error {
 // over, and what has moved away.
 func (h *Home) mayGo(s *Source, paths []string) error {
 	for _, p := range paths {
-		if folder := path.Dir(strings.TrimPrefix(p, failedFolder+"/")); h.byPlace != nil && numbered.MatchString(folder) {
+		if folder := tidy(strings.TrimPrefix(tidy(path.Dir(p))+"/", failedFolder+"/")); h.byPlace != nil && numbered.MatchString(folder) {
 			return h.byPlace.whoseIs(folder)
 		}
 	}
@@ -250,7 +310,7 @@ func (s *Source) takes(under, how string) (Goes, error) {
 		if err != nil {
 			return Goes{}, ErrUnreached{err}
 		}
-		if len(lastFolders(all, func(f string) bool { return f == under || f == failedFolder+"/"+under })) == 0 {
+		if len(lastFolders(all, func(f string) bool { return f == strings.TrimPrefix(under, failedFolder+"/") })) == 0 {
 			how = strings.TrimPrefix(how+"; new folder", "; ")
 		}
 	}
@@ -328,7 +388,7 @@ func (s *Source) lastUsed() string {
 	direct := map[string]bool{}
 	for _, a := range all {
 		for _, m := range a.Set {
-			direct[path.Dir(m.Path)] = true
+			direct[path.Dir(strings.TrimPrefix(m.Path, failedFolder+"/"))] = true
 		}
 	}
 	if last := lastFolders(all, func(f string) bool { return direct[f] }); len(last) > 0 {
@@ -371,7 +431,7 @@ func lastFolders(all []*arrival, wanted func(folder string) bool) (out []string)
 		}
 		for _, p := range paths {
 			for f := path.Dir(p); f != "."; f = path.Dir(f) {
-				if wanted(f) && !slices.Contains(out, f) {
+				if f := strings.TrimPrefix(f, failedFolder+"/"); wanted(f) && !slices.Contains(out, f) { // a failed run used its folder too
 					if out = append(out, f); len(out) == 5 {
 						return out
 					}

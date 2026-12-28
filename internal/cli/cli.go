@@ -21,7 +21,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.6.3"
+var version = "0.7.0"
 
 const (
 	exitOK = iota
@@ -102,12 +102,30 @@ func (c *declareCmd) Run(g *cli) error {
 			}
 		}
 	}
+	near, listed := []store.Loose{}, true
+	if !c.Here { // before it is on the list itself
+		near, listed = g.home.Near()
+	}
 	if err := g.home.Declare(s); err != nil {
 		if c.Here && errors.Is(err, store.ErrBack) { // nothing to complain about: it is what --here is for
 			fmt.Fprintf(g.out, "%s: %s is on the list of this computer\n", s.Name, s.Folder)
 			return nil
 		}
 		return err // also store.ErrBack: nothing given now was used
+	}
+	if len(near) > 0 {
+		names := []string{}
+		for _, l := range near[:min(len(near), 5)] {
+			names = append(names, l.Name+" ("+filepath.Dir(l.Folder)+")")
+		}
+		more, list := "", ""
+		if n := len(near) - len(names); n > 0 {
+			more = fmt.Sprintf(" and %d more", n)
+		}
+		if !listed {
+			list = ". Not on the list of this computer yet? Once, in its folder: keep declare --here"
+		}
+		fmt.Fprintf(g.err, "%s: note: there are projects here that keep their own originals: %s%s. What a task of theirs rests on goes there, or its citations do not open on another computer: keep add PROJECT:TASK FILE%s\n", s.Name, strings.Join(names, ", "), more, list)
 	}
 	if c.JSON {
 		return g.json(map[string]any{"source": s.Name, "folder": s.Folder, "zone": s.Zone, "kind": s.Kind})
@@ -168,7 +186,7 @@ func (c *putCmd) Run(g *cli) error {
 			*l.to = append([]byte{}, b...) // empty is not the same as not given
 		}
 	}
-	here, err := g.home.WhereAmI()
+	here, err := g.home.WhereAmI(c.Source, c.Under)
 	if err != nil {
 		return err
 	}
@@ -224,6 +242,12 @@ func (c *putCmd) store(g *cli, here *store.Here, place store.Goes, saw, list []b
 			days = "each file by its own time, " + days + " to " + r.Days[1].Format(store.Printed)
 		}
 		fmt.Fprintf(g.err, "%s: note: taken: %s. That is only the time of the files; nobody said when they were read, and it says so from now on. You know it? --taken DAY\n", r.Source, days)
+	}
+	if !r.Ahead.IsZero() {
+		fmt.Fprintf(g.err, "%s: note: a file has a time that is in the future, %s, so the time of storing stands for it\n", r.Source, r.Ahead.Format(store.Printed))
+	}
+	if n := len(r.Older); n > 0 {
+		fmt.Fprintf(g.err, "%s: note: not the newest version, so latest goes on giving the one that was read later: %s%s\n", r.Source, r.Older[0], others(n-1))
 	}
 	if n := len(r.NoFrom); n > 0 {
 		more := ""
@@ -636,6 +660,9 @@ func notRead(r *store.Report) string {
 	out := []string{}
 	if r.NotRead > 0 {
 		out = append(out, fmt.Sprintf("not read: %d files (%s)", r.NotRead, strings.Join(r.Why, "; ")))
+	}
+	if r.Cloud > 0 {
+		out = append(out, fmt.Sprintf("%d arrivals are only in the cloud, and this program cannot read them", r.Cloud))
 	}
 	if r.Coming > 0 {
 		out = append(out, fmt.Sprintf("not here whole yet: %d arrivals of another computer", r.Coming))

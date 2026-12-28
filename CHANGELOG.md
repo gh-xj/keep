@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.7.0 — 2026-12-28
+
+- **The output of a failed command is stored under `failed/`, and the line to cite it is written differently.**
+  What `keep add W-1 -- COMMAND` stored as `keep:SOURCE/W-1/page.txt` when the command failed (exit, signal,
+  timeout, no answer, `--must-say` not found) is now `keep:SOURCE/failed/W-1/page.txt`, with its `.stderr` and
+  script, as when it is handed over. A folder that begins with `failed/` does not get it twice.
+- Old arrivals are not renamed. Their citations open as before, and they are still known to have failed.
+- `latest SOURCE W-1/`, `--to` and `diff` no longer see failed runs under `W-1/`. `latest SOURCE W-1/page.txt`,
+  where only failed runs were, gives nothing (exit 4) and names `failed/W-1/page.txt`.
+- `explained` in source.yaml does not move an output out of `failed/`: ask for it there.
+- `add --must-say` shows the line it found, and hides it when it holds a login. In a long line only the part that
+  is shown was looked at, so a value could be shown whose name stood further left, or on a line before. Now both are.
+- `declare --here` refuses in a git submodule: `git submodule deinit` would delete the originals. One that has a
+  `.keep` already goes on, and `check` has a note on it.
+- `declare` of a source that is no project names the projects that are here, around the current folder, below
+  `look-in` or on the list, and how to store into them. It is declared all the same.
+- An old citation of a file that has moved into a project holds when the arrival it came from was voided in
+  its old source, as long as the project has it whole; the note says why it was voided.
+- `..` in a folder is refused: `health:lab/../x` lost the name of the project and was stored where one stood.
+  Blanks around the names of a folder are taken out, so `"W-0001 "` is asked for like `W-0001`.
+- Of two files with one name and the same bytes the newest is kept, whatever their order, and the answer names
+  the time that was left out.
+- A file that came back far too small is marked by its own last version; before, a newer file of another name
+  was enough to pass it over. `put` and `add` say when what was stored is not the newest version.
+- `--taken file` with a time that is still to come says that the time of storing was written down.
+- Work trees of a repository made with `--separate-git-dir` in a folder called `.git`: the folder around it is no
+  longer taken for the main checkout, so nothing goes into the project around the work tree.
+- In a work tree whose main checkout cannot be found, a source or project that is named (`--under house:lab`,
+  `add house:lab FILE`) and is on the list takes files again. What is not named is still refused, and so is, in a
+  work tree of a bare repository, the project of that work tree itself.
+- An arrival whose record is only in the cloud and cannot be read here is said to be that; before, it was called
+  damaged after 24 hours. Its files are looked at all the same: what is lost or changed rings, and so does a record
+  that could not be read for 31 days.
+- Records are read eight at a time. Where they are only in the cloud, each took a second, one after the other.
+- `failed` is no name for a project: `declare` and `failed:W-1` are refused.
+
 ## 0.6.3 — 2026-12-28
 
 - **A project whose git repository is on another computer can be stored into.** Where `.git` is a file that names

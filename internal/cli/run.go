@@ -167,7 +167,7 @@ func (c *addCmd) missing() bool {
 }
 
 func (c *addCmd) Run(g *cli) error {
-	here, err := g.home.WhereAmI()
+	here, err := g.home.WhereAmI(c.Source, c.Folder)
 	if err != nil {
 		return err
 	}

@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -134,6 +135,8 @@ type Record struct {
 	Days    []time.Time `json:"-"` // put --taken file: the oldest and the newest time that was taken
 	NoGit   string      `json:"-"` // put: git is not to be used here, and why it was stored all the same
 	Twice   []string    `json:"-"` // put: names under which the same bytes were handed over more than once
+	Older   []string    `json:"-"` // put: names of which something newer was here already
+	Ahead   time.Time   `json:"-"` // put --taken file: a time of a file that is still to come
 	NoFrom  []string    `json:"-"` // files whose version before has a note from, and this one has none
 	Unread  string      `json:"-"` // put: where the first row without a readable id or time is, and what it lacks
 
@@ -146,6 +149,7 @@ type arrival struct {
 	raw   []byte            // record.json as it is on disk
 	sums  map[string]string // path under the arrival -> hash
 	void  bool
+	part  bool // sums is what the record says, because the list itself is only in the cloud
 	newer bool // a later keep stored it: nothing in its record is used
 }
 
@@ -208,8 +212,87 @@ func (s *Source) load() (all []*arrival, bad []problem, err error) {
 	}
 }
 
+// ReadRecord reads the record or the list of files of an arrival. When it is only in the cloud, it is fetched first.
+var ReadRecord = os.ReadFile
+
+// slots is how many of them are read at once: a cloud that is asked for one after the other takes a second for each.
+var slots = make(chan struct{}, 8)
+
+type texts struct {
+	record, sums     []byte
+	noRecord, noSums error
+}
+
+// readTexts gives them in the order of the entries.
+func (s *Source) readTexts(entries []fs.DirEntry) []texts {
+	out, done := make([]texts, len(entries)), sync.WaitGroup{}
+	for i, e := range entries {
+		if !e.IsDir() || !numberRule.MatchString(e.Name()) {
+			continue
+		}
+		slots <- struct{}{}
+		done.Go(func() {
+			defer func() { <-slots }()
+			dir := filepath.Join(s.arrivalsDir(), e.Name())
+			out[i].record, out[i].noRecord = ReadRecord(filepath.Join(dir, "record.json"))
+			out[i].sums, out[i].noSums = ReadRecord(filepath.Join(dir, "SHA256SUMS"))
+		})
+	}
+	done.Wait()
+	return out
+}
+
+// inCloud notes an arrival whose record or list of files is only in the cloud, where this program cannot read it. That is no
+// loss, but its files can be lost all the same: what can be known of them is looked at. It gives what is wrong at once, or "".
+func (s *Source) inCloud(a *arrival, t texts) (wrong string) {
+	n, list := a.Arrival, filepath.Join(a.dir, "SHA256SUMS")
+	if n == 0 {
+		n, _ = strconv.Atoi(filepath.Base(a.dir))
+		a.Record, a.raw = Record{Arrival: n}, nil
+	}
+	switch {
+	case t.noSums == nil:
+		a.sums = parseSums(t.sums)
+	case s.onlyCloud(list):
+		a.part, a.sums = true, map[string]string{}
+		set := a.Set
+		if a.Run != nil && a.Run.Script != nil {
+			set = append(set[:len(set):len(set)], Member{At: a.Run.Script.At, SHA256: a.Run.Script.SHA256})
+		}
+		for _, m := range set {
+			if rel, own := strings.CutPrefix(m.At, number(n)+"/"); own {
+				a.sums[rel] = m.SHA256
+			}
+		}
+		if i, err := os.Stat(list); err == nil && i.Size() > 0 && len(a.sums) == 0 && !a.holds() {
+			wrong = "its files are gone" // the list has something in it
+		}
+	default:
+		wrong = "its list of files was changed or is gone"
+	}
+	s.coming[n] = true
+	if s.halfHere(a, wrong != "") {
+		return ""
+	}
+	s.cloud[n] = true
+	s.clouded = append(s.clouded, a)
+	return wrong
+}
+
+// holds says that there is any file beside the record and the list.
+func (a *arrival) holds() (yes bool) {
+	_ = filepath.WalkDir(a.dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && !litter(d.Name()) && p != filepath.Join(a.dir, "record.json") && p != filepath.Join(a.dir, "SHA256SUMS") {
+			yes = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return yes
+}
+
 func (s *Source) loadOnce() (all []*arrival, bad []problem, err error) {
-	s.coming = map[int]bool{}
+	s.coming, s.cloud, s.clouded = map[int]bool{}, map[int]bool{}, nil
 	entries, err := os.ReadDir(s.arrivalsDir())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
@@ -217,7 +300,8 @@ func (s *Source) loadOnce() (all []*arrival, bad []problem, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, e := range entries {
+	texts := s.readTexts(entries)
+	for i, e := range entries {
 		if litter(e.Name()) {
 			continue
 		}
@@ -227,7 +311,13 @@ func (s *Source) loadOnce() (all []*arrival, bad []problem, err error) {
 			continue
 		}
 		a := &arrival{dir: filepath.Join(s.arrivalsDir(), e.Name()), void: s.voided(n)}
-		a.raw, err = os.ReadFile(filepath.Join(a.dir, "record.json"))
+		a.raw, err = texts[i].record, texts[i].noRecord
+		if err != nil && s.onlyCloud(filepath.Join(a.dir, "record.json")) {
+			if why := s.inCloud(a, texts[i]); why != "" {
+				bad = append(bad, problem{n, why})
+			}
+			continue
+		}
 		var head struct {
 			Put    time.Time `json:"put"`
 			Format int       `json:"format"`
@@ -236,7 +326,7 @@ func (s *Source) loadOnce() (all []*arrival, bad []problem, err error) {
 			_ = json.Unmarshal(a.raw, &head)
 		}
 		if head.Format > newestFormat {
-			b, _ := os.ReadFile(filepath.Join(a.dir, "SHA256SUMS")) // other arrivals may point at these bytes
+			b := texts[i].sums // other arrivals may point at these bytes
 			a.Record, a.raw, a.sums, a.newer = Record{Arrival: n, Put: head.Put}, nil, parseSums(b), true
 			all = append(all, a)
 			continue
@@ -267,7 +357,13 @@ func (s *Source) loadOnce() (all []*arrival, bad []problem, err error) {
 			all = append(all, a)
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(a.dir, "SHA256SUMS"))
+		b, err := texts[i].sums, texts[i].noSums
+		if err != nil && s.onlyCloud(filepath.Join(a.dir, "SHA256SUMS")) {
+			if why := s.inCloud(a, texts[i]); why != "" {
+				bad = append(bad, problem{n, why})
+			}
+			continue
+		}
 		a.sums = parseSums(b)
 		if wrong := err != nil || hash(b) != a.Sums; s.halfHere(a, wrong) {
 			s.coming[n] = true
@@ -415,7 +511,10 @@ func (s *Source) troubles(all []*arrival, bad []problem) (mine, others string) {
 	for _, n := range s.edited(all) {
 		say(n, "arrival %d: its record was changed")
 	}
-	if n := len(s.coming); n > 0 {
+	for _, n := range slices.Sorted(maps.Keys(s.cloud)) {
+		say(n, "arrival %d is only in the cloud, and this program cannot read it")
+	}
+	if n := len(s.coming) - len(s.cloud); n > 0 {
 		others = cmp.Or(others, fmt.Sprintf("not here whole yet: %d arrivals of another computer", n))
 	}
 	return mine, others

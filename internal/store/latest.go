@@ -72,7 +72,8 @@ func (s *Source) current(all []*arrival) map[string]kept {
 	now := map[string]kept{}
 	for a, m := range membersInOrder(all) {
 		// What a failed command printed stands in only where there is nothing better.
-		if had, ok := now[m.Path]; ok && s.sound(had.by) && !s.sound(a) {
+		// Under failed/ one that was handed over is no better than a later run.
+		if had, ok := now[m.Path]; ok && s.sound(had.by) && !s.sound(a) && !(strings.HasPrefix(m.Path, failedFolder+"/") && had.by.Notes[failedNote] != "") {
 			continue
 		}
 		if e := small[memberOf{a.Arrival, m.Path}]; e == nil || e.fine {
@@ -372,6 +373,11 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 		}
 	}
 	if o.Object != "" && !found {
+		if k, ok := s.current(all)[failedFolder+"/"+o.Object]; ok && s.Kind == Files {
+			if how := failure(k.by.Run, k.by.Notes); how != "" {
+				return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q: a command for it failed (%s). What it printed: keep latest %s '%s'", s.Name, o.Object, how, s.Name, strings.ReplaceAll(k.Path, "'", `'\''`))}
+			}
+		}
 		return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is%s", s.Name, o.Object, s.Name, s.alike(all, o.Object))}
 	}
 	return l, nil

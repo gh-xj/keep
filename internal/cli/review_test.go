@@ -54,7 +54,6 @@ func TestWhatMovedIsNotStoredInItsOldFolder(t *testing.T) { // INV-36
 		{"put", "work", w.p("in/house")},
 		{"put", "work", f, "--under", "failed/house/W-1"},
 		{"put", "work", f, "--under", "house"},
-		{"put", "work", f, "--under", "house/W-1/../notes"},
 		{"add", "--source", "work", ".", "--name", "house/W-1/r.txt", "--", "touch", w.p("ran")},
 		{"add", "--source", "work", "HOUSE", "--", "touch", w.p("ran")},
 	} {
@@ -67,6 +66,8 @@ func TestWhatMovedIsNotStoredInItsOldFolder(t *testing.T) { // INV-36
 		}
 	}
 	there(t, false, w.p("ran"))
+	_, e := w.keep(2, "put", "work", f, "--under", "house/W-1/../notes")
+	w.has(e, "Nothing was stored")
 	there(t, false, w.p("root/work/arrivals"))
 	w.keep(0, "put", "work", f, "--under", "house/W-1") // this one says whose it is, and goes there
 	out, _ := w.keep(0, "put", "work", f, "--under", "House/W-1", "--refs")

@@ -149,3 +149,85 @@ func TestAWorkTreeWithoutItsRepository(t *testing.T) { // INV-33
 	w.has(e, "cannot be read")
 	w.has(e, "Nothing was stored")
 }
+
+func TestARepositoryApartCalledGit(t *testing.T) { // INV-33
+	for _, how := range []string{"sha1 2", "sha1 4", "sha256 2", "sha256 4"} {
+		format, version, _ := strings.Cut(how, " ")
+		w := newWorld(t)
+		f := w.write("in/page.txt", "one\n")
+		w.write("house/x", "x\n")
+		w.Chdir(w.p("house"))
+		w.keep(0, "declare", "house", "--here", "--what", "x", "--who", "me")
+		repository := func(name string, more ...string) { // several paths, so that the whole way of writing them is read
+			t.Helper()
+			for _, p := range []string{"docs/a", "docs/abc", "docs/b/long-name", "src/x", "y"} {
+				w.write(name+"/"+p, "x\n")
+			}
+			w.git(w.dir, append(append([]string{"init", "-q", "-b", "main", "--object-format=" + format}, more...), w.p(name))...)
+			w.git(w.p(name), "config", "index.version", version)
+		}
+		os.MkdirAll(w.p("apart"), 0o700)
+		w.write("apart/other", "x\n")
+		repository("demo", "--separate-git-dir", w.p("apart/.git"))
+		w.git(w.p("demo"), "add", ".")
+		w.git(w.p("demo"), "commit", "-qm", "x")
+		w.git(w.p("demo"), "worktree", "add", "-qb", "W-1", w.p("house/wt"))
+		w.Chdir(w.p("house/wt"))
+		_, e := w.keep(4, "put", f, "--under", "research")
+		w.has(e, "does not say where the main checkout is")
+		there(t, false, w.p("house/.keep/arrivals"))
+
+		// where the folder around it is the checkout, it is found without the list
+		repository("trips")
+		w.Chdir(w.p("trips"))
+		w.keep(0, "declare", "trips", "--here", "--what", "x", "--who", "me")
+		w.git(w.p("trips"), "add", ".")
+		w.git(w.p("trips"), "commit", "-qm", "x")
+		w.git(w.p("trips"), "worktree", "add", "-qb", "W-2", w.p("wt"))
+		w.write("cfg/sources.yaml", "house: "+w.p("house/.keep")+"\n")
+		w.Chdir(w.p("wt"))
+		w.keep(0, "put", f, "--under", "trips:W-1")
+		there(t, true, w.p("trips/.keep/arrivals"))
+	}
+}
+
+func TestWhatIsNamedFromALostWorkTree(t *testing.T) { // INV-33
+	w := newWorld(t)
+	w.papers()
+	f := w.write("in/page.txt", "one\n")
+	w.write("house/x", "x\n")
+	w.Chdir(w.p("house"))
+	w.keep(0, "declare", "house", "--here", "--what", "x", "--who", "me")
+	w.checkout("trips")
+	w.git(w.p("trips"), "worktree", "add", "-qb", "W-1", w.p("house/with"))
+	w.git(w.p("trips"), "worktree", "add", "-qb", "W-2", w.p("house/without"))
+	os.RemoveAll(w.p("house/without/.keep"))
+	list, _ := os.ReadFile(w.p("cfg/sources.yaml"))
+	os.Rename(w.p("trips"), w.p("moved"))
+	for _, at := range []string{"house/with", "house/without"} {
+		kept := []string{}
+		for _, l := range strings.Split(string(list), "\n") {
+			if !strings.HasPrefix(l, "trips:") {
+				kept = append(kept, l)
+			}
+		}
+		w.write("cfg/sources.yaml", strings.Join(kept, "\n"))
+		w.Chdir(w.p(at))
+		for _, args := range [][]string{{"put", f, "--under", "house:lab"}, {"put", f, "--under", "house/lab"}, {"put", "house", f, "--under", "lab"},
+			{"add", "house:lab", f}, {"add", "house:W-3", "--", "echo", "x"}, {"put", "work", f}, {"add", "lab", f, "--source", "work"}} {
+			w.keep(0, args...)
+		}
+		for _, args := range [][]string{{"put", f, "--under", "lab"}, {"put", f, "--under", "W-1"}, {"put", f}, {"add", "lab", f}, {"add", ".", f},
+			{"put", f, "--under", "trips:W-1"}, {"add", "trips:lab", f}, {"put", "nothing", f}, {"add", "lab", "--", "echo", "x"}} {
+			_, e := w.keep(4, args...)
+			w.has(e, "Nothing was stored")
+		}
+	}
+	// another project on the list with the name of the one here
+	w.write("cfg/sources.yaml", strings.ReplaceAll(string(list), w.p("trips"), w.p("another")))
+	if err := os.CopyFS(w.p("another/.keep"), os.DirFS(w.p("moved/.keep"))); err != nil {
+		t.Fatal(err)
+	}
+	w.Chdir(w.p("house/with"))
+	w.keep(4, "put", f, "--under", "trips:W-1")
+}
