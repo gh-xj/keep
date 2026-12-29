@@ -101,7 +101,7 @@ is a problem, not an absence, and so is one on a disk that is not attached.
 
 **INV-15  Nothing private is printed.** Output holds source names, dates, counts
 and arrival numbers. File and object names often carry a person's name, so they
-are not printed, with two exceptions: a refused `put` names the file that caused
+are not printed, with three exceptions: `check` names a file of a project that is of a source with `stays` (INV-36), because somebody has to find it; a refused `put` names the file that caused
 it to whoever handed it over, and `latest`, `put` and `add` give the lines by which to cite what was asked for or just handed over.
 *Test:* marked strings in content and in file names, searched for in all output.
 
@@ -141,7 +141,8 @@ else is checked with it. What looks like a reference and cannot be read is a bad
 name without a hash is pointed out. Bytes are
 cited by the name they were just given, also when they were kept under another one before; every name stays good.
 What is only in a void arrival does not hold, and the answer names the arrival and the reason.
-*Test:* a newer version, a damaged file, another source name, an empty report; a file, a row and a file of a project,
+What is cited and doubtful is called that, and not older than what `latest` gives.
+*Test:* a newer version, a doubtful one, a damaged file, another source name, an empty report; a file, a row and a file of a project,
 each void, with another row of that object seen again since.
 
 **INV-21  Where it came from is written down at once.** Each arrival says who
@@ -150,9 +151,11 @@ new files say where they lay. No login is written down with it: a note or a comm
 *Test:* an address with a login in every place that can hold one.
 
 **INV-22  What is new since last time can be asked for.** `latest --since N` leaves
-out nothing that came in after arrival N, also what went back to an older version, in the list as in the content, and says which number to give next. In the `.keep` of
+out nothing that came in after arrival N, also what went back to an older version, in the list as in the content, and says which number to give next.
+What became void since, or was accepted by `explained`, counts as a change too, and the arrivals that became void are named: what was void or accepted then stands in the declaration
+that was written down with the arrivals up to N. In the `.keep` of
 a project, where several computers count, it is refused.
-*Test:* a new file, a new version, a new row, a file and a row that went back, and nothing new.
+*Test:* a new file, a new version, a new row, a file and a row that went back, one that became void, a marked one that was accepted, and nothing new.
 
 **INV-28  What is kept can be cited at any time.** Not only when it is put: for a
 file, a folder or a row, `latest --refs` gives the line that `put --refs` gives for
@@ -212,15 +215,16 @@ project is never stored: not in the current project, not one that only it has. N
 command runs, and the answer has a line to copy for each project, this one marked. The nearest `.keep`
 gives the source only when no number is said. `closed` refuses everything. `put` never makes a
 `.keep`, and no original lies in a linked git work tree: its main checkout has the `.keep`, or nothing
-is stored. A project before a colon beside another source is refused. After `was`, old commands and old citations go on working, and
-say when the project has another version. A name is made only for what has
+is stored. A project before a colon beside another source is refused; a folder of the named project whose name only looks like one is a folder. After `was`, old commands and old citations go on working, and
+say when the project has another version, or cannot be read. They lead to where the file is in the project, also when its folder kept its name there. One file that was moved by itself never
+speaks for its neighbours: where the records leave several places, nothing is stored and each is named. A name is made only for what has
 none: standard input and the output of a command. The same command in the same folder keeps the name it has there, and only
 the program, the script, files that are there and the host of an address go into it, since names go into git. A name that is no source and is most likely a file,
 or a command, is answered with the line to write, not with how to declare it. A citation where a source or a folder is wanted
 opens when it has its hash and `latest` is asked, and is answered with the command everywhere else. The name of a kept file is no new folder.
 *Test:* from inside a project, another, a closed one and none: a whole task, a number alone (also
 under `failed/`), no `--under`; a source named; a folder that moved, on a computer with and without the
-old source; linked work trees, a submodule, a bare repository; long addresses that differ at their end;
+old source; random moves against a model that knows where each file went; linked work trees, a submodule, a bare repository; long addresses that differ at their end;
 the same command twice, one switch more, and one stored under the name of an older keep; two whose short hash is the same; a word searched for, a long number and a plain argument, which are in no name and no `SHA256SUMS`; old files with `--taken file`.
 
 **INV-34  Two computers may store at once, and what one is missing blocks nothing.** In the `.keep` of
@@ -251,13 +255,16 @@ hand-over is stored. A source whose declaration cannot be read may be one of tho
 the hashes that can still be read, and nothing else is. Where hashes are missing too (its folder is gone, its disk is off, an arrival
 is damaged, nothing says of what kind it is), what comes in is stored, exit 3, and the answer names the source it was not compared with. `keep` is used on private machines, and
 whoever shares data answers for it at the moment of sharing, so a doubt is a warning and never a reason not to store.
+The doubt is not lost: the record has it, and `check` names those arrivals in one note for each source until that source, and not a new one of that name, can be read and has none of
+their files, by its hashes, or somebody has spoken of the arrival. If it has one, that is a problem, and after `void` or `explained` still a note. Rows are not compared then, and `check` says so.
 A project cannot have `stays`, so one that is away is not asked.
 Whole files are compared, the script of a command too, and for a rows source whole lines: not text that
 was changed, and not files under 64 bytes. What moved into a project is not stored in its old folder
 again.
 *Test:* the same bytes under another name, the path in the source's own folder in either case, another
 file, what a command printed, its script, rows of two arrivals in one file; a declaration that is broken or gone, a record that
-is damaged, arrivals and a folder that are gone, each with a file of that source and with another; each
+is damaged, arrivals and a folder that are gone, each with a file of that source and with another; the source back again, with and
+without the same bytes, with rows, without `stays`, off the list, and on another computer; the arrival void and explained; each
 way of writing the old folder.
 
 **INV-37  Not read is neither good nor lost.** A large file on a disk that is not attached or is another

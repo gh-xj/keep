@@ -35,6 +35,7 @@ type refJSON struct {
 	SHA256  string `json:"sha256"`
 	OK      bool   `json:"ok"`
 	Older   bool   `json:"older"`
+	Doubt   bool   `json:"doubtful,omitempty"` // it was read last, and latest passes over it
 	Failed  bool   `json:"failed_command"`     // what a command printed that failed
 	Moved   string `json:"found_in,omitempty"` // the source that has it, when it is not where the line says
 	Void    string `json:"void,omitempty"`     // why the arrival it is cited from is void
@@ -311,7 +312,7 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 					fmt.Fprintf(g.err, "%s:%d: note: %s\n", name, r.Line, m.How(r))
 				}
 			}
-			e, named, newer := f.Look(r)
+			e, named, age := f.Look(r)
 			x.OK = named
 			if e != nil && e.Failure() != "" {
 				x.Failed = true
@@ -322,7 +323,7 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 			if !named {
 				x.Problem, x.Void = f.Void(r)
 			}
-			if in := f.MovedOn(r); newer || in != "" {
+			if in := f.MovedOn(r); age == store.Older || in != "" {
 				x.Older = true
 				j.Older++
 				if !quiet {
@@ -330,6 +331,10 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 						in = ", in the project " + in
 					}
 					fmt.Fprintf(g.err, "%s:%d: note: a newer version of what is cited came in since%s\n", name, r.Line, in)
+				}
+			} else if age == store.Doubtful {
+				if x.Doubt = true; !quiet {
+					fmt.Fprintf(g.err, "%s:%d: note: what is cited is doubtful (marked, or from a command that failed), so latest gives the version before it: keep check %s\n", name, r.Line, r.Source)
 				}
 			}
 		}

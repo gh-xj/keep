@@ -74,10 +74,10 @@ func TestWhatMovedIsNotStoredInItsOldFolder(t *testing.T) { // INV-36
 	w.has(out, "keep:house/W-1/a.txt")
 	w.want(first(w.keep(0, "latest", "house")), "W-1/a.txt\n")
 	w.keep(0, "put", "work", f, "--under", "houses")
-	// a project that cannot be read may be the one that is meant, and holds up nothing else
+	// of a project whose rules have a mistake in them it can still be read that nothing moved there
 	w.Chdir(w.dir)
 	w.rule("other", "closd: typo")
-	w.keep(4, "put", "work", f, "--under", "Other/W-1")
+	w.keep(0, "put", "work", f, "--under", "Other/W-1")
 	w.keep(0, "put", "work", f, "--under", "mine")
 }
 

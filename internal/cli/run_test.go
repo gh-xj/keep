@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -146,9 +147,9 @@ func TestRunSmallerOrSilentIsNormal(t *testing.T) { // INV-30
 func TestRunTimeout(t *testing.T) { // INV-30: the whole group goes
 	w := newWorld(t)
 	w.set("none")
-	mark := w.p("late")
+	child := w.p("child")
 	start := time.Now()
-	_, errs := w.keep(exitMarked, "add", "--source", "bank", ".", "--name", "a", "--timeout", "300ms", "--", "sh", "-c", "echo begun; (sleep 2; touch "+mark+") & sleep 30")
+	_, errs := w.keep(exitMarked, "add", "--source", "bank", ".", "--name", "a", "--timeout", "300ms", "--", "sh", "-c", "echo begun; sleep 30 & echo $! > "+child+"; wait")
 	w.has(errs, "timeout")
 	if time.Since(start) > 10*time.Second {
 		t.Fatal("it waited")
@@ -156,9 +157,16 @@ func TestRunTimeout(t *testing.T) { // INV-30: the whole group goes
 	if r := w.record("bank", "000001"); !r.Run.TimedOut || r.Run.Signal != syscall.SIGKILL.String() {
 		t.Fatalf("%+v", r.Run)
 	}
-	time.Sleep(2500 * time.Millisecond)
-	if _, err := os.Stat(mark); err == nil {
-		t.Fatal("a child of the command went on")
+	b, _ := os.ReadFile(child)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for syscall.Kill(pid, 0) == nil { // it is gone when init has collected it
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("a child of the command went on")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

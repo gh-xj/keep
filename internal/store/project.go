@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -604,7 +605,7 @@ const tooCommon = 64 // bytes; as few as that are alike by chance
 
 // staysOut refuses what belongs to a source that must not go into any project: its files, and anything with the same bytes.
 // A source whose declaration cannot be read may be one of those, so it is compared as if it were; a project never is one. Where
-// there is nothing to compare with, that is no reason to lose what came in: it is stored, and Unasked says so.
+// there is nothing to compare with, that is no reason to lose what came in: it is stored, and Unasked says so, in its record too.
 func (h *Home) staysOut(r *Record, in []input) error {
 	var script *Script
 	if r.Run != nil {
@@ -618,14 +619,8 @@ func (h *Home) staysOut(r *Record, in []input) error {
 		return fmt.Errorf("%w. %s", err, nothingStored)
 	}
 	for _, n := range slices.Sorted(maps.Keys(folders)) {
-		if isProject(folders[n]) {
-			continue
-		}
-		s, broken := h.Open(n)
-		if broken != nil {
-			s = &Source{Name: n, Folder: folders[n], Loc: time.Local}
-			h.enter(s)
-		} else if s.Stays == "" {
+		s, broken := h.mayStay(n, folders[n])
+		if s == nil {
 			continue
 		}
 		no := func(what string) error {
@@ -643,15 +638,7 @@ func (h *Home) staysOut(r *Record, in []input) error {
 			return no(script.Origin)
 		}
 		all, unread := s.hashes(broken)
-		has := map[string]bool{}
-		for _, a := range all {
-			for _, sum := range a.sums {
-				has[sum] = true
-			}
-			for _, m := range a.Set {
-				has[m.SHA256] = true
-			}
-		}
+		has := sumsIn(all)
 		for _, m := range r.Set {
 			if m.Bytes >= tooCommon && has[m.SHA256] {
 				return no(m.Path)
@@ -668,16 +655,197 @@ func (h *Home) staysOut(r *Record, in []input) error {
 			unread = cmp.Or(unread, err)
 		}
 		if unread != nil {
-			r.Unasked = append(r.Unasked, Unasked{n, reason(unread)})
+			r.Unasked = append(r.Unasked, Unasked{n, reason(unread), mayBeRows(in)})
 		}
 	}
 	return nil
+}
+
+// mayStay opens a source whose files may have to stay in it, and gives nil for any other. With a declaration that cannot be
+// read, which is broken, nobody knows, so it is one.
+func (h *Home) mayStay(name, folder string) (s *Source, broken error) {
+	if isProject(folder) {
+		return nil, nil
+	}
+	if s, broken = h.Open(name); broken != nil {
+		s = &Source{Name: name, Folder: folder, Loc: time.Local}
+		h.enter(s)
+	} else if s.Stays == "" {
+		return nil, nil
+	}
+	return s, broken
+}
+
+func sumsIn(all []*arrival) map[string]bool {
+	has := map[string]bool{}
+	for _, a := range all {
+		for _, sum := range a.sums {
+			has[sum] = true
+		}
+		for _, m := range a.Set {
+			has[m.SHA256] = true
+		}
+	}
+	return has
+}
+
+// mayBeRows says that a line of these files is a JSON object, or that nobody can tell.
+func mayBeRows(in []input) (yes bool) {
+	for _, i := range in {
+		if err := eachLine(i.from, func(l []byte) { yes = yes || l[0] == '{' && json.Valid(l) }); err != nil || yes {
+			return true
+		}
+	}
+	return false
 }
 
 // Unasked is a source that may have the same bytes and must keep them to itself, and why nobody could look.
 type Unasked struct {
 	Source string `json:"source"`
 	Why    string `json:"why"`
+	Rows   bool   `json:"rows,omitempty"` // something handed over may be rows; whether that source has them, hashes cannot say later
+}
+
+// checkUnasked compares what was stored when a source could not be read, as soon as it can be: by the hashes that are there. What
+// is still not compared is one note for each source. What turns out to be of such a source is a problem, until void or
+// explained speaks of that arrival; then it is a note, for whoever shares the project.
+func (h *Home) checkUnasked(s *Source, r *Report, all []*arrival) {
+	type one struct {
+		*arrival
+		rows bool
+	}
+	by := map[string][]one{}
+	for _, a := range all {
+		for _, x := range a.Unasked {
+			by[x.Source] = append(by[x.Source], one{a, x.Rows})
+		}
+	}
+	if len(by) == 0 {
+		return
+	}
+	r.Early = true // the answer changes with another source, and nothing in this folder shows that
+	folders, unlisted := h.folders()
+	for _, n := range slices.Sorted(maps.Keys(by)) {
+		why, has, rows := "", map[string]bool{}, false
+		var its *Source
+		var broken error
+		var since time.Time
+		if folder := folders[n]; unlisted != nil {
+			why = reason(unlisted)
+		} else if folder == "" || isProject(folder) {
+			why = "it is not in the list of sources any more"
+		} else {
+			if its, broken = h.mayStay(n, folder); its != nil {
+				kept, unread := its.hashes(broken)
+				since = firstPut(kept)
+				if has, rows = sumsIn(kept), its.Kind == Rows; unread != nil {
+					why = reason(unread)
+				}
+			} else if open, err := h.Open(n); err != nil {
+				why = reason(err)
+			} else { // nothing of it has to stay, if it is the one that was meant
+				kept, _ := open.hashes(nil)
+				since = firstPut(kept)
+			}
+		}
+		open := map[string][]int{}
+		for _, a := range by[n] {
+			settled, still := a.void || s.explains(a.Arrival), why
+			if s.computer(a.Arrival) != s.own { // a source of that name may be another one here
+				still = "stored on another computer, which alone can compare them"
+			} else if found := a.among(has); len(found) > 0 && broken == nil {
+				s.belongsElsewhere(r, a.arrival, its, found)
+				continue
+			} else if len(found) > 0 {
+				still = "it has the same bytes, and nobody can say whether they may be here, because its declaration cannot be read: " + reason(broken)
+			} else if still == "" && (since.IsZero() || since.After(a.Put)) { // declared again, or another one: nothing was compared
+				still = "what is called " + n + " now has nothing from before these were stored, so it may be another source"
+			} else if still == "" && rows && a.rows {
+				still = "it can be read, but check does not compare rows: hand a copy of the files over again with --dry-run, which does"
+			}
+			if still != "" && !settled {
+				open[still] = append(open[still], a.Arrival)
+			}
+		}
+		var parts []string
+		first := 0
+		for _, still := range slices.Sorted(maps.Keys(open)) {
+			parts = append(parts, fmt.Sprintf("%s: arrivals %s", still, inRuns(open[still])))
+			first = cmp.Or(first, open[still][0])
+		}
+		if len(parts) > 0 {
+			r.note("stored without being compared with %s, which may hold what must stay out of a project (%s). check compares them as soon as it can. When you have made sure yourself, add a line for each under explained: in %s:  - {arrival: %d, why: ...}", n, strings.Join(parts, "; "), s.yaml(), first)
+		}
+	}
+}
+
+// firstPut gives the time when the first of these was stored, zero when nobody knows.
+func firstPut(all []*arrival) (first time.Time) {
+	for _, a := range all {
+		if !a.Put.IsZero() && (first.IsZero() || a.Put.Before(first)) {
+			first = a.Put
+		}
+	}
+	return first
+}
+
+// among gives the files of an arrival, the script of its command too, of which these are the hashes.
+func (a *arrival) among(has map[string]bool) (found []Member) {
+	set := a.Set
+	if a.Run != nil && a.Run.Script != nil && a.Run.Script.At != "" {
+		x := a.Run.Script
+		set = append(set[:len(set):len(set)], Member{Path: x.Path, At: x.At, SHA256: x.SHA256, Bytes: x.Bytes})
+	}
+	for _, m := range set {
+		if m.Bytes >= tooCommon && has[m.SHA256] {
+			found = append(found, m)
+		}
+	}
+	return found
+}
+
+// belongsElsewhere says that files of an arrival are of a source that keeps them to itself.
+func (s *Source) belongsElsewhere(r *Report, a *arrival, its *Source, found []Member) {
+	what := found[0].Path
+	if n := len(found) - 1; n > 0 {
+		what += fmt.Sprintf(" and %d more", n)
+	}
+	text := fmt.Sprintf("arrival %d has files of %s, which stays on this computer (stays in %s) and could not be read then: %s", a.Arrival, its.Name, its.yaml(), what)
+	at := s.kept(found[0].At)
+	if a.void {
+		if slices.ContainsFunc(found, func(m Member) bool { _, err := os.Lstat(s.kept(m.At)); return err == nil }) {
+			r.note("%s. It is void, and its files are still there: leave them out when you share the project, such as %s", text, at)
+		}
+		return
+	}
+	if i := slices.IndexFunc(s.Explained, func(e Explained) bool { return e.Arrival == a.Arrival }); i >= 0 {
+		r.note("%s. Explained: %s", text, s.Explained[i].Why)
+		return
+	}
+	p := r.add(Marked, "%s", text)
+	p.Arrival, p.Count = a.Arrival, len(found)
+	line := fmt.Sprintf("- {arrival: %d, why: ...}", a.Arrival)
+	r.Hints = append(r.Hints, fmt.Sprintf("if arrival %d may be in this project after all, add under explained: in %s:  %s   If not, add that line under void:, put any other files of it again, and cite this from %s. Void deletes nothing: leave %s out when you share the project", a.Arrival, s.yaml(), line, its.Name, at))
+}
+
+// inRuns writes arrival numbers in order, three or more that follow each other as the first and the last.
+func inRuns(all []int) string {
+	all = slices.Compact(slices.Sorted(slices.Values(all)))
+	var out []string
+	for i := 0; i < len(all); {
+		j := i
+		for j+1 < len(all) && all[j+1] == all[j]+1 {
+			j++
+		}
+		if j < i+2 {
+			j = i
+			out = append(out, number(all[i]))
+		} else {
+			out = append(out, number(all[i])+" to "+number(all[j]))
+		}
+		i = j + 1
+	}
+	return strings.Join(out, ", ")
 }
 
 // hashes gives every arrival of a source of which the hashes can still be read, and why that may not be all. Without a

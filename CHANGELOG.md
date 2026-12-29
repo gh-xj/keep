@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.12.0 — 2026-12-28
+
+- What was stored in a project without being compared with a source that may have to keep it (exit 3) is on record: `not_compared_with` in `record.json`.
+  `check` names those arrivals, one note for each source. When that source can be read again, it compares by the hashes: no match, and the note is gone, unless that source has nothing from before, as one that was declared again;
+  a match is a problem, exit 1, with the file, the source and what to do. Before, only the answer to that one `put` said it. Arrivals stored by 0.11.0 do not have it.
+- `check --refs-in` said "a newer version of what is cited came in since" of a citation of the newest version, when that one is marked and `latest`
+  gives the version before it. It says now that what is cited is doubtful; with `--json` `doubtful` is true and `older` false.
+- After a move the old name leads to the path that the file has in the project, also when its top folder kept its name there
+  (`was: [work/house, work/lab]`, and `lab/W-1/a.txt` in the project), and when only the records say what moved (`was` of a member). Before, `latest`
+  by the old name gave an old version without a word, and `put` by it stored beside the folder that was meant.
+  Files that only the project has are counted once when two folders moved into it.
+- When files of one old folder went to several places, or two projects have the same `was`, the records of that very folder say where `put` and `add` by the
+  old name go. When they do not, nothing is stored (exit 2), and there is a line to copy for each place; `latest` says "may be". Before, two projects
+  with the same `was` gave it to the first by alphabet.
+- `put` by the old name of a folder is refused when that very file has another name in the project now, with the command for a new version of it.
+- `put house --under trips/W-7` asks when `trips` is a project that is not on the list. Before, it was stored into `house`.
+- When a project cannot be read, `latest`, `diff` and `check --refs-in` by any old name with a folder say so, not only when that folder has the name of the project.
+  When only its `config.yaml` is lost or has a mistake in it, they still know what moved there.
+- `put` and `add` into a folder of a source, while a project that it may have moved into cannot be read, store it there, exit 3, and say so, with `--json` in `may_have_moved`.
+  Before, a folder like a task was refused, and any other was stored without a word.
+- `put house --under lab/W-1` and `add lab/W-1 --source house` store into the folder `lab/W-1` of the project `house` when no project is called `lab`; so does `lab:W-1` when
+  `house` has a folder `lab`. Before, they were refused. What is still refused comes with the way to write that folder.
+- `latest --since` gives what is current again because a later arrival became void, and what is current since a marked arrival was accepted, and names the
+  arrivals that became void. Before, it said nothing of either.
+- `latest PROJECT W-0204/` notes that there is a folder `w0204/` too. When neither is there but a folder above it is in another spelling, that one is named.
+- `put` and `add` into a project that is not on the list say where it is and how to put it there, as `latest` does.
+- When the `config.yaml` of a project is lost, `check` and `declare --here` give the command that brings it back from the project's own
+  records also when arrivals moved in from another source are newer than these. Before, they said that the records had only the text of the other source.
+- Where git and a record both have the text of a lost declaration, the newer comes first, and the other is named as what to use only
+  if that does not work. Before, git always came first, and following both lines in order could end with the older text.
+- The skill is for the beginning of research and for the end of a report too, also when nothing is cited yet, and says so in its description.
+
 ## 0.11.0 — 2026-12-28
 
 - One source that cannot be read no longer stops every `put` and `add` into every project. What is kept in it is still refused, by the

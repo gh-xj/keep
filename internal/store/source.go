@@ -219,6 +219,8 @@ type Home struct {
 
 	Program string // name and version, written into each arrival
 	Adds    bool   // add asks: what is said back is in its words, and a new folder is said for every source
+	Unsure  string // after storing: what may belong into a project instead that cannot be read now, or ""
+	moving  string // the old name of the folder that something goes into, SOURCE/FOLDER, when that has moved into a project
 	byPlace *Here  // the project was found only by where one stands
 }
 

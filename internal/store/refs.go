@@ -255,7 +255,7 @@ type Finder struct {
 	loaded map[string]*shelf
 	moved  map[string]Moved // references that hold, but elsewhere than they say
 	known  map[string]bool
-	was    []wentInto // see wases
+	moves  []*claim // see claims
 }
 
 type shelf struct {
@@ -408,28 +408,41 @@ func (f *Finder) shelf(name string) (*shelf, error) {
 }
 
 // Look says more about a reference to a file whose bytes are there: false when the source it names
-// has them under that name only in a void arrival; newer when that name has other bytes by now.
-func (f *Finder) Look(r Ref) (e *Entry, named, newer bool) {
+// has them under that name only in a void arrival.
+func (f *Finder) Look(r Ref) (e *Entry, named bool, age Age) {
 	x, went := f.went(r)
 	if went && f.moved[r.key()].Went {
 		return f.Look(x) // what is known of it is known there
 	}
-	e, named, newer = f.look(r)
+	e, named, age = f.look(r)
 	if went { // it moved on while the old source still has it
-		_, _, after := f.look(x)
-		newer = newer || after
+		if _, _, there := f.look(x); there == Older || age == Doubtful {
+			age = there
+		}
 	}
-	return e, named, newer
+	return e, named, age
 }
 
+// Age says how what is cited stands to what latest gives under that name.
+type Age int
+
+const (
+	Newest   Age = iota
+	Older        // it has other bytes by now
+	Doubtful     // it was read last, but is marked or was printed by a command that failed, so latest gives what was read before
+)
+
 // look is Look in the source that the reference names.
-func (f *Finder) look(r Ref) (e *Entry, named, newer bool) {
+func (f *Finder) look(r Ref) (e *Entry, named bool, age Age) {
 	s, err := f.shelf(r.Source)
 	if err != nil || f.moved[r.key()] != (Moved{}) {
-		return nil, true, false
+		return nil, true, Newest
 	}
 	if s.source.Kind == Rows {
-		return nil, s.counts(r), s.outdated(r)
+		if s.outdated(r) {
+			age = Older
+		}
+		return nil, s.counts(r), age
 	}
 	for _, m := range s.sets[r.Sum[:16]] { // the line has no line break in it, and no blank at the end
 		if !m.void && cleanName(m.Path) == cleanName(r.Name) && strings.HasPrefix(m.SHA256, r.Sum) {
@@ -448,12 +461,12 @@ func (f *Finder) look(r Ref) (e *Entry, named, newer bool) {
 		}
 		if mine != nil {
 			e := s.source.scriptEntry(*mine)
-			return &e, true, !strings.HasPrefix(newestScripts(s.all)[r.Name].SHA256, r.Sum)
+			if !strings.HasPrefix(newestScripts(s.all)[r.Name].SHA256, r.Sum) {
+				age = Older
+			}
+			return &e, true, age
 		}
-		return nil, false, false
-	}
-	if s.now == nil {
-		s.now = s.source.current(s.all)
+		return nil, false, Newest
 	}
 	x := s.source.entry(a, r.Name, r.Sum)
 	if s.failed == nil {
@@ -466,7 +479,12 @@ func (f *Finder) look(r Ref) (e *Entry, named, newer bool) {
 			}
 		}
 	}
-	return &x, true, !strings.HasPrefix(s.now[r.Name].SHA256, r.Sum)
+	if !strings.HasPrefix(s.current()[r.Name].SHA256, r.Sum) {
+		if age = Doubtful; s.since(r.Name, r.Sum) {
+			age = Older
+		}
+	}
+	return &x, true, age
 }
 
 // Meant settles what a reference in a text stands for: the longest name that something has. It gives
@@ -691,11 +709,9 @@ func (f *Finder) went(r Ref) (Ref, bool) {
 				return Ref{Source: n, Name: m.Path, Sum: r.Sum}, true
 			}
 		}
-		for _, w := range s.source.Was {
-			if rest, ok := strings.CutPrefix(r.Source+"/"+r.Name, w+"/"); ok {
-				if x := (Ref{Source: n, Name: rest, Sum: r.Sum}); s.has(x) {
-					return x, true
-				}
+		for _, w := range f.anywhere(r.Source + "/" + r.Name) {
+			if x := (Ref{Source: n, Name: w.name, Sum: r.Sum}); w.project == n && s.has(x) { // these very bytes are there
+				return x, true
 			}
 		}
 	}

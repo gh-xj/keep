@@ -130,7 +130,7 @@ func (h *Home) written(name, folder string) (out []string) {
 	if s.project {
 		lines = "void, was, large, closed"
 	}
-	base := filepath.Base(file)
+	base, committed := filepath.Base(file), ""
 	since := "; lines written into it after that (" + lines + ") are not in it, and nothing will miss them, so add them again at once: "
 	if real := filepath.Join(resolved(folder), base); workTree(folder) != "" {
 		top := workTree(folder)
@@ -138,22 +138,33 @@ func (h *Home) written(name, folder string) (out []string) {
 		has, err2 := gitSays(top, "--literal-pathspecs", "ls-tree", "--name-only", "HEAD", "--", real)
 		if err == nil && err2 == nil && len(has) > 0 {
 			git, at := typed(top, real)
-			out = append(out, fmt.Sprintf("to have %s as it was committed on %s%s%s checkout HEAD --%s", base, strings.TrimSpace(string(day)), since, git, at))
+			committed = strings.TrimSpace(string(day))
+			out = append(out, fmt.Sprintf("to have %s as it was committed on %s%s%s checkout HEAD --%s", base, committed, since, git, at))
 		}
 	}
-	all, bad, _ := s.load() // what cannot be read has no text to give
-	for _, a := range slices.Backward(all) {
-		if a.Declaration != "" && s.project && s.computer(a.Arrival) == movedIn { // of the source it was moved in from
-			return append(out, fmt.Sprintf("take %s from git or a copy; what the records have is the text of another source, which was moved in, with its name, lengths of time and arrival numbers", base))
-		}
+	all, bad, _ := s.load()                                                                 // what cannot be read has no text to give
+	moved := func(a *arrival) bool { return s.project && s.computer(a.Arrival) == movedIn } // it has the text of the source it came from
+	own := slices.DeleteFunc(slices.Clone(all), moved)
+	for _, a := range slices.Backward(own) {
 		if a.Declaration != "" {
-			last := all[len(all)-1] // had the text changed until then, a later one would have it
+			last := own[len(own)-1] // had the text changed until then, a later one would have it
 			if lost, _ := s.missing(all); len(lost)+len(bad) > 0 {
 				last = a
 			}
-			return append(out, fmt.Sprintf("to have %s as it was when arrival %d was stored, on %s%sjq -j .declaration %s > %s", base, last.Arrival, last.Put.In(time.Local).Format("2006-01-02 15:04"), since,
+			day := last.Put.In(time.Local).Format("2006-01-02 15:04")
+			out = append(out, fmt.Sprintf("to have %s as it was when arrival %d was stored, on %s%sjq -j .declaration %s > %s", base, last.Arrival, day, since,
 				ShellWord(filepath.Join(a.dir, "record.json")), ShellWord(file)))
+			if len(out) == 2 { // the newer first: whoever ran both would have the older text
+				if day > committed {
+					slices.Reverse(out)
+				}
+				out[1] = "or, only if that does not work, " + out[1]
+			}
+			return out
 		}
+	}
+	if slices.ContainsFunc(all, func(a *arrival) bool { return moved(a) && a.Declaration != "" }) {
+		return append(out, fmt.Sprintf("take %s from git or a copy; what the records have is the text of another source, which was moved in, with its name, lengths of time and arrival numbers", base))
 	}
 	if len(out) == 0 {
 		has := "name, what, who, kind, every and zone, and for rows id, time and quiet"

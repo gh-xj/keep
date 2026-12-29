@@ -317,9 +317,7 @@ func (c *addCmd) command(g *cli, here *store.Here, place store.Goes, notes []str
 	defer g.unsaid(r)
 	if c.JSON {
 		out := map[string]any{"source": r.Source, "arrival": r.Arrival, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "run": r.Run, "output": map[string]any{"lines": r.Said.Lines, "bytes": r.Said.Bytes}}
-		if len(r.Unasked) > 0 {
-			out["not_compared_with"] = r.Unasked
-		}
+		g.doubts(out, r)
 		return errors.Join(err, g.jsonThen(out, "to_commit", r.ToCommit, "no_task", noTask))
 	}
 	if !r.Run.Failed() { // that would read as if all were well

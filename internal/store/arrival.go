@@ -110,9 +110,10 @@ type Record struct {
 	Program     string            `json:"program,omitempty"`
 	Machine     string            `json:"machine,omitempty"`
 	Notes       map[string]string `json:"notes,omitempty"`
-	Declaration string            `json:"declaration,omitempty"` // source.yaml as it was, when it was not the one before
-	After       []int             `json:"after,omitempty"`       // a project: the newest arrival of each other computer that was here whole
-	TakenFrom   string            `json:"taken_from,omitempty"`  // file: nobody said when it was read, each file goes by its own time
+	Declaration string            `json:"declaration,omitempty"`       // source.yaml as it was, when it was not the one before
+	After       []int             `json:"after,omitempty"`             // a project: the newest arrival of each other computer that was here whole
+	TakenFrom   string            `json:"taken_from,omitempty"`        // file: nobody said when it was read, each file goes by its own time
+	Unasked     []Unasked         `json:"not_compared_with,omitempty"` // a project: sources whose files may have to stay out of it, and that could not be read
 
 	Said    *Said    `json:"-"` // keep run
 	script  *input   // keep run: the file with the commands
@@ -141,8 +142,6 @@ type Record struct {
 	Ahead   time.Time   `json:"-"` // put --taken file: a time of a file that is still to come
 	NoFrom  []string    `json:"-"` // files whose version before has a note from, and this one has none
 	Unread  string      `json:"-"` // put: where the first row without a readable id or time is, and what it lacks
-
-	Unasked []Unasked `json:"-"` // put into a project: sources whose files may have to stay here, and that could not be compared
 
 	ToCommit string `json:"-"` // put into a project: the line that adds to git what is new there
 }

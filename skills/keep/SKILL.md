@@ -1,13 +1,17 @@
 ---
 name: keep
-description: Use when a conclusion rests on something from outside (a web page, a statement, a mail, a chat, a call, a scan, a query result) and must still be checkable later; before fetching something again; when a report cites `keep:` lines; or when earlier material has to be found back. `keep` stores originals unchanged, recognises what it has, says what is missing, and gives a line to cite them by.
+description: Use when you start to research or look up anything outside (a web page, a statement, a mail, a chat, a call, a scan, a query result), to see what is there already and to store what you read; and before you call a report finished that rests on it, also if it cites nothing yet; or to open a `keep:` line. `keep` stores originals unchanged, finds them back, says what is missing, and gives a line to cite them by.
 ---
 
 # keep: the original behind a conclusion
 
-`keep` holds what a conclusion rests on, and gives a line that opens it.
+Needs `keep --version` 0.12.0 or later.
 
-Needs `keep --version` 0.11.0 or later. `keep ls` shows the sources.
+## Before you research or fetch
+
+    keep latest notes visa/fees/ # what this piece of research has already; "holds nothing" is normal at first
+
+`keep ls` lists the sources and up to when each goes. No source fits? Declare one, as below.
 
 ## Store it when you have it: `add`
 
@@ -32,12 +36,6 @@ the originals, and `git clean -fdx` deletes them.
 Not in git yet: `git status --short -uall .keep`, in the project.
 
 A source that is no project is named with `--source`: `keep add visa/fees --source notes page.html`.
-
-## Before you fetch
-
-    keep latest notes visa/fees/ # what this piece of research has already; "holds nothing" is normal at first
-
-`keep ls` lists the sources and up to when each goes. No source fits? Declare one, as below.
 
 ## When a folder has moved into a project
 
@@ -125,7 +123,7 @@ A picture or a PDF needs `> FILE` (not `2>&1`) or `--to`. To search a whole sour
     keep check --refs-in report.md              # does every citation in it hold?
     keep check --refs-in reports/               # all in a folder; not in hidden folders, which it names; or reports/*.md
 
-Exit 0: every line that has a hash holds; a name without one is only pointed out ("without a hash, on line 4"), so read the notes too. Exit 1 with "no citation in it" means there was nothing to check. It says so when a newer version came in since, or when what is
+Exit 0: every line that has a hash holds; a name without one is only pointed out, so read the notes too. Exit 1 with "no citation in it": what the text has from outside is a gap: store and cite it. It says so when a newer version came in since, or when what is
 cited was printed by a command that failed; neither fails the check. It cannot tell whether the original supports what you wrote; read that yourself.
 
 ## When an original turns out wrong, or new
@@ -145,7 +143,7 @@ in other words, or a number worked out from it, is not found: run the `grep` it 
 ## Exit codes
 
 0 fine; 1 refused and nothing stored, or a problem found, or `diff` found a difference; 2 not
-understood; 3 stored, but look at it: marked, the command of `add` failed, or "not compared with" a source that cannot be read: tell its owner; 4 could not be
+understood; 3 stored, but look at it: marked, the command of `add` failed, "not compared with" a source that cannot be read (tell its owner), or its folder may have moved to a project that cannot be read; 4 could not be
 done or looked up at all: no such source, file or folder, only one version, seen once, for `diff`, or a
 disk that is not attached.
 

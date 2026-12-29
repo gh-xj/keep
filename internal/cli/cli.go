@@ -21,7 +21,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.11.0"
+var version = "0.12.0"
 
 const (
 	exitOK = iota
@@ -332,9 +332,7 @@ func (c *putCmd) store(g *cli, here *store.Here, place store.Goes, saw, list []b
 	}
 	if c.JSON {
 		out := map[string]any{"source": r.Source, "arrival": arrival, "dry_run": c.DryRun, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs}
-		if len(r.Unasked) > 0 {
-			out["not_compared_with"] = r.Unasked
-		}
+		g.doubts(out, r)
 		if r.Covers != "" {
 			out["covers"], out["counts_up_to"] = r.Covers, r.Filled // null: check does not count it
 		}
@@ -953,6 +951,14 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 
 // unasked says in one line with which sources nobody could compare what went into a project, though it may be theirs and have to stay here.
 func (g *cli) unasked(r *store.Record, dry bool) {
+	if text := g.home.Unsure; text != "" {
+		stored := "stored here"
+		if dry {
+			stored = "it would be stored here"
+		}
+		fmt.Fprintf(g.err, "%s: %s, but %s: keep check\n", r.Source, stored, text)
+		g.code = exitMarked
+	}
 	if len(r.Unasked) == 0 {
 		return
 	}
@@ -968,6 +974,16 @@ func (g *cli) unasked(r *store.Record, dry bool) {
 	}
 	fmt.Fprintf(g.err, "%s: %s, but not compared with %s, which cannot be read whole and may hold what must stay here: %s\n", r.Source, stored, strings.Join(names, ", "), look)
 	g.code = exitMarked
+}
+
+// doubts gives a program the reasons that unasked prints.
+func (g *cli) doubts(out map[string]any, r *store.Record) {
+	if len(r.Unasked) > 0 {
+		out["not_compared_with"] = r.Unasked
+	}
+	if g.home.Unsure != "" {
+		out["may_have_moved"] = g.home.Unsure
+	}
 }
 
 func (g *cli) unsaid(r *store.Record) {

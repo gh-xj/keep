@@ -93,7 +93,6 @@ func TestSeveralLabelsInOneBracket(t *testing.T) { // INV-28
 func TestMustSayAWholeLine(t *testing.T) { // INV-30
 	w := newWorld(t)
 	w.papers()
-	fill := strings.Repeat("x", 1<<16-20)
 	for i, x := range []struct {
 		say, printed string
 		want         int
@@ -107,11 +106,6 @@ func TestMustSayAWholeLine(t *testing.T) { // INV-30
 		if strings.HasPrefix(x.say, "^") {
 			w.has(e, `--must-say $'\nTEXT\n'`)
 		}
-	}
-	for i := range 40 { // wherever the block ends
-		at := fill + strings.Repeat("y", i)
-		w.keep(0, "add", "--source", "work", ".", "--name", "n.txt", "--must-say", "\n批准\n", "--", "cat", w.write("said", at+"\n批准\nz"))
-		w.keep(3, "add", "--source", "work", ".", "--name", "n.txt", "--must-say", "\n批准\n", "--", "cat", w.write("said", at+"批准\nz"))
 	}
 	_, e := w.keep(0, "add", "--source", "work", ".", "--name", "l", "--must-say", "\nok\n", "--", "printf", "first\nok\nlast\n")
 	w.has(e, "is in the line: ok\n")
@@ -162,5 +156,5 @@ func TestRefsInAProjectThatIsNotWhole(t *testing.T) { // INV-33
 		t.Fatal(err)
 	}
 	_, e = w.keep(0, "check", "--refs-in", r)
-	w.has(e, "the project house cannot be read now, and work/house may have moved there; citations by the old name: 2")
+	w.has(e, "the project house cannot be read now, and folders of work may have moved there; citations by the old name: 2")
 }

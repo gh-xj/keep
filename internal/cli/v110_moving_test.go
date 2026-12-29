@@ -14,7 +14,9 @@ import (
 // one below zero the files come and are left out of set.
 func (w *world) moveIn(rules string, arrivals ...int) {
 	w.Helper()
-	w.project("trips", rules, "main", "a")
+	if _, err := os.Stat(w.p("trips/.keep")); err != nil {
+		w.project("trips", rules, "main", "a")
+	}
 	keep, previous := w.p("trips/.keep"), ""
 	for i, old := range arrivals {
 		n, whole := 1000000001+i, old > 0

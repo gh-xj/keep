@@ -155,8 +155,8 @@ func TestWhatCannotBeReadIsNoPermission(t *testing.T) { // INV-36
 	w.write("root/work/source.yaml", strings.Replace(string(b), "stay: typo\n", "", 1))
 	w.keep(0, "put", f, "--under", "trips:W-1")
 	w.rule("house", "closd: typo") // old commands may be meant for it
-	_, e = w.keep(4, "put", "work", f, "--under", "house/W-1")
-	w.has(e, "the project house cannot be read")
+	_, e = w.keep(3, "put", "work", f, "--under", "house/W-1")
+	w.has(e, "work: stored here, but the project house, where work/house has moved, could not be read whole")
 	w.keep(4, "put", f, "--under", "house:W-1")
 }
 
@@ -354,7 +354,11 @@ func TestTheNameOfAProjectAsPeopleWriteIt(t *testing.T) { // INV-33
 	for _, at := range []string{"trips/a", "health", "in"} {
 		w.Chdir(w.p(at))
 		for under, want := range map[string]string{"Health:W-0009": "W-0009", "Health:lab": "lab", "HEALTH:lab": "lab", "health: lab": "lab", "Health : lab/x ": "lab/x", "health: W-0009": "W-0009", "Health/W-0009": "W-0009", "Health/lab": "lab"} {
-			for _, args := range [][]string{{"put", f, "--under", under, "--refs"}, {"add", under, f}, {"add", under, "--name", "page.txt", "--", "cat", f}} {
+			ways := [][]string{{"put", f, "--under", under, "--refs"}, {"add", under, f}, {"add", under, "--name", "page.txt", "--", "cat", f}}
+			if at != "in" { // the three ways ask the same question: all of them outside of any project
+				ways = ways[:1]
+			}
+			for _, args := range ways {
 				out, _ := w.keep(0, args...)
 				w.has(out, "keep:health/"+want+"/page.txt sha256:")
 			}

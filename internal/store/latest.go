@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // shrink is one event: a file that came back small, and stayed so for as long as it was handed over
@@ -216,6 +218,11 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 	if o.Since < 0 || o.Since > l.Newest {
 		return l, ErrUsage{fmt.Sprintf("--since %d: the newest arrival is %d", o.Since, l.Newest)}
 	}
+	before, known := s.asOf(all, o.Since) // what whoever asks had then; and what of that still counts:
+	counts := slices.DeleteFunc(slices.Clone(all), func(a *arrival) bool { return a.Arrival > o.Since })
+	if gone := voidSince(all, known); len(gone) > 0 {
+		l.Warning = joined(l.Warning, fmt.Sprintf("arrivals that became void after arrival %d came in: %s; what you got from them does not count any more", o.Since, strings.Join(gone, ", ")))
+	}
 	put := func(name string, from io.Reader) error {
 		if to == "" {
 			_, err := io.Copy(w, from)
@@ -252,9 +259,9 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 	list := (object == "" || o.Cite && s.Kind == Files) && to == ""
 	if s.Kind == Files {
 		now, failed := s.current(all), s.onlyFailed(all)
-		then := map[string]kept{} // what was current when that arrival was the newest: an older version may be so again
+		then, left := map[string]kept{}, map[string]kept{} // what was current when that arrival was the newest: an older version may be so again
 		if o.Since > 0 {
-			then = s.current(slices.DeleteFunc(slices.Clone(all), func(a *arrival) bool { return a.Arrival > o.Since }))
+			then, left = before.current(known), s.current(counts)
 		}
 		at := map[string]*arrival{}
 		newest := map[string]Member{}
@@ -295,7 +302,7 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			if note := moved.movedNote(s.Name, path, m); note != "" && !script { // also when nothing came in here since
 				notes = append(notes, note)
 			}
-			if script && came.Arrival <= o.Since || !script && o.Since > 0 && then[path].SHA256 == m.SHA256 {
+			if script && came.Arrival <= o.Since || !script && o.Since > 0 && then[path].SHA256 == m.SHA256 && left[path].SHA256 == m.SHA256 {
 				continue
 			}
 			if !script {
@@ -343,6 +350,11 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				l.Warning += fmt.Sprintf("; the same for %d more", n-1)
 			}
 		}
+		if found && folder != "" {
+			if like := spelt(now, folder); len(like) > 0 {
+				l.Warning = joined(l.Warning, "not in this: what differs from it only in spelling: "+strings.Join(like, ", "))
+			}
+		}
 		l.Warning = joined(l.Warning, moved.beside(s.Name, o.Object, now))
 	} else {
 		since, cite := o.Since, o.Cite
@@ -370,7 +382,9 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				continue
 			}
 			found = true
-			if touched <= since {
+			if touched <= since && !slices.ContainsFunc(known, func(a *arrival) bool {
+				return a.void != s.voided(a.Arrival) && (a.sums[rowsPath(o)] != "" || a.sums[seenPath(o)] != "")
+			}) {
 				continue
 			}
 			var past []reading
@@ -383,15 +397,17 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				rows, left = currentRows(past)
 			}
 			if since > 0 {
-				then, err := s.allOf(slices.DeleteFunc(slices.Clone(all), func(a *arrival) bool { return a.Arrival > since }), o)
-				if err != nil {
-					return l, err
+				before := map[string]int{} // what was current then, by both: an older version may be so again
+				for _, then := range [][]*arrival{known, counts} {
+					past, err := s.allOf(then, o)
+					if err != nil {
+						return l, err
+					}
+					for was, _ := currentRows(past); len(was) > 0; was = was[1:] {
+						before[string(was[0].line)]++
+					}
 				}
-				before := map[string]bool{} // what was current then: an older version may be so again
-				for was, _ := currentRows(then); len(was) > 0; was = was[1:] {
-					before[string(was[0].line)] = true
-				}
-				rows = slices.DeleteFunc(rows, func(r row) bool { return before[string(r.line)] })
+				rows = slices.DeleteFunc(rows, func(r row) bool { return before[string(r.line)] == 2 })
 				if len(rows) == 0 && (list || to != "") && (e.Arrival <= since || left == 0) { // looked at again, and nothing is new
 					continue
 				}
@@ -452,6 +468,40 @@ func after(note string) string {
 		return ""
 	}
 	return ". " + note
+}
+
+// asOf gives the arrivals up to one, and the declaration, as they were before the next: what was void then, and explained, stands
+// in the declaration that was written down with them. Without such a text it is taken to be as now.
+func (s *Source) asOf(all []*arrival, n int) (*Source, []*arrival) {
+	was, then := *s, []*arrival{}
+	for _, a := range all {
+		if a.Arrival <= n {
+			c := *a
+			then = append(then, &c)
+		}
+	}
+	var d Source
+	if text := lastDeclaration(then); text != "" && yaml.Unmarshal([]byte(text), &d) == nil {
+		was.Void, was.Explained = d.Void, d.Explained
+		for _, a := range then {
+			a.void = was.voided(a.Arrival)
+		}
+	}
+	return &was, then
+}
+
+// voidSince gives those that are void now and were not then.
+func voidSince(all, then []*arrival) (out []string) {
+	now := map[int]bool{}
+	for _, a := range all {
+		now[a.Arrival] = a.void
+	}
+	for _, a := range then {
+		if now[a.Arrival] && !a.void {
+			out = append(out, fmt.Sprint(a.Arrival))
+		}
+	}
+	return out
 }
 
 func joined(a, b string) string { return strings.TrimSuffix(strings.TrimPrefix(a+"; "+b, "; "), "; ") }
@@ -543,6 +593,22 @@ func currentRows(past []reading) (out []row, left int) {
 	return out, len(broken)
 }
 
+// spelt gives the folders that differ from this one, or from one above it, only in spelling. Somebody may have meant both.
+func spelt(now map[string]kept, folder string) (out []string) {
+	in, asked := map[string]int{}, strings.Split(strings.TrimSuffix(folder, "/"), "/")
+	for p := range now {
+		if parts := strings.Split(p, "/"); len(parts) > len(asked) {
+			if f := strings.Join(parts[:len(asked)], "/") + "/"; f != folder && fold(f) == fold(folder) {
+				in[f]++
+			}
+		}
+	}
+	for _, f := range slices.Sorted(maps.Keys(in)) {
+		out = append(out, fmt.Sprintf("%s (%d files)", f, in[f]))
+	}
+	return out
+}
+
 // alike names what has the same last name in another folder, or differs only in spelling: ledger/W-0090/ was asked for, and
 // there is finance/W-0090/, or ledger/w0090/. It knows nothing about what a name means.
 func (s *Source) alike(all []*arrival, asked string) string {
@@ -576,6 +642,12 @@ func (s *Source) alike(all []*arrival, asked string) string {
 			p += fmt.Sprintf(" (%d files)", in[p])
 		}
 		out = append(out, p)
+	}
+	if s.Kind == Files { // or the folder that it would be in
+		now := s.current(all)
+		for i := strings.LastIndexByte(strings.TrimSuffix(asked, "/"), '/'); len(out) == 0 && i > 0; i = strings.LastIndexByte(asked[:i], '/') {
+			out = spelt(now, asked[:i+1])
+		}
 	}
 	if len(out) == 0 {
 		return ""

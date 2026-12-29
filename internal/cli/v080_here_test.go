@@ -76,7 +76,10 @@ func TestTheOldNameAfterAMove(t *testing.T) { // INV-33
 		t.Fatal(err)
 	}
 	w.Chdir(w.dir)
-	quiet()
+	out, e := w.keep(0, "latest", "work", "lab/W-1/page.txt")
+	w.want(out, "one\n")
+	w.has(e, "the project house cannot be read now, and work/lab may have moved there")
+	w.keep(0, "check", "--refs-in", r)
 	if err := os.Rename(w.p("elsewhere"), w.p("house")); err != nil {
 		t.Fatal(err)
 	}

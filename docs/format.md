@@ -136,8 +136,14 @@ would go below the old folder in `notes`, such as `--name trips/...` or another 
 `was` of a member in `record.json` (below), or by the `was` of `config.yaml` when the project
 has those bytes under the rest of the name. Asked by the old name, `latest` and `diff` go on
 answering from `notes`, and note it when the project has another version under the rest of the name;
-`check --refs-in` says when that one is newer. `latest` also says how many files only the project has. A project
-that cannot be read, or not whole, stops none of this; `latest` and `diff` note it.
+`check --refs-in` says when that one is newer. `latest` also says how many files only the project has. Where a file
+is in the project says the `was` of that very member. For its neighbours, what was moved out of the same old folder decides, then what was
+moved out of the folder above, and at last the line in `config.yaml`. One file that has another place by itself says nothing of the
+others. When this leaves several places, or two projects have the same `was` and the records do not say whose the folder is, `put` and `add`
+store nothing (exit 2) and give the line to copy for each, and `latest` says that it may be there. Without a line in `config.yaml` the
+`was` of the members counts for reading only, and what is stored under the old name stays in `notes`. A project
+that cannot be read, or not whole, stops none of this; `latest`, `diff` and `check --refs-in` note it, and `put` and `add` into a folder of a source
+store there and exit 3. What moved is then read from a `config.yaml` with a mistake in it, or from the records.
 
 **Moving old arrivals in by hand.** There is no command for it, and it is not needed for citations: they open from
 the old source as long as that is on the list. A source that has to go on ringing when nobody looks stays where it is
@@ -326,7 +332,23 @@ A source outside of projects whose declaration cannot be read may have that line
 too, exit 4; all else is stored. When its hashes cannot be read either, or not all of them, as with a disk that is not
 attached, nobody can tell: it is stored, exit 3, and the answer names the source (`not_compared_with` in the `--json` of `put` and `add`).
 So a copy of a private file, handed over from another place while its source is away, does get into the project.
-When that source can be read again, the same `put` with `--dry-run` refuses it. Nothing of this is written into the record.
+
+The record says it too, in `not_compared_with`: for each such source its name (`source`), `why` it could not be read, and `rows`
+when a line of what was handed over is a JSON object, so may be a row, or that could not be read. `check` lists these arrivals, one
+note for each source, exit 0, and as soon as that source can be read again it compares, by the hashes that are there; no kept file is read for it:
+
+- No match, and that source has an arrival from before the one in question: nothing is said any more. While the source is away again, the note is back; a record is never written again.
+- A match with a source that has `stays`: a problem (`marked`, exit 1) with the name of the file. A line for that arrival under `void` or
+  `explained` makes it a note, which stays: void takes nothing off the disk, and whoever shares the project has to know. After
+  void, the note ends when the bytes are gone too. `keep` deletes nothing, and the copy in the project can be the only one.
+- `rows`, and that source has rows: hashes of files say nothing about lines, so the note stays. The same `put`, with a copy of the files and `--dry-run`, compares them.
+- The source of that name has nothing from before, as when it was lost and declared again: it may be another one, and nothing was compared. The note stays.
+- Its declaration cannot be read and it has the same bytes: the note stays, and says so. `put` refuses that file then.
+- The source is not in the list any more: the note stays.
+- Stored on another computer: only that one compares, because a source of the same name can be another one here. Here the note stays.
+
+What nobody can compare any more ends with a line under `explained`, or `void`, for each arrival. A line under `explained` holds for all that is said
+of an arrival: one that was written because it is `marked` for something else ends this note too.
 
 The script of a command is asked like a file. For a rows source each line of what is handed over
 that is a whole row is compared too, with the rows kept there.
@@ -353,7 +375,8 @@ in, says so), `folders` (files: the folders handed over, also empty ones),
 `set` (files: `path`, `modified`, `at`, `sha256`, `bytes`,
 `shrunk`), `sums` (hash of `SHA256SUMS`),
 `previous` (hash of the record before it), `after` (in a project: the number of the newest
-arrival of each other computer that was here whole). Before 0.6.2 `--taken file` left no `taken_from`; where
+arrival of each other computer that was here whole), `not_compared_with` (in a project, since 0.12.0: sources that could not be read
+and may have files that must stay out of it, see `stays` above). Before 0.6.2 `--taken file` left no `taken_from`; where
 `taken` is the very time of one of the files, `latest` says `perhaps file`. A member of `set` in a project can have `outside`
 (too large, see above) and `was`, the `SOURCE/NAME` it was cited by before it moved in: a
 citation of that name is opened here, also on a computer that never had that source.
@@ -597,7 +620,7 @@ copy is gone.
 - `ls` reads a source again only when something in its folder is not the very same
   file as at its last check (size, times and inode, of every file), when another
   `keep` checked it, when the folder is in a git repository, or when `latest`,
-  `put` or `check --refs-in` ran into damage. Otherwise it gives what that check found, and `CHECKED` says
+  `put` or `check --refs-in` ran into damage, and always when an arrival has `not_compared_with`, because then another source has a say. Otherwise it gives what that check found, and `CHECKED` says
   when that was; only whether a look is overdue is worked out anew. So a disk that
   goes bad by itself shows at the next `check`.
 - `.DS_Store` is ignored everywhere, and so are the `._` files macOS adds on
@@ -640,7 +663,7 @@ last moment; without `to` it still goes on), `arrival` and `count`:
 | `only-nothing` | files: for longer than `quiet` there was only `put --nothing` |
 | `not-looked` | nobody looked for longer than `every`; without `from`: never |
 | `parts-not-read` | the last look could not read `count` parts |
-| `marked` | an arrival is stored but looks wrong: explain it or make it void |
+| `marked` | an arrival is stored but looks wrong, or has files of a source with `stays` that could not be read then: explain it or make it void |
 | `few-seen` | a look saw less than half of what the one before did, `count` names fewer |
 | `lost` | an arrival, or files or rows that were kept, are no longer there |
 | `changed` | files, the record or the list of files are not what was stored |
@@ -686,7 +709,8 @@ source and name in two fields, a hash in groups or of fewer than 12 characters w
 name something without a hash, which is not looked at), `error` (only when
 the text could not be read) and `refs`, each with `line`, `source`, `sha256`, `ok`, `older`,
 `failed_command` (how the command failed that printed these bytes), `void` (why the arrival it is cited from is
-void, also when it holds because a project has it now) and, when it does not hold, `problem`. `projects_not_whole` is there only when something is cited by a name from before its folder moved into a project, and that project cannot be read now, or not whole: something newer may be there. No name of a kept file is in it. When hidden folders, or hidden files with `keep:` in them, were passed over, a last object has
+void, also when it holds because a project has it now), `doubtful` (true, only when so: it was read last, but is marked or was printed by a command that failed, so
+`latest` gives the version before it, and `older` is false) and, when it does not hold, `problem`. `projects_not_whole` is there only when something is cited by a name from before its folder moved into a project, and that project cannot be read now, or not whole: something newer may be there. No name of a kept file is in it. When hidden folders, or hidden files with `keep:` in them, were passed over, a last object has
 `hidden_not_read`, their paths. When only folders were named and nothing in them cites anything, the last object has `references`, 0, and a `note` that says so; the exit code is 1 then as for a citation that does not hold, so a script tells the two apart by this.
 
 Whatever else takes `--json` and cannot answer prints one object with `error`, the text that
@@ -703,7 +727,8 @@ something to say `by`, `covers`, `failed` (how many parts), `partial`, `marked`,
 `explained`, `void`, `nothing`, `taken_from` (`file` or `perhaps file`, as with `latest`),
 `run` (how the command ended, without its command line and folder). No name of a file.
 
-`put` and `add` with `--json` also have, where there is something to say, `taken_from` (`file`), and at the end
+`put` and `add` with `--json` also have, where there is something to say, `taken_from` (`file`), `not_compared_with` (see `stays`), `may_have_moved` (exit 3: which project
+cannot be read now, and what folder may have moved there, in words), and at the end
 `to_commit` (the line that adds to git what is new in the project; it holds from any folder) and `no_task` (the task, when
 the tracker of the project, `.work/items/`, has none like that). `declare --here --json` has `to_commit` too.
 `check --refs-in --json` ends with `quotes`: how many lines

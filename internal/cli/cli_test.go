@@ -27,6 +27,7 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	w := &world{T: t, dir: t.TempDir()}
+	t.Chdir(t.TempDir())             // not in the repository of keep, which every command would look at first
 	none, err := os.Open(os.DevNull) // add hands standard input on to a command, and it is not always go test that runs the tests
 	if err != nil {
 		t.Fatal(err)

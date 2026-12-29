@@ -234,22 +234,26 @@ var odd = []string{
 func TestOddNamesGoOnWorking(t *testing.T) {
 	w := newWorld(t)
 	w.papers()
+	files, rows := "", ""
 	for i, name := range odd {
 		ref, _ := w.keep(0, "put", "work", "--name="+name, "--refs", w.write("in/x", fmt.Sprint("file ", i)))
 		ref = strings.TrimSuffix(ref, "\n")
 		w.want(first(w.keep(0, "latest", ref)), fmt.Sprint("file ", i))
-		w.keep(0, "check", "--refs-in", w.write("r.md", ref+"\n"))
+		files += ref + "\n"
 	}
 	w.chat()
 	for i, name := range odd {
 		line := fmt.Sprintf(`{"id":%d,"ts":"2026-12-26T10:00:00Z"}`, i)
 		ref, _ := w.keep(0, "put", "chat", "--name="+name+".jsonl", "--refs", w.write("in/x", line+"\n"))
 		w.want(first(w.keep(0, "latest", strings.TrimSuffix(ref, "\n"))), line+"\n")
-		w.keep(0, "check", "--refs-in", w.write("r.md", ref))
+		rows += ref
 		b, _ := json.Marshal(name)
 		line = fmt.Sprintf(`{"id":%s,"ts":"2026-12-26T11:00:00Z"}`, b)
 		ref, _ = w.keep(0, "put", "chat", "--name", "ids.jsonl", "--refs", w.write("in/x", line+"\n"))
 		w.want(first(w.keep(0, "latest", strings.TrimSuffix(ref, "\n"))), line+"\n")
+	}
+	for _, lines := range []string{files, rows} { // none is passed over
+		w.has(first(w.keep(0, "check", "--refs-in", w.write("r.md", lines))), fmt.Sprintf("ok; references: %d,", len(odd)))
 	}
 }
 

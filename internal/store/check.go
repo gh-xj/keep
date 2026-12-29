@@ -182,6 +182,7 @@ func (h *Home) check(name string, full bool) *Report {
 	s.checkDeclaration(r, all, h.Now())
 	s.checkZone(r, all)
 	s.checkDoubts(r, all, h.Now())
+	h.checkUnasked(s, r, append(all[:len(all):len(all)], s.clouded...))
 	s.checkLooks(r, all)
 	s.checkOwed(r, all, bad)
 	s.checkSilence(r, all, h.Now())
