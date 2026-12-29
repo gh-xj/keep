@@ -7,7 +7,7 @@ description: Use when a conclusion rests on something from outside (a web page, 
 
 `keep` holds what a conclusion rests on, and gives a line that opens it.
 
-Needs `keep --version` 0.10.0 or later. `keep ls` shows the sources.
+Needs `keep --version` 0.11.0 or later. `keep ls` shows the sources.
 
 ## Store it when you have it: `add`
 
@@ -23,11 +23,12 @@ Paste the line where the conclusion stands: in the report or the task. Pass on t
 the conclusion and the line, not a retelling.
 
 Say a task whole, `PROJECT:TASK`, from any folder. A number alone is never stored: the answer has the lines
-to copy, `(here)` marks the project you stand in. Take the one that is meant; if you do not know whose task
-it is, ask, do not guess. No `.keep` yet, and the originals should go with the project:
+to copy, `(here)` marks the project you stand in. Do not know whose task it is? Ask, do
+not guess. No `.keep` yet, and the originals should go with the project:
 `keep declare ledger --here --what "..." --who me`. `latest`, `diff` and `ls` take the name always:
 `keep latest ledger W-0129/`. In a linked git work tree the originals go into the `.keep` of the main
-checkout. Commit what the line `to commit:` names, from any folder; it holds hashes, not originals.
+checkout. Commit what the line `to commit:` names, from any folder: only hashes. No clone has
+the originals, and `git clean -fdx` deletes them.
 Not in git yet: `git status --short -uall .keep`, in the project.
 
 A source that is no project is named with `--source`: `keep add visa/fees --source notes page.html`.
@@ -106,7 +107,7 @@ From standard input: `--name ann.jsonl -`.
 
 What is kept is never changed. Void that arrival in its `source.yaml` or `.keep/config.yaml` (`void:` and `- {arrival: 12, why: ...}`), put ALL
 files of that arrival again with the right note, for `latest` no longer has those you leave out, and read it back with `keep latest`. Old citations stay good.
-Void by mistake? Take that line out of the file again: nothing was deleted, and all is as before. Only when the arrival is right, never to make a citation hold.
+Void by mistake? Take the line out again: nothing was deleted, and all is as before. Only when the arrival is right, never to make a citation hold.
 
 ## Cite and read back what is kept
 
@@ -144,7 +145,7 @@ in other words, or a number worked out from it, is not found: run the `grep` it 
 ## Exit codes
 
 0 fine; 1 refused and nothing stored, or a problem found, or `diff` found a difference; 2 not
-understood; 3 stored, but look at it: marked, or the command of `add` failed; 4 could not be
+understood; 3 stored, but look at it: marked, the command of `add` failed, or "not compared with" a source that cannot be read: tell its owner; 4 could not be
 done or looked up at all: no such source, file or folder, only one version, seen once, for `diff`, or a
 disk that is not attached.
 

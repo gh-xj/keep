@@ -1,12 +1,14 @@
 package store
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -80,10 +82,18 @@ var (
 	errGone        = errors.New("its folder or its declaration is gone")
 )
 
+// reason gives in one line why a source cannot be read.
+func reason(err error) string {
+	if errors.Is(err, errGone) {
+		return errGone.Error()
+	}
+	return oneLine(err)
+}
+
 // blind notes why nothing of a source could be looked at.
 func (r *Report) blind(err error) {
 	r.Blind = true
-	code, text := BadDeclaration, oneLine(err)
+	code, text := BadDeclaration, reason(err)
 	switch {
 	case errors.As(err, new(ErrUndeclared)):
 		code, text = NoSource, "no source is called that"
@@ -102,30 +112,57 @@ func (h *Home) lostText(name, at string) string {
 	return fmt.Sprintf("if that is on a disk, attach it; if there is a copy, put it back in %s. Only when it is lost for good: take the line %s: out of %s, and declare it again", at, name, h.List)
 }
 
-// written says where the text of a lost source.yaml can be had again: every arrival that saw it change wrote it down.
-func (h *Home) written(name string) []string {
-	m, err := h.folders()
-	if err != nil {
-		return nil
+// unruled refuses to declare a source anew whose arrivals are there and whose declaration is gone.
+func (h *Home) unruled(name, folder string) error {
+	name = cmp.Or(name, filepath.Base(filepath.Dir(folder)))
+	return fmt.Errorf("what %s holds is there, in %s, but its %s is gone. Nothing was changed. What to do, one of:\n  %s", name, folder, filepath.Base(declarationOf(folder)), strings.Join(h.written(name, folder), "\n  "))
+}
+
+// written says where the text of a lost declaration can be had again: git may have it, and every arrival that saw it change
+// wrote it down. Which of the two is newer their days say.
+func (h *Home) written(name, folder string) (out []string) {
+	if left, _ := os.ReadDir(filepath.Join(folder, "arrivals")); len(left) == 0 {
+		return []string{h.lostText(name, folder)}
 	}
-	if left, _ := os.ReadDir(filepath.Join(m[name], "arrivals")); len(left) == 0 {
-		return []string{h.lostText(name, m[name])}
-	}
-	s := &Source{Name: name, Folder: m[name], project: isProject(m[name])}
+	s := &Source{Name: name, Folder: folder, project: isProject(folder), Loc: time.Local}
 	h.enter(s)
-	all, _, err := s.loadOnce()
-	if err != nil {
-		return nil
+	file, lines := s.yaml(), "void, explained, changed, stays"
+	if s.project {
+		lines = "void, was, large, closed"
 	}
+	base := filepath.Base(file)
+	since := "; lines written into it after that (" + lines + ") are not in it, and nothing will miss them, so add them again at once: "
+	if real := filepath.Join(resolved(folder), base); workTree(folder) != "" {
+		top := workTree(folder)
+		day, err := gitSays(top, "--literal-pathspecs", "log", "-1", "--format=%cd", "--date=format-local:"+minute, "HEAD", "--", real)
+		has, err2 := gitSays(top, "--literal-pathspecs", "ls-tree", "--name-only", "HEAD", "--", real)
+		if err == nil && err2 == nil && len(has) > 0 {
+			git, at := typed(top, real)
+			out = append(out, fmt.Sprintf("to have %s as it was committed on %s%s%s checkout HEAD --%s", base, strings.TrimSpace(string(day)), since, git, at))
+		}
+	}
+	all, bad, _ := s.load() // what cannot be read has no text to give
 	for _, a := range slices.Backward(all) {
 		if a.Declaration != "" && s.project && s.computer(a.Arrival) == movedIn { // of the source it was moved in from
-			return []string{fmt.Sprintf("take %s from git or a copy; what the records have is the text of another source, which was moved in, with its name, lengths of time and arrival numbers",
-				filepath.Base(s.yaml()))}
+			return append(out, fmt.Sprintf("take %s from git or a copy; what the records have is the text of another source, which was moved in, with its name, lengths of time and arrival numbers", base))
 		}
 		if a.Declaration != "" {
-			return []string{fmt.Sprintf("to write %s again: it is the text of \"declaration\" in %s, as of that arrival (jq -r .declaration THAT-FILE); lines added since are not in it",
-				filepath.Base(s.yaml()), filepath.Join(a.dir, "record.json"))}
+			last := all[len(all)-1] // had the text changed until then, a later one would have it
+			if lost, _ := s.missing(all); len(lost)+len(bad) > 0 {
+				last = a
+			}
+			return append(out, fmt.Sprintf("to have %s as it was when arrival %d was stored, on %s%sjq -j .declaration %s > %s", base, last.Arrival, last.Put.In(time.Local).Format("2006-01-02 15:04"), since,
+				ShellWord(filepath.Join(a.dir, "record.json")), ShellWord(file)))
 		}
 	}
-	return nil
+	if len(out) == 0 {
+		has := "name, what, who, kind, every and zone, and for rows id, time and quiet"
+		if s.project {
+			has = "name, what and who"
+		}
+		out = append(out, fmt.Sprintf("neither git nor a record has its text. Put %s back from a copy; if there is none, write it by hand, with %s as they were: name: %s", file, has, name))
+	}
+	return out
 }
+
+const minute = "%Y-%m-%d %H:%M"

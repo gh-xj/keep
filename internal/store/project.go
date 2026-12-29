@@ -497,6 +497,17 @@ func (h *Home) furnish(s *Source) error {
 	return s.relink()
 }
 
+// ignore writes the rules for git where a project that is not on the list has none, as after a clone. Without them git would
+// hold its originals, and nothing could be stored.
+func (h *Home) ignore(s *Source) error {
+	p := filepath.Join(s.Folder, ".gitignore")
+	if _, err := os.Lstat(p); !s.project || h.listed(s.Name) || !notThere(err) {
+		return nil
+	}
+	tmp := fmt.Sprintf("%s.%d", p, os.Getpid())
+	return errors.Join(writeNew(tmp, []byte(gitRules), 0o644), os.Rename(tmp, p))
+}
+
 func (s *Source) projectText() ([]byte, error) {
 	b, err := yaml.Marshal(struct {
 		Name, What, Who, Zone string
@@ -591,40 +602,36 @@ func (h *Home) putBack(name string) string {
 
 const tooCommon = 64 // bytes; as few as that are alike by chance
 
-// staying gives the sources whose files go into no project. One that cannot be read may be one of those; a project never is.
-func (h *Home) staying() (out []*Source, err error) {
+// staysOut refuses what belongs to a source that must not go into any project: its files, and anything with the same bytes.
+// A source whose declaration cannot be read may be one of those, so it is compared as if it were; a project never is one. Where
+// there is nothing to compare with, that is no reason to lose what came in: it is stored, and Unasked says so.
+func (h *Home) staysOut(r *Record, in []input) error {
+	var script *Script
+	if r.Run != nil {
+		script = r.Run.Script
+	}
+	if len(in) == 0 && script == nil {
+		return nil
+	}
 	folders, err := h.folders()
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("%w. %s", err, nothingStored)
 	}
 	for _, n := range slices.Sorted(maps.Keys(folders)) {
 		if isProject(folders[n]) {
 			continue
 		}
-		s, err := h.Open(n)
-		if err != nil {
-			return nil, fmt.Errorf("%s has to be asked first whether this may leave it, and cannot be read: %w", n, err)
+		s, broken := h.Open(n)
+		if broken != nil {
+			s = &Source{Name: n, Folder: folders[n], Loc: time.Local}
+			h.enter(s)
+		} else if s.Stays == "" {
+			continue
 		}
-		if s.Stays != "" {
-			out = append(out, s)
-		}
-	}
-	return out, nil
-}
-
-// staysOut refuses what belongs to a source that must not go into any project: its files, and anything with the same bytes.
-func (h *Home) staysOut(r *Record, in []input) error {
-	those, err := h.staying()
-	if err != nil {
-		return fmt.Errorf("%w. %s", err, nothingStored)
-	}
-	var script *Script
-	if r.Run != nil {
-		script = r.Run.Script
-	}
-	for _, s := range those {
-		n := s.Name
 		no := func(what string) error {
+			if broken != nil {
+				return ErrUnreached{fmt.Errorf("%s is of %s, which cannot be read, so nobody can say whether it may leave this computer: %s. Mend that first: keep check %s. %s", what, n, reason(broken), n, nothingStored)}
+			}
 			return fmt.Errorf("%s is of %s, which stays on this computer (stays in %s) and goes into no project. Cite it from there. %s", what, n, s.yaml(), nothingStored)
 		}
 		for _, i := range in {
@@ -635,14 +642,14 @@ func (h *Home) staysOut(r *Record, in []input) error {
 		if script != nil && within(script.Origin, s.Folder) {
 			return no(script.Origin)
 		}
-		all, _, err := s.load()
-		if err != nil {
-			return ErrUnreached{fmt.Errorf("%s has to be asked first: %w. %s", n, err, nothingStored)}
-		}
+		all, unread := s.hashes(broken)
 		has := map[string]bool{}
 		for _, a := range all {
 			for _, sum := range a.sums {
 				has[sum] = true
+			}
+			for _, m := range a.Set {
+				has[m.SHA256] = true
 			}
 		}
 		for _, m := range r.Set {
@@ -654,14 +661,58 @@ func (h *Home) staysOut(r *Record, in []input) error {
 			return no(script.Origin)
 		}
 		if s.Kind == Rows {
-			if from, err := s.saidIn(all, in); err != nil {
-				return ErrUnreached{fmt.Errorf("%s has to be asked first: %w. %s", n, err, nothingStored)}
-			} else if from != "" {
+			from, err := s.saidIn(all, in)
+			if from != "" {
 				return no("a line of " + from)
 			}
+			unread = cmp.Or(unread, err)
+		}
+		if unread != nil {
+			r.Unasked = append(r.Unasked, Unasked{n, reason(unread)})
 		}
 	}
 	return nil
+}
+
+// Unasked is a source that may have the same bytes and must keep them to itself, and why nobody could look.
+type Unasked struct {
+	Source string `json:"source"`
+	Why    string `json:"why"`
+}
+
+// hashes gives every arrival of a source of which the hashes can still be read, and why that may not be all. Without a
+// declaration the records say how its rows are read.
+func (s *Source) hashes(broken error) (all []*arrival, unread error) {
+	all, bad, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(s.arrivalsDir()); err != nil && broken != nil {
+		return nil, broken
+	}
+	lost, _ := s.missing(all)
+	if len(lost) > 0 || slices.ContainsFunc(bad, func(p problem) bool { return p.arrival > 0 }) {
+		unread = errors.New("some of its arrivals are lost or damaged")
+	}
+	for _, a := range s.clouded {
+		if a.part {
+			unread = errors.New("some of its records are " + cloudOnly)
+		}
+	}
+	all = append(all, s.clouded...)
+	for _, a := range all {
+		if a.raw == nil && len(a.sums) == 0 { // the list is there all the same
+			b, _ := os.ReadFile(filepath.Join(a.dir, "SHA256SUMS"))
+			a.sums = parseSums(b)
+		}
+		if d := a.Declared; broken != nil && d.Kind != "" {
+			s.Kind, s.ID, s.Time, s.Loc = d.Kind, d.ID, d.Time, a.zone(s)
+		}
+	}
+	if broken != nil && s.Kind == "" { // whether there are rows, or anything at all, nobody can say
+		unread = cmp.Or(unread, broken)
+	}
+	return all, unread
 }
 
 // within says that a file is in a folder, on a disk that takes either case too.
@@ -682,7 +733,7 @@ func within(file, folder string) bool {
 
 // saidIn gives the first file that holds a row of this source, whole. What was changed on the way cannot be known again. The
 // rows are only read when there is something that looks like one.
-func (s *Source) saidIn(all []*arrival, in []input) (string, error) {
+func (s *Source) saidIn(all []*arrival, in []input) (from string, unread error) {
 	rows := map[string]string{}
 	for _, i := range in {
 		if err := eachLine(i.from, func(l []byte) {
@@ -702,8 +753,9 @@ func (s *Source) saidIn(all []*arrival, in []input) (string, error) {
 				continue
 			}
 			b, err := a.readKept(rel)
-			if err != nil {
-				return "", err
+			if err != nil { // the others are looked at all the same
+				unread = err
+				continue
 			}
 			for _, l := range bytes.Split(b, []byte{'\n'}) {
 				if from := rows[hash(bytes.TrimSpace(l))]; from != "" {
@@ -712,7 +764,7 @@ func (s *Source) saidIn(all []*arrival, in []input) (string, error) {
 			}
 		}
 	}
-	return "", nil
+	return "", unread
 }
 
 // eachLine gives the lines of a file that are not blank, without those of more than 16 MB: no row is as long as that.

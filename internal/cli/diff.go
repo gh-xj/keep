@@ -11,12 +11,16 @@ import (
 
 type diffCmd struct {
 	Source string `arg:"" help:"A source; or a reference, such as 'keep:bank/a.pdf sha256:0123456789abcdef'."`
-	Name   string `arg:"" help:"A file, a chat or account, or OBJECT#ID for one row: its newest version is compared with the one before it. After a reference: a second reference."`
+	Name   string `arg:"" optional:"" help:"A file, a chat or account, or OBJECT#ID for one row: its newest version is compared with the one before it. After a reference: a second reference."`
 }
 
 func (c *diffCmd) Run(g *cli) error {
 	var d store.Diff
 	var err error
+	if c.Name == "" || strings.HasPrefix(c.Name, "sha256:") {
+		return c.one(g)
+	}
+	c.Source, c.Name = store.Cited(c.Source), store.Cited(c.Name)
 	if strings.HasPrefix(c.Source, "keep:") {
 		a, ok := store.ParseRef(strings.TrimSpace(c.Source))
 		b, ok2 := store.ParseRef(strings.TrimSpace(c.Name))
@@ -90,6 +94,19 @@ func (c *diffCmd) Run(g *cli) error {
 	}
 	_, err = fmt.Fprint(g.out, out)
 	return err
+}
+
+// one says what to compare, when only one thing was given.
+func (c *diffCmd) one(g *cli) error {
+	source, name, there := g.home.Finder().Pasted(c.Source)
+	switch text := "diff compares two versions"; {
+	case !there:
+		return store.ErrUsage{Text: text + ", so name a file, a chat or a row too: keep diff SOURCE NAME; or two references, each in quotes"}
+	case strings.HasSuffix(name, "/"):
+		return store.ErrUsage{Text: text + " of one file, and that is a folder. What is in it: keep latest " + source + " " + store.ShellWord(name)}
+	default:
+		return store.ErrUsage{Text: text + ". The newest one and the one before it: keep diff " + source + " " + store.ShellWord(name) + ". Others: two references, each in quotes"}
+	}
 }
 
 func binary(b []byte) bool { return bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b) }

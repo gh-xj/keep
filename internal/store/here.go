@@ -234,6 +234,9 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 		if !task && whose != source && (!strings.Contains(under, ":") || !slices.Contains(h.names(), whose)) {
 			whose = "" // a folder like any other
 		}
+		if err := h.home.movedFile(source + "/" + under); !s.project && err != nil {
+			return Goes{}, err
+		}
 		how := ""
 		switch {
 		case !s.project && whose != "":
@@ -273,12 +276,18 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 			return s.takes(under, how)
 		}
 		if s.Kind == Files && under != "" {
-			all, _, _ := s.load() // only for the note; put says what is wrong with it
+			all, _, _ := s.load() // put says what is wrong with it
+			if err := s.noFolder(all, under); err != nil {
+				return Goes{}, err
+			}
 			if text, twin := newFolder(all, under); twin {
 				how = strings.TrimPrefix(how+"; "+text, "; ")
 			}
 		}
 		return Goes{source, under, how}, nil
+	}
+	if err := h.elsewhere(under); err != nil {
+		return Goes{}, err
 	}
 	if whose != "" {
 		s, err := h.home.Open(whose)
@@ -290,6 +299,14 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 		}
 		if err != nil && !errors.As(err, new(ErrUndeclared)) {
 			return Goes{}, err
+		}
+		if err == nil && s.Kind == Files {
+			rest := cmp.Or(rest, "FOLDER")
+			say := "keep put " + whose + " --under " + ShellWord(rest) + " FILE"
+			if h.home.Adds {
+				say = "keep add " + ShellWord(rest) + " --source " + whose + " FILE"
+			}
+			return stop("%s is a source, but no project: %s.", whose, say)
 		}
 		return stop("whose is %s? No project here is called %s. Known: %s.", under, whose, cmp.Or(strings.Join(h.names(), ", "), "none"))
 	}
@@ -337,11 +354,70 @@ func (s *Source) takes(under, how string) (Goes, error) {
 		if err != nil {
 			return Goes{}, ErrUnreached{err}
 		}
+		if err := s.noFolder(all, under); err != nil {
+			return Goes{}, err
+		}
 		if text, _ := newFolder(all, under); text != "" {
 			how = strings.TrimPrefix(how+"; "+text, "; ")
 		}
 	}
 	return Goes{s.Name, under, how}, nil
+}
+
+// noFolder refuses the name of a kept file as a new folder: somebody gave the whole citation where its folder was wanted, and
+// what holds both a file and a folder of one name cannot be written out.
+func (s *Source) noFolder(all []*arrival, under string) error {
+	if text, _ := newFolder(all, under); text == "" {
+		return nil
+	}
+	now := s.current(all)
+	for p := under; p != "." && p != "/"; p = path.Dir(p) { // a whole path is refused later
+		if _, ok := now[p]; ok {
+			return s.isFile(p)
+		}
+	}
+	return nil
+}
+
+// elsewhere refuses, as a new folder here, what is a file of another source, or was one before it moved into a project. A source
+// that cannot be read refuses nothing.
+func (h *Here) elsewhere(under string) error {
+	if h.s != nil {
+		all, _, _ := h.s.load()
+		if text, _ := newFolder(all, under); text == "" {
+			return nil
+		}
+	}
+	if err := h.home.movedFile(under); err != nil {
+		return err
+	}
+	first, _, more := strings.Cut(under, "/")
+	if !more || !h.home.listed(first) {
+		return nil
+	}
+	if from, name, there := h.home.Finder().Pasted(under); there && from == first && !strings.HasSuffix(name, "/") {
+		if s, err := h.home.Open(from); err == nil && s.Kind == Files && !s.project {
+			return s.isFile(name)
+		}
+	}
+	return nil
+}
+
+// movedFile refuses SOURCE/NAME as a folder when that is the old name of a file that a project has now.
+func (h *Home) movedFile(old string) error {
+	project, name := h.Finder().MovedTo(old)
+	if s, err := h.Open(project); err == nil && name != "" && !strings.HasSuffix(name, "/") {
+		return s.isFile(name)
+	}
+	return nil
+}
+
+func (s *Source) isFile(name string) error {
+	folder := path.Dir(name)
+	if s.project {
+		folder = s.Name + ":" + folder
+	}
+	return ErrUsage{fmt.Sprintf("%s is a file in %s, not a folder. A new version of it goes into the folder %s, with --name %s. If it has become a folder, hand over that folder whole, called %s, and into the same place. %s", name, s.Name, ShellWord(folder), ShellWord(path.Base(name)), ShellWord(path.Base(name)), nothingStored)}
 }
 
 // newFolder says that nothing is in that folder yet, and names one that is there and differs from it, or from one above it,
@@ -455,6 +531,9 @@ func (s *Source) lastUsed() string {
 // NoSource says what put or add should have been, where a name that is no source is most likely something else.
 func (h *Here) NoSource(err error, add bool) error {
 	var none ErrUndeclared
+	if errors.Is(err, errGone) && !strings.Contains(err.Error(), nothingStored) {
+		return ErrUnreached{fmt.Errorf("%w. %s", err, nothingStored)}
+	}
 	if !errors.As(err, &none) {
 		return err
 	}
@@ -478,11 +557,36 @@ func (h *Here) NoSource(err error, add bool) error {
 	case missing == nil:
 		none.Instead = "That is a file or a folder, and the source comes before it: keep put SOURCE " + ShellWord(none.Name) + "."
 	case !nameRule.MatchString(none.Name):
-		none.Instead = "And there is no file " + none.Name + " here." + mine
+		none.Instead = cmp.Or(h.putInto(none.Name), "And there is no file "+none.Name+" here."+mine)
 	case mine != "":
 		none.Instead = mine[1:]
 	}
 	return ErrUnreached{none}
+}
+
+// putInto writes the call of put for whoever gave a citation, or SOURCE/FOLDER, as the source, or gives "".
+func (h *Here) putInto(text string) string {
+	source, name, there := h.home.Finder().Pasted(text)
+	s, err := h.home.Open(source)
+	if err != nil {
+		return ""
+	}
+	folder := strings.TrimSuffix(name, "/")
+	if there && folder == name {
+		folder = strings.TrimPrefix(path.Dir(name), ".")
+	}
+	line := "keep put " + source
+	switch {
+	case s.Kind == Rows:
+		line += " OBJECT.jsonl"
+	case s.project:
+		line = "keep put --under " + ShellWord(source+":"+cmp.Or(folder, "TASK")) + " FILE"
+	case folder != "":
+		line += " --under " + ShellWord(folder) + " FILE"
+	default:
+		line += " FILE"
+	}
+	return "The source is only " + source + ": " + line + "."
 }
 
 // lastFolders gives up to five folders in which something is, the one used last first.

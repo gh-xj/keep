@@ -217,10 +217,7 @@ func TestAProjectThatIsAwayHoldsUpNoOther(t *testing.T) { // INV-36
 	w.keep(0, "put", f, "--under", "trips:W-1")
 	w.keep(0, "put", "work", f)
 	w.keep(0, "add", "trips:W-1", "--", "echo", "hello")
-	// a source that may be one that stays is asked before the command runs
+	// nor does a source that may be one that stays, unless it is of that source
 	w.edit("work", "stay: typo\n")
-	_, e := w.keep(4, "add", "trips:W-1", "--", "touch", w.p("ran"))
-	w.has(e, "work has to be asked first")
-	w.has(e, "Nothing was run")
-	there(t, false, w.p("ran"))
+	w.keep(0, "add", "trips:W-1", "--", "echo", "bye")
 }

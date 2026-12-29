@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.11.0 — 2026-12-28
+
+- One source that cannot be read no longer stops every `put` and `add` into every project. What is kept in it is still refused, by the
+  hashes in its arrivals, also when its declaration is broken or gone. Where these cannot be read (folder gone, disk off),
+  the files are stored, exit 3, with one line that names the sources they were not compared with; `--json` has it in `not_compared_with`. Before, nothing was
+  stored, no command ran, and what came from standard input was lost.
+- A file of a source with `stays:` went into a project without a word when the record of its arrival was damaged. It is refused by
+  `SHA256SUMS` now; when that is gone too, the answer says that it was not compared.
+- A refused `put` or `add` no longer puts a project on the list of sources.
+- When a declaration is lost, `check` and `declare` give the whole command that brings it back: from git, when it was committed, and
+  from the records; with the time that text is from, and that lines written into it later (`void`, `explained`, `stays`, ...) have to be added again.
+  `declare --here` without `--what` says it too, instead of "what is missing"; `put` names the source and `keep check NAME`.
+- The git lines that `keep` prints mean one folder, also when its name has `*`, `?` or `[` in it. Before, `to commit:` and the line that
+  takes originals out of git could take in the folder of another project.
+- `add -- COMMAND` whose output is refused because a source cannot be read ends with exit 4, as `put` does; it was 1.
+- `docs/format.md`, moving old arrivals into a project by hand: followed to the letter, it left out the arrivals of `--nothing` and those with only a
+  list of names, brought files of other folders along, and its last step passed with an arrival forgotten. Mended, with three commands that show what did not come.
+- The skill and the README say that `git clean -fdx` deletes the originals of a project, and that no clone has them.
+- `latest --since` gives a file again that went back to an older version since. It gave nothing, exit 0. The list of a source of rows
+  leaves out no object any more of which only a row went back: `latest SOURCE OBJECT --since` had the row, the list not the object.
+  With `--to` an object in which nothing is new makes no empty file.
+- `latest` says of a list too, also with `--refs` and `--json`, that the newest version of a file is doubtful and the one before it is given.
+- `add` and `put --under` refuse the name of a kept file as a new folder, as after pasting a whole citation, and name the folder
+  and the `--name` for a new version. Before, `W-1/a.txt/b.txt` was stored beside `W-1/a.txt`, and `latest --to` could not write both out.
+  So is the old name of a file that has moved into a project. A folder that is there already is not refused, nor a name in a source
+  that cannot be read; a file that became a folder is stored by handing over the folder whole.
+- A citation whose `keep:` was left out is opened by `latest`, also as `PROJECT:TASK/file sha256:...`. Where only the name of a source can
+  stand, `ls`, `check`, `diff`, `put` and `add` answer a citation, `SOURCE/NAME` or `PROJECT:TASK/file` with the command that does it.
+- `check` notes a `config.yaml` that names no zone: its days are then other days on a computer elsewhere. The note has the line to add.
+- `declare --here` where a `.keep` is already exits 1 and names what it was given and did not use, such as `--zone`; before, it said nothing.
+  With `--json` it answers with JSON there too. `--zone Local` is refused.
+
 ## 0.10.0 — 2026-12-28
 
 - A folder for large files (`large: at`) that another project uses is refused also when that project has the same name, on another

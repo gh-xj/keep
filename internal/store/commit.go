@@ -63,8 +63,8 @@ func typed(top string, files ...string) (git, paths string) {
 		if rel, err := filepath.Rel(top, f); err == nil {
 			f = rel
 		}
-		if strings.HasPrefix(f, ":") { // which git takes for the beginning of a pattern
-			f = "./" + f
+		if strings.HasPrefix(f, ":") || strings.ContainsAny(f, `*?[\`) { // git takes these for a pattern, and it would mean others too
+			f = ":(literal)" + f
 		}
 		paths += " " + ShellWord(f)
 	}

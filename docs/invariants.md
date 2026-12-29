@@ -150,9 +150,9 @@ new files say where they lay. No login is written down with it: a note or a comm
 *Test:* an address with a login in every place that can hold one.
 
 **INV-22  What is new since last time can be asked for.** `latest --since N` leaves
-out nothing that came in after arrival N, and says which number to give next. In the `.keep` of
+out nothing that came in after arrival N, also what went back to an older version, in the list as in the content, and says which number to give next. In the `.keep` of
 a project, where several computers count, it is refused.
-*Test:* a new file, a new version, a new row, and nothing new.
+*Test:* a new file, a new version, a new row, a file and a row that went back, and nothing new.
 
 **INV-28  What is kept can be cited at any time.** Not only when it is put: for a
 file, a folder or a row, `latest --refs` gives the line that `put --refs` gives for
@@ -216,7 +216,8 @@ is stored. A project before a colon beside another source is refused. After `was
 say when the project has another version. A name is made only for what has
 none: standard input and the output of a command. The same command in the same folder keeps the name it has there, and only
 the program, the script, files that are there and the host of an address go into it, since names go into git. A name that is no source and is most likely a file,
-or a command, is answered with the line to write, not with how to declare it.
+or a command, is answered with the line to write, not with how to declare it. A citation where a source or a folder is wanted
+opens when it has its hash and `latest` is asked, and is answered with the command everywhere else. The name of a kept file is no new folder.
 *Test:* from inside a project, another, a closed one and none: a whole task, a number alone (also
 under `failed/`), no `--under`; a source named; a folder that moved, on a computer with and without the
 old source; linked work trees, a submodule, a bare repository; long addresses that differ at their end;
@@ -246,13 +247,17 @@ a folder without permission.
 
 **INV-36  What stays on a computer goes into no project.** A file of a source with `stays: here` or
 `only-here`, and the same bytes under any name, are refused by every `.keep`, and nothing of that
-hand-over is stored. A source that cannot be read is no permission: nothing goes into a project, and
-no command runs for one. Only a project that is away, which cannot have `stays`, holds up no other.
+hand-over is stored. A source whose declaration cannot be read may be one of those: what is kept in it is refused, by
+the hashes that can still be read, and nothing else is. Where hashes are missing too (its folder is gone, its disk is off, an arrival
+is damaged, nothing says of what kind it is), what comes in is stored, exit 3, and the answer names the source it was not compared with. `keep` is used on private machines, and
+whoever shares data answers for it at the moment of sharing, so a doubt is a warning and never a reason not to store.
+A project cannot have `stays`, so one that is away is not asked.
 Whole files are compared, the script of a command too, and for a rows source whole lines: not text that
 was changed, and not files under 64 bytes. What moved into a project is not stored in its old folder
 again.
 *Test:* the same bytes under another name, the path in the source's own folder in either case, another
-file, what a command printed, its script, rows of two arrivals in one file, a broken declaration; each
+file, what a command printed, its script, rows of two arrivals in one file; a declaration that is broken or gone, a record that
+is damaged, arrivals and a folder that are gone, each with a file of that source and with another; each
 way of writing the old folder.
 
 **INV-37  Not read is neither good nor lost.** A large file on a disk that is not attached or is another

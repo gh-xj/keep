@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Report is what check found in one source. Each problem is one line that changes only when the problem does.
@@ -116,10 +118,14 @@ func (h *Home) check(name string, full bool) *Report {
 	if err != nil {
 		r.blind(err)
 		if errors.Is(err, errGone) {
-			r.Hints = append(append(r.Hints, h.written(r.Name)...), h.Finder().Went(name, "check")...)
+			folders, _ := h.folders()
+			r.Hints = append(append(r.Hints, h.written(name, folders[name])...), h.Finder().Went(name, "check")...)
 		}
 		if errors.As(err, new(ErrUndeclared)) {
 			r.Hints = append(append(r.Hints, h.OffList(name)...), h.Finder().Went(name, "check")...)
+			if text := h.Finder().NotASource(name); text != "" && len(r.Hints) == 0 {
+				r.Hints = append(r.Hints, text)
+			}
 		}
 		return r
 	}
@@ -174,6 +180,7 @@ func (h *Home) check(name string, full bool) *Report {
 		return r
 	}
 	s.checkDeclaration(r, all, h.Now())
+	s.checkZone(r, all)
 	s.checkDoubts(r, all, h.Now())
 	s.checkLooks(r, all)
 	s.checkOwed(r, all, bad)
@@ -524,6 +531,22 @@ func (s *Source) checkMoved(r *Report, all []*arrival) {
 	} else if top.raw != nil {
 		r.Hints = append(r.Hints, fmt.Sprintf("compare with a copy, or with the source it came from: if no arrival after %[1]d was lost and the record of %[1]d is unchanged, write it again: echo %[1]d %[2]s > %[3]s", newest, hash(top.raw), ShellWord(file)))
 	}
+}
+
+// checkZone notes rules whose days are other days on another computer, which nobody would see: no zone at all, or Local.
+func (s *Source) checkZone(r *Report, all []*arrival) {
+	var said struct{ Zone string }
+	if b, err := os.ReadFile(s.yaml()); err != nil || yaml.Unmarshal(b, &said) != nil || said.Zone != "" && said.Zone != "Local" {
+		return
+	}
+	zone := localZone()
+	for _, a := range slices.Backward(all) {
+		if z := a.Declared.Zone; z != "" && z != "Local" {
+			zone = z
+			break
+		}
+	}
+	r.note("%s names no zone, so its days begin and end by the computer that is asked. Add the line zone: %s, which is that of %s", filepath.Base(s.yaml()), zone, map[bool]string{true: "its newest arrival", false: "this computer"}[len(all) > 0])
 }
 
 // checkDeclaration finds a declaration that was loosened after data came in, without a date and a reason.

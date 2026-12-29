@@ -79,6 +79,10 @@ large: {over: 50MB, at: /Volumes/disk/keep/trips}   # optional; MB or GB
 closed: the repository is public  # optional: why nothing may be stored here; every put is refused
 ```
 
+`declare` writes the zone of this computer, or `--zone`. Without the line each computer counts days in its own, so one day
+in `covers` or `explained` is another stretch of time on the next; `check` notes that, with the line to add. When the `.keep`
+is there already, `declare --here` changes no rule, and exits 1 when it was given another one.
+
 `kind` is `files` and `every` is `none` unless written; rows, such as chats, belong into a
 source outside of a project. The fields of `source.yaml` for files (`every`, `due`, `quiet`,
 `explained`, `void`, `changed`, `from`) work here too; `stays` does not.
@@ -139,26 +143,41 @@ that cannot be read, or not whole, stops none of this; `latest` and `diff` note 
 the old source as long as that is on the list. A source that has to go on ringing when nobody looks stays where it is
 (step 5). To take the originals along:
 
-1. `keep declare NAME --here --zone ZONE`, with the zone of the old source, and `was: [notes/trips]` in `config.yaml`. From
-   then on nothing new goes into the old folder. Had the files no folder in common (`notes/W-1/a.txt`), `was:` cannot say it: then give
-   each member of `set` its old name in step 3, `"was": "notes/W-1/a.txt"`, and store nothing more in the old source.
-2. Copy each arrival that has a file of that folder (`cp -Rp`), in the old order, to `.keep/arrivals/1000000001`, `1000000002`
-   and so on (make `arrivals` first), without a gap, behind what was moved in before. Void ones, and those that brought no new bytes, come too. Never make one of
+1. `keep declare NAME --here --zone ZONE`, with the zone of the old source, and `was: [notes/trips]` in `config.yaml`, with an older name of that
+   source beside it (`[notes/trips, research/trips]`). From then on nothing new goes into the old folder. Had the files no folder in common
+   (`notes/W-1/a.txt`), `was:` cannot say it: then give each member of `set` its old name in step 3, `"was": "notes/W-1/a.txt"`, and store nothing more in the old source.
+2. Copy each arrival that has a file of that folder, or a line in `saw.txt` (`cp -Rp`), in the old order, to `.keep/arrivals/1000000001`, `1000000002`
+   and so on (make `arrivals` first), without a gap, behind what was moved in before. Void ones, and those that brought no new bytes, come too; of a whole
+   source all, also those of `--nothing` and `--failed`, which have no file. Never make one of
    two: `covers` from the first to the last hides a month between them. Write down which number became which.
-3. In each new `record.json` (`chmod u+w`, and `a-w` when done): `arrival`; `format: 2`; in `set` only what is of that folder, with `path` as it is called
+3. In each new `record.json` (`chmod u+w` what you change, and `a-w` when done): `arrival`; `format: 2`; in `set` only what is of that folder, with `path` as it is called
    now (`trips/W-1/a.txt` is `W-1/a.txt`, `failed/trips/W-1/a.txt` is `failed/W-1/a.txt`); the number at the beginning of each `at`; the same
-   for `path` and `at` of `script` in `run`. Leave `put` and `taken`: with the day of the move, an old version comes out as newer than what the project stored before.
-4. What lies in `files/` stays as it is, the old folder in its path too; `at` says where. When an `at` names an arrival that
-   does not come along, copy that file into this one, add its line to `SHA256SUMS`, and write the hash of that list into `sums`. A `saw.txt` is on that
+   for `path` and `at` of `script` in `run`. Where two sources have one name for two files, change one `path`: the file behind would be the current one, however old.
+   Leave `put` and `taken`: with the day of the move, an old version comes out as newer than what the project stored before.
+4. What lies in `files/` keeps its place, the old folder in its path too; `at` says where. Files of other folders that no `at` names: delete them from the copy, with
+   their lines in `SHA256SUMS`, or git gets their names here, and `check` says nothing. When an `at` names an arrival that
+   does not come along, copy that file into this one and add its line to `SHA256SUMS`. A `saw.txt` is on that
    list too: without it `check` says `files missing`. Take the old folder off its names, and out of `of` in `looks`, leave out the lines of
-   other folders, then mend its line in `SHA256SUMS` and `sums`.
+   other folders, then mend its line. The hash of the finished `SHA256SUMS` goes into `sums`.
 5. In `config.yaml`: the lines under `void`, `explained` and `changed`, with the new numbers. A forgotten `void` brings a wrong arrival back, and
-   nothing rings. The records say which `every` and `due` were in force, and a project has none: `check` rings, and gives the
-   two lines for `changed`. After that nobody hears of a look that is late or of a month missing at the end; one missing in between still rings. Keeping
+   nothing rings unless it was marked. The records say which `every` and `due` were in force, and a project has none: `check` rings, and gives the
+   two lines for `changed`. For days of `--nothing` add `{what: quiet, from: 3d, to: none, on: TODAY, why: ...}` yourself, with the old `quiet`; do not explain them one by one.
+   After that nobody hears of a look that is late or of a month missing at the end; one missing in between still rings. Keeping
    the old `every` or `due` keeps that, but then `add` is refused, and only `put --covers` stores. The periods of two sources in one project count together: one fills a hole of the other.
 6. When all else in the records is right, from the first on: `previous` is the SHA-256 of the `record.json` before it as it is now; the very first
    has none. Then, in `.keep`: `echo 1000000008 $(shasum -a 256 arrivals/1000000008/record.json | cut -c1-64) > .last-1000`, with the last number.
 7. `keep check NAME` has to exit 0, and `keep latest NAME` has to list what `keep latest notes trips/` and `keep latest notes failed/trips/` do.
+   Neither sees an arrival that you forgot, nor a changed time. These do, in bash or zsh, in `.keep`; the first has to print nothing, the second only
+   the arrivals (`put`, `taken`) that you left behind on purpose, the third nothing: it finds a file that fell out of a `set` (`put`, hash). Of a whole source, leave out `(failed/)?trips/`.
+
+   ```sh
+   OLD=~/.local/share/keep/notes
+   comm -23 <(cat "$OLD"/arrivals/*/SHA256SUMS | grep -E ' files/(failed/)?trips/' | sort) <(cat arrivals/*/SHA256SUMS | sort)
+   comm -23 <(jq -r '[.put, .taken] | @tsv' "$OLD"/arrivals/*/record.json | sort) <(jq -r '[.put, .taken] | @tsv' arrivals/*/record.json | sort)
+   comm -23 <(jq -r '.put as $p | .set[]? | select(.path | test("^(failed/)?trips/")) | [$p, .sha256] | @tsv' "$OLD"/arrivals/*/record.json | sort) \
+     <(jq -r '.put as $p | .set[]? | [$p, .sha256] | @tsv' arrivals/*/record.json | sort)
+   ```
+
    Then commit: `git add .keep`.
 
 **Numbers per computer.** An arrival of a project has a number of ten digits: four for the
@@ -296,14 +315,18 @@ changed:                          # needed when every, due or quiet grows, from 
 In a project these lines go into git: a made-up login quoted in a `why` can stop the commit, and then the allow list of that scanner is the place to say so.
 
 An unknown field is an error, and so are a second `---` document and a line for an
-arrival that does not exist. `kind` cannot change; declare a new source. A `logins`
-line, which 0.5 knew, is an unknown field now: delete it.
+arrival that does not exist. `kind` cannot change; declare a new source.
 
 With `stays: here`, a `put` or `add` into any project is refused for a file that lies in this
 source's folder, and for one of 64 bytes or more with the same bytes as a file kept in it. With
 `stays: only-here` the same, and it is to go into no second copy either: `keep` makes none, and
-`ls --json` says it in `stays` for whatever does. When any source outside
-of projects cannot be read, nothing goes into a project.
+`ls --json` says it in `stays` for whatever does.
+
+A source outside of projects whose declaration cannot be read may have that line. What is kept in it is refused then
+too, exit 4; all else is stored. When its hashes cannot be read either, or not all of them, as with a disk that is not
+attached, nobody can tell: it is stored, exit 3, and the answer names the source (`not_compared_with` in the `--json` of `put` and `add`).
+So a copy of a private file, handed over from another place while its source is away, does get into the project.
+When that source can be read again, the same `put` with `--dry-run` refuses it. Nothing of this is written into the record.
 
 The script of a command is asked like a file. For a rows source each line of what is handed over
 that is a whole row is compared too, with the rows kept there.
@@ -473,8 +496,7 @@ break, and the row `{"id":"v1","title":"Café \"one\"","n":1.0}`.
 `keep put ... --refs` prints these lines (for a file whose bytes the source had
 before: with the name they first came under, whatever it is called now), and `keep latest SOURCE NAME --refs` does it
 later, with `ann#v1` as the NAME of a row; `keep latest '<the line>'` gives the bytes,
-and `keep check --refs-in report.md` opens all of them in a text. The commands above
-are for a day without `keep`.
+and `keep check --refs-in report.md` opens all of them in a text.
 
 More than one line with the same whole hash is the same bytes stored more than
 once, and any of them will do. Two different whole hashes, or no line after all of
@@ -523,8 +545,6 @@ copy is gone.
      true; the count then starts anew. `quiet: none` is refused here. To add `quiet` to a source that has data takes a line
      under `changed`, `{what: quiet, from: none, to: 3d, on: DAY, why: ...}`: it holds from that day on. What was said before
      `quiet` was declared goes on counting for nothing; say it again.
-     **Every program that reads the source has to be 0.5.4 or later first**: an older one calls a `source.yaml` of files with `quiet`
-     invalid, stores nothing there and exits 4 for it (never green), and reads the other sources as before.
 
   1. Days without anything are normal: do not name periods. The look counts, and `every` rings when nobody looks.
      `keep put bank --covers none new.pdf`, and on an empty day `keep put bank --nothing`
@@ -696,8 +716,8 @@ Exit codes, of every command:
   nothing was stored. `latest`: do not use what you got. `diff`: the two were
   compared and differ.
 - 2: the call was not understood; nothing was done.
-- 3: `put`: stored whole, but marked. `add`: stored, but look at it: the command failed,
-  or the arrival is marked.
+- 3: `put`: stored whole, but marked, or put into a project and not compared with a source that may have files that must stay
+  out of it. `add`: the same, or the command failed.
 - 4: it could not be done or looked up at all: no such source, object, row, folder or
   hash, no source declared yet, no `--saw` yet for `--gone`, only one version, seen once, or a
   damaged file for `diff`, or the list, a

@@ -252,6 +252,10 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 	list := (object == "" || o.Cite && s.Kind == Files) && to == ""
 	if s.Kind == Files {
 		now, failed := s.current(all), s.onlyFailed(all)
+		then := map[string]kept{} // what was current when that arrival was the newest: an older version may be so again
+		if o.Since > 0 {
+			then = s.current(slices.DeleteFunc(slices.Clone(all), func(a *arrival) bool { return a.Arrival > o.Since }))
+		}
 		at := map[string]*arrival{}
 		newest := map[string]Member{}
 		for _, a := range all {
@@ -291,7 +295,7 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			if note := moved.movedNote(s.Name, path, m); note != "" && !script { // also when nothing came in here since
 				notes = append(notes, note)
 			}
-			if came.Arrival <= o.Since {
+			if script && came.Arrival <= o.Since || !script && o.Since > 0 && then[path].SHA256 == m.SHA256 {
 				continue
 			}
 			if !script {
@@ -305,6 +309,9 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				if how := failure(k.by.Run, k.by.Notes); how != "" {
 					l.Since = fmt.Sprintf("a command for it has failed since (%s); what it printed is kept as %s", how, k.Path)
 				}
+			}
+			if newest[path].SHA256 != m.SHA256 { // said of a list too: its lines cite an older version
+				l.Passed++
 			}
 			if list && script {
 				l.List = append(l.List, s.scriptEntry(m))
@@ -330,9 +337,6 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				}
 			}
 			l.Objects++
-			if newest[path].SHA256 != m.SHA256 {
-				l.Passed++
-			}
 		}
 		if n := len(notes); n > 0 {
 			if l.Warning = joined(l.Warning, notes[0]); n > 1 {
@@ -369,19 +373,15 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 			if touched <= since {
 				continue
 			}
-			if since > 0 && e.Arrival <= since && list {
-				continue
+			var past []reading
+			var rows []row
+			left := 0
+			if !list || since > 0 {
+				if past, err = s.allOf(all, o); err != nil {
+					return l, errors.Join(err, h.found(s, "", 0))
+				}
+				rows, left = currentRows(past)
 			}
-			l.date(e.TakenFrom, e.Taken)
-			if list {
-				l.List = append(l.List, e)
-				continue
-			}
-			past, err := s.allOf(all, o)
-			if err != nil {
-				return l, errors.Join(err, h.found(s, "", 0))
-			}
-			rows, left := currentRows(past)
 			if since > 0 {
 				then, err := s.allOf(slices.DeleteFunc(slices.Clone(all), func(a *arrival) bool { return a.Arrival > since }), o)
 				if err != nil {
@@ -392,6 +392,14 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 					before[string(was[0].line)] = true
 				}
 				rows = slices.DeleteFunc(rows, func(r row) bool { return before[string(r.line)] })
+				if len(rows) == 0 && (list || to != "") && (e.Arrival <= since || left == 0) { // looked at again, and nothing is new
+					continue
+				}
+			}
+			l.date(e.TakenFrom, e.Taken)
+			if list {
+				l.List = append(l.List, e)
+				continue
 			}
 			if cite {
 				l.List, l.Left = s.rowEntries(o, slices.DeleteFunc(rows, func(r row) bool { return r.fields() == nil }), past), left

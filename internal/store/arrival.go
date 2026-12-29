@@ -142,6 +142,8 @@ type Record struct {
 	NoFrom  []string    `json:"-"` // files whose version before has a note from, and this one has none
 	Unread  string      `json:"-"` // put: where the first row without a readable id or time is, and what it lacks
 
+	Unasked []Unasked `json:"-"` // put into a project: sources whose files may have to stay here, and that could not be compared
+
 	ToCommit string `json:"-"` // put into a project: the line that adds to git what is new there
 }
 

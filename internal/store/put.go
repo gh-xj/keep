@@ -408,11 +408,6 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 			return nil, err
 		}
 	}
-	if s.project && !o.DryRun {
-		if err := h.Enlist(s); err != nil {
-			return nil, fmt.Errorf("%w. %s", err, nothingStored)
-		}
-	}
 	r := &Record{Nothing: said, Counts: counts, Source: s.Name, Put: now.UTC(), Taken: taken.UTC(), Covers: o.Covers,
 		Failed: o.Failed, Partial: o.Partial, Folders: folders, Declared: s.declared(), Looks: looks,
 		Format: 1, Yaml: s.yaml(), By: o.By, Program: h.Program, Notes: notes, Run: o.run.record(), dry: o.DryRun}
@@ -503,6 +498,11 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	for p := range sums {
 		paths = append(paths, filepath.Join(target, filepath.FromSlash(p)))
 	}
+	if !o.DryRun {
+		if err := h.ignore(s); err != nil {
+			return nil, fmt.Errorf("%w. %s", err, nothingStored)
+		}
+	}
 	if n, err := s.inPlainGit(paths); err != nil {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)
 	} else if n > 0 {
@@ -525,6 +525,11 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 
 	if o.DryRun {
 		return r, nil
+	}
+	if s.project { // not before all that can refuse
+		if err := h.Enlist(s); err != nil {
+			return nil, fmt.Errorf("%w. %s", err, nothingStored)
+		}
 	}
 	list := formatSums(sums)
 	r.Sums = hash(list)

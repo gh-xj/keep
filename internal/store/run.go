@@ -135,7 +135,10 @@ type ErrRan struct {
 	Put, Delete     string // commands to copy
 	Failed          bool   // it is no answer, and goes to failed/ when it is handed over
 	Nothing         bool   // it printed nothing, so there is no folder
+	unreached       error  // the refusal, when what was handed over is not the reason for it
 }
+
+func (e ErrRan) Unwrap() error { return e.unreached }
 
 func (e ErrRan) Error() string {
 	text := fmt.Sprintf("the command did run (%s): %s. %s ", e.How, strings.TrimSuffix(e.Why, "."), nothingStored)
@@ -335,6 +338,9 @@ func (h *Home) Run(source string, o RunOptions) (*Record, error) {
 	// From here on the command has run, and it may not be one to run twice: what it printed stays, whatever goes wrong.
 	lost := func(err error) error {
 		e := ErrRan{Why: strings.TrimSpace(strings.TrimSuffix(err.Error(), nothingStored)), How: c.How()}
+		if errors.As(err, new(ErrUnreached)) {
+			e.unreached = ErrUnreached{errors.New(e.Why)} // no more of it: only the exit code hangs on this
+		}
 		files, err := h.setAside(dir, map[string]string{out: path.Base(name), errOut: path.Base(name) + stderrExt})
 		if err != nil {
 			e.NotKept = err.Error()
@@ -494,11 +500,6 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 		name = sameRun(all, under, name, o.Command)
 	}
 	full := path.Join(under, name)
-	if s.project {
-		if _, err := h.staying(); err != nil {
-			return "", fmt.Errorf("%w. Nothing was run", err)
-		}
-	}
 	var places []string
 	for _, full := range []string{full, path.Join(aside(under, name), name)} { // where it goes, and where if it fails
 		if !citable(s.Name, full) {
@@ -515,6 +516,9 @@ func (s *Source) canRun(h *Home, o *RunOptions) (name string, err error) {
 			}
 			places = append(places, filepath.Join(kept+scriptExt, filepath.Base(file)))
 		}
+	}
+	if err := h.ignore(s); err != nil {
+		return "", fmt.Errorf("%w. Nothing was run", err)
 	}
 	if n, err := s.inPlainGit(places); err != nil {
 		return "", fmt.Errorf("%w. Nothing was run", err)

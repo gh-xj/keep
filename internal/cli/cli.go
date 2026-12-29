@@ -21,7 +21,7 @@ import (
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.10.0"
+var version = "0.11.0"
 
 const (
 	exitOK = iota
@@ -85,6 +85,9 @@ type declareCmd struct {
 }
 
 func (c *declareCmd) Run(g *cli) error {
+	if c.Zone == "Local" { // each computer would read it as its own
+		return store.ErrUsage{Text: "--zone takes a name, such as Asia/Shanghai; without it, it is that of this machine"}
+	}
 	s := &store.Source{Name: c.Name, What: c.What, Who: c.Who, Kind: c.Kind, Every: c.Every, Due: c.Due, Quiet: c.Quiet, ID: c.ID, Time: c.Time, From: c.From, Zone: c.Zone, Folder: c.At}
 	if c.Here {
 		if c.At != "" || c.Kind != "" && c.Kind != store.Files {
@@ -108,9 +111,14 @@ func (c *declareCmd) Run(g *cli) error {
 	}
 	if err := g.home.Declare(s); err != nil {
 		if c.Here && errors.Is(err, store.ErrBack) { // nothing to complain about: it is what --here is for
-			fmt.Fprintf(g.out, "%s: %s is on the list of this computer\n", s.Name, s.Folder)
-			g.rules(s)
-			return nil
+			if c.JSON {
+				err = g.jsonThen(map[string]any{"source": s.Name, "folder": s.Folder, "zone": s.Zone, "kind": s.Kind}, "to_commit", g.rules(s))
+			} else {
+				fmt.Fprintf(g.out, "%s: %s is on the list of this computer; days and months are counted in %s\n", s.Name, s.Folder, s.Zone)
+				g.rules(s)
+				err = nil
+			}
+			return errors.Join(err, c.unused(s))
 		}
 		return err // also store.ErrBack: nothing given now was used
 	}
@@ -138,6 +146,21 @@ func (c *declareCmd) Run(g *cli) error {
 	fmt.Fprintf(g.out, "%s: declared in %s; days and months are counted in %s\n", c.Name, s.Yaml(), s.Zone)
 	g.rules(s)
 	return nil
+}
+
+// unused names what was given and differs from the rules that came with the project. These are what holds: a zone that is
+// not taken, and not said, makes other days than the ones that were asked for.
+func (c *declareCmd) unused(s *store.Source) error {
+	out := []string{}
+	for _, x := range [][3]string{{"--what", c.What, s.What}, {"--who", c.Who, s.Who}, {"--zone", c.Zone, s.Zone}, {"--every", c.Every, s.Every}, {"--due", c.Due, s.Due}, {"--quiet", c.Quiet, s.Quiet}, {"--from", c.From, s.From}} {
+		if x[1] != "" && x[1] != x[2] {
+			out = append(out, x[0])
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return fmt.Errorf("its rules were there before and are not changed, so this was not used: %s. They are edited by hand: %s", strings.Join(out, ", "), s.Yaml())
 }
 
 // rules says how the rules of a project get into git, and why at once: they are what keeps git clean off the originals.
@@ -277,6 +300,7 @@ func (c *putCmd) store(g *cli, here *store.Here, place store.Goes, saw, list []b
 	if len(r.Twice) > 0 {
 		fmt.Fprintf(g.err, "%s: note: the same bytes were handed over more than once under one name, and are kept once: %s\n", r.Source, strings.Join(r.Twice, ", "))
 	}
+	g.unasked(r, c.DryRun)
 	for _, d := range r.Doubts {
 		if c.DryRun {
 			fmt.Fprintf(g.err, "%s: this would be marked: %s: %d\n", r.Source, d.Text(), d.Count)
@@ -308,6 +332,9 @@ func (c *putCmd) store(g *cli, here *store.Here, place store.Goes, saw, list []b
 	}
 	if c.JSON {
 		out := map[string]any{"source": r.Source, "arrival": arrival, "dry_run": c.DryRun, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs}
+		if len(r.Unasked) > 0 {
+			out["not_compared_with"] = r.Unasked
+		}
 		if r.Covers != "" {
 			out["covers"], out["counts_up_to"] = r.Covers, r.Filled // null: check does not count it
 		}
@@ -421,6 +448,9 @@ func (c *latestCmd) Run(g *cli) error {
 	if err := c.citation(g); err != nil {
 		return err
 	}
+	if x := strings.TrimSpace(c.Source + " " + c.Object); store.Cited(x) != x {
+		c.Source, c.Object = store.Cited(x), ""
+	}
 	if strings.HasPrefix(c.Source, "keep:") {
 		ref, ok := store.ParseRef(strings.TrimSpace(c.Source + " " + c.Object))
 		given := strings.TrimSpace(c.Source + " " + c.Object)
@@ -431,6 +461,9 @@ func (c *latestCmd) Run(g *cli) error {
 				g.asked = strings.TrimPrefix(given, "keep:")
 				return err
 			}
+		}
+		if source, name, _ := g.home.Finder().Pasted(given); source != "" && name == "" {
+			return store.ErrUsage{Text: "the name of a source stands alone: keep latest " + source}
 		}
 		if text := store.WithoutHash(given); text != "" {
 			return store.ErrUsage{Text: text}
@@ -607,6 +640,7 @@ type lsCmd struct {
 }
 
 func (c *lsCmd) Run(g *cli) error {
+	c.Sources = asOne(c.Sources)
 	if c.Arrivals {
 		return c.arrivals(g)
 	}
@@ -658,6 +692,18 @@ func (c *lsCmd) Run(g *cli) error {
 	return nil
 }
 
+// asOne puts a citation together again that came without quotes, as two words.
+func asOne(names []string) (out []string) {
+	for _, n := range names {
+		if i := len(out) - 1; i >= 0 && strings.HasPrefix(n, "sha256:") {
+			out[i] += " " + n
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
 type checkCmd struct {
 	Sources []string `arg:"" optional:"" name:"source" help:"Default: every declared source."`
 	RefsIn  []string `type:"path" placeholder:"FILE" help:"Instead: open every reference in this text and say which ones do not hold. Also a folder (every text in it that cites something), or - for standard input. More texts can follow: --refs-in reports/*.md. Exits 0 when all hold, 1 when one does not or there is none, 4 when one cannot be looked up now; a script goes by that, or by --json, for each line begins with the name of the text."`
@@ -673,6 +719,7 @@ func (c *checkCmd) Run(g *cli) error {
 	if len(c.RefsIn) > 0 {
 		return c.refs(g)
 	}
+	c.Sources = asOne(c.Sources)
 	defer g.leftover()
 	rs, err := g.home.CheckAll(c.Sources, c.Full)
 	if err != nil {
@@ -883,6 +930,9 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 			} else if len(went) > 0 {
 				text += ". " + strings.Join(went, ". ")
 			}
+			if text2 := g.home.Finder().NotASource(none.Name); text2 != "" && len(went) == 0 && (strings.HasPrefix(c, "ls") || strings.HasPrefix(c, "list")) {
+				text += ".\n" + text2
+			}
 			for _, l := range g.home.OffList(none.Name) {
 				text += ".\n" + l // each ends with a command
 			}
@@ -899,6 +949,25 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 		return exitProblem
 	}
 	return g.code
+}
+
+// unasked says in one line with which sources nobody could compare what went into a project, though it may be theirs and have to stay here.
+func (g *cli) unasked(r *store.Record, dry bool) {
+	if len(r.Unasked) == 0 {
+		return
+	}
+	names, stored, look := []string{}, "stored", "keep check"
+	for _, x := range r.Unasked {
+		names = append(names, x.Source)
+	}
+	if dry {
+		stored = "it would be stored"
+	}
+	if len(names) == 1 {
+		look += " " + names[0]
+	}
+	fmt.Fprintf(g.err, "%s: %s, but not compared with %s, which cannot be read whole and may hold what must stay here: %s\n", r.Source, stored, strings.Join(names, ", "), look)
+	g.code = exitMarked
 }
 
 func (g *cli) unsaid(r *store.Record) {

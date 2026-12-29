@@ -49,8 +49,8 @@ number alone is refused, because every project has its own. The first `add` prin
 
     keep:my-project/T-1/fee.txt sha256:cf773192a18db42f
 
-Several computers may store into a synced project at once. Git gets the rules and the hashes, not the
-originals. See [`docs/format.md`](docs/format.md#a-projects-own-keep).
+Several computers may store into a synced project at once. Git gets the rules and the hashes; no clone has
+the originals, and `git clean -fdx` deletes them. See [`docs/format.md`](docs/format.md#a-projects-own-keep).
 
 ## Data that comes in every day
 
@@ -111,6 +111,10 @@ should have come did not.
 
 ## Know this before you use it
 
+- **It is made for a private machine, and you answer for what you share.** Storing comes first: where `keep` cannot
+  tell whether something is safe to have in a place, it stores it and says so (exit 3). Look at a folder before you
+  sync it, push it or hand it to somebody; `keep` is not there at that moment. What it does know to be private (a
+  source with `stays: here`) it lets into no project.
 - What it stores is **plain text on your disk**, with the path a file came from and the name of your machine
   beside it. Encrypt the disk.
 - **It does not look for passwords, keys or cookies in what you hand it.** Run a scanner such as

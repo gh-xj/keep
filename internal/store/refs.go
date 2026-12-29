@@ -38,6 +38,17 @@ type Ref struct {
 	at, end int // where in the line
 }
 
+// pasted is a citation as people hand it on without its first word, or with the task behind a colon.
+var pasted = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*)[/:][ \t]*([^\n]+ sha256:[0-9a-zA-Z]+)$`)
+
+// Cited gives a citation its keep: back. With a hash behind it a path is nothing else. Other text comes back as it was.
+func Cited(text string) string {
+	if m := pasted.FindStringSubmatch(strings.TrimSpace(text)); m != nil && !strings.HasPrefix(text, "keep:") {
+		return "keep:" + m[1] + "/" + m[2]
+	}
+	return text
+}
+
 func ParseRef(text string) (Ref, bool) {
 	m := refRule.FindStringSubmatch(text)
 	if m == nil {
@@ -318,6 +329,46 @@ func (f *Finder) Where(path string) (source, name string) {
 		source, name = n, rest
 	}
 	return source, name
+}
+
+// Pasted reads what stands where the name of a source is wanted: a citation, whole or without its hash, or SOURCE/NAME. name is ""
+// for the source as a whole; there says that it has something of that name.
+func (f *Finder) Pasted(text string) (source, name string, there bool) {
+	text = strings.TrimPrefix(strings.TrimSpace(text), "keep:")
+	text, _, _ = strings.Cut(text, " sha256:")
+	for _, x := range []string{text, text + "/"} { // where it is now comes first: by the old name nothing is stored
+		if source, name = f.MovedTo(x); source != "" {
+			return source, name, true
+		}
+	}
+	if source, name = f.Where(text); source != "" {
+		return source, name, true
+	}
+	i := strings.IndexAny(text, "/:")
+	if i < 0 {
+		i = len(text)
+	}
+	if !f.home.listed(text[:i]) {
+		return "", "", false
+	}
+	return text[:i], strings.TrimSpace(strings.TrimLeft(text[i:], "/:")), false
+}
+
+// NotASource says what to ask instead, when a citation or a path stands where only the name of a source can, or gives "".
+func (f *Finder) NotASource(text string) string {
+	source, name, there := f.Pasted(text)
+	switch ref := Cited(text); {
+	case source == "":
+		return ""
+	case name == "":
+		return "the name of the source is only " + source
+	case strings.Contains(ref, " sha256:"):
+		return fmt.Sprintf("that is a citation, and the source is only %s. What it stands for: keep latest %s. Whether it holds: echo %s | keep check --refs-in -", source, ShellWord(ref), ShellWord(ref))
+	case !there:
+		return fmt.Sprintf("the source is only %s, and it holds nothing called %q; what there is: keep latest %s", source, name, source)
+	default:
+		return fmt.Sprintf("the source is only %s; what was asked for is in it: %s", source, askFor(source, name))
+	}
 }
 
 func (f *Finder) shelf(name string) (*shelf, error) {

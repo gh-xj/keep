@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -65,6 +66,8 @@ func (c *addCmd) wrong(g *cli) string {
 	}
 	line := call("PROJECT:TASK", words...)
 	switch {
+	case strings.HasPrefix(c.Folder, "keep:"):
+		return c.cited(g)
 	case c.Under != nil:
 		if names, _ := g.home.Names(); c.Source == "" && slices.Contains(names, c.Folder) {
 			return "add has no --under, the folder is the first word: " + call(store.ShellWord(*c.Under), c.Paths...) + " --source " + c.Folder
@@ -154,6 +157,30 @@ func (c *addCmd) wrong(g *cli) string {
 	return ""
 }
 
+// cited is for a citation in place of the folder: what is meant is the folder that it is in.
+func (c *addCmd) cited(g *cli) string {
+	text := "the first word is a folder in the source, not a citation or SOURCE/FOLDER"
+	source, name, there := g.home.Finder().Pasted(c.Folder)
+	s, err := g.home.Open(source)
+	if err != nil {
+		return text + ": " + call("PROJECT:TASK", "FILE")
+	}
+	folder := strings.TrimSuffix(name, "/")
+	if there && folder == name {
+		folder = path.Dir(name)
+	}
+	rest := slices.DeleteFunc(slices.Clone(c.Paths), func(p string) bool { return strings.HasPrefix(p, "sha256:") })
+	if g.dashed {
+		rest = append([]string{"--"}, g.command...)
+	} else if len(rest) == 0 {
+		rest = []string{"FILE"}
+	}
+	if s.InProject() {
+		return text + ": " + call(store.ShellWord(source+":"+folder), rest...)
+	}
+	return text + ": " + call(store.ShellWord(folder), append([]string{"--source", source}, rest...)...)
+}
+
 var bareTask = regexp.MustCompile(`^[A-Z][A-Z0-9]{0,9}-[0-9]+(/|$)`)
 
 var taskLike = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*[:/])?[A-Z][A-Z0-9]{0,9}-[0-9]+(/|$)`)
@@ -181,6 +208,9 @@ func (c *addCmd) Run(g *cli) error {
 		example := "keep add PROJECT:" + c.Folder + " ..."
 		if !taskLike.MatchString(c.Folder) {
 			example = "keep add " + c.at(c.Folder) + " ... --source NAME"
+		}
+		if source, _, _ := g.home.Finder().Pasted(c.Folder); source != "" {
+			return store.ErrUsage{Text: c.cited(g) + ". Nothing was stored or run"}
 		}
 		err = store.ErrUsage{Text: "which project? There is no .keep in this folder or above it, so say it: " + example + ". Nothing was stored or run. Known: " + cmp.Or(strings.Join(names, ", "), "none yet")}
 	}
@@ -231,6 +261,7 @@ func (c *addCmd) command(g *cli, here *store.Here, place store.Goes, notes []str
 	} else if x != nil {
 		fmt.Fprintf(g.err, "%s: the script is too large to keep, or no text, so only its place and hash are written down: %s\n", r.Source, x.Origin)
 	}
+	g.unasked(r, false)
 	for _, d := range r.Doubts {
 		fmt.Fprintf(g.err, "%s: arrival %d is stored but marked: %s: %d. keep check stays red until %s explains or voids it\n", r.Source, r.Arrival, d.Text(), d.Count, r.Yaml)
 		g.code = exitMarked
@@ -285,7 +316,11 @@ func (c *addCmd) command(g *cli, here *store.Here, place store.Goes, notes []str
 	defer g.commit(r)
 	defer g.unsaid(r)
 	if c.JSON {
-		return errors.Join(err, g.jsonThen(map[string]any{"source": r.Source, "arrival": r.Arrival, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "run": r.Run, "output": map[string]any{"lines": r.Said.Lines, "bytes": r.Said.Bytes}}, "to_commit", r.ToCommit, "no_task", noTask))
+		out := map[string]any{"source": r.Source, "arrival": r.Arrival, "handed": r.Handed, "kept": r.Kept, "new_versions": r.Versions, "marked": len(r.Doubts) > 0, "refs": r.Refs, "run": r.Run, "output": map[string]any{"lines": r.Said.Lines, "bytes": r.Said.Bytes}}
+		if len(r.Unasked) > 0 {
+			out["not_compared_with"] = r.Unasked
+		}
+		return errors.Join(err, g.jsonThen(out, "to_commit", r.ToCommit, "no_task", noTask))
 	}
 	if !r.Run.Failed() { // that would read as if all were well
 		fmt.Fprintf(g.err, "%s: arrival %d: %d new files, %d already kept; it printed %s\n", r.Source, r.Arrival, r.Kept, r.Handed-r.Kept, size)

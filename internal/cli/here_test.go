@@ -149,9 +149,8 @@ func TestWhatCannotBeReadIsNoPermission(t *testing.T) { // INV-36
 	w.project("trips", "", "main", "a")
 	f := w.write("in/a.txt", "a\n")
 	w.edit("work", "stays: here\nstay: typo\n")
-	_, e := w.keep(4, "put", f, "--under", "trips:W-1")
-	w.has(e, "work has to be asked first")
-	w.has(e, "Nothing was stored")
+	_, e := w.keep(3, "put", f, "--under", "trips:W-1") // no arrivals in work: never any, or they are gone
+	w.has(e, "not compared with work")
 	b, _ := os.ReadFile(w.p("root/work/source.yaml"))
 	w.write("root/work/source.yaml", strings.Replace(string(b), "stay: typo\n", "", 1))
 	w.keep(0, "put", f, "--under", "trips:W-1")

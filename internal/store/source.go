@@ -439,7 +439,7 @@ func (h *Home) Open(name string) (s *Source, err error) {
 		if err := attached(folder); err != nil {
 			return nil, err
 		}
-		return nil, errGone
+		return nil, fmt.Errorf("%s: %w. What to do: keep check %s", name, errGone, name)
 	}
 	if err != nil {
 		return nil, err
@@ -479,6 +479,11 @@ func (h *Home) Declare(s *Source) error {
 			return noSubmodule(outer, s.Name)
 		}
 	}
+	if _, none := os.Stat(declarationOf(folder)); notThere(none) {
+		if there, _ := os.ReadDir(filepath.Join(folder, "arrivals")); len(there) > 0 {
+			return h.unruled(s.Name, folder)
+		}
+	}
 	if s.Zone == "" {
 		s.Zone = localZone()
 	}
@@ -514,7 +519,7 @@ func (h *Home) Declare(s *Source) error {
 				return fmt.Errorf("%s is declared already, in %s, and %w. Nothing was changed. Attach it", s.Name, at, err)
 			}
 			if there, _ := os.ReadDir(filepath.Join(at, "arrivals")); len(there) > 0 {
-				return fmt.Errorf("%s is declared already, in %s. What it holds is there, but its %s is gone. Nothing was changed. Write that file again: it is the text of \"declaration\" in the newest arrivals/*/record.json that has one", s.Name, at, filepath.Base(declarationOf(at)))
+				return h.unruled(s.Name, at)
 			}
 			return fmt.Errorf("%s is declared already, in %s, and nothing is there now. Nothing was changed. To go on: %s", s.Name, at, h.lostText(s.Name, at))
 		}

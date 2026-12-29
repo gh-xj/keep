@@ -25,7 +25,9 @@ has, and says what is missing.
    two items the same. `keep` never infers these, and says so when one of them
    has been loosened.
 
-6. When in doubt, keep it and say so. An arrival that looks wrong is stored
+6. When in doubt, keep it and say so. `keep` runs on a private machine, and
+   whoever shares data answers for it at the moment of sharing: a doubt is a
+   warning, never a reason not to store. An arrival that looks wrong is stored
    and marked. The only arrivals refused are those that storing would make
    worse: a private file git would hold in plain text, one for a source nobody declared,
    one that the rules forbid (`closed`, `stays: here`), and one that cannot go where the rules
