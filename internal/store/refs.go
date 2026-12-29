@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"encoding/json"
@@ -11,240 +10,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/gh-xj/keep/internal/citetext"
 )
-
-// A reference is the line by which something kept is cited: see docs/format.md. The hash decides,
-// the source and the name say where to look first.
-var refRule = regexp.MustCompile(`keep:([a-z0-9][a-z0-9-]*)/([^\n]*?) sha256:([0-9a-f]{16,64})\b`)
-
-type Ref struct {
-	Source, Name, Sum string
-	Line              int
-	Cut               bool   // in a text: the hash is cut short or mistyped
-	Odd               bool   // in a text: meant as a reference, but written in another way: sha-256:..., (sha256:...)
-	Bare              bool   // in a text: a name without a hash, which is no reference
-	Example           bool   // in a text: the name has a blank, as in keep:notes/<name>, unless something is called that
-	Longer            []Ref  // in a text: other names it can be, longest first, when it seems to hold a mention of another
-	Word              string // in a text: the name up to the first blank, for one that has no hash of its own
-
-	Loose bool // in a text: keep NAME/..., which is a reference only if a source is called that
-	Shown bool // in a text: only shows how to write one: keep:notes/a.md sha256:<hash>
-
-	Quotes bool // in a text: words of the original stand behind it, after says
-
-	at, end int // where in the line
-}
-
-// pasted is a citation as people hand it on without its first word, or with the task behind a colon.
-var pasted = regexp.MustCompile(`^([a-z0-9][a-z0-9-]*)[/:][ \t]*([^\n]+ sha256:[0-9a-zA-Z]+)$`)
-
-// Cited gives a citation its keep: back. With a hash behind it a path is nothing else. Other text comes back as it was.
-func Cited(text string) string {
-	if m := pasted.FindStringSubmatch(strings.TrimSpace(text)); m != nil && !strings.HasPrefix(text, "keep:") {
-		return "keep:" + m[1] + "/" + m[2]
-	}
-	return text
-}
-
-func ParseRef(text string) (Ref, bool) {
-	m := refRule.FindStringSubmatch(text)
-	if m == nil {
-		return Ref{}, false
-	}
-	return Ref{Source: m[1], Name: m[2], Sum: m[3]}, true
-}
-
-// A reference in a text is found more broadly than it is read, so that a damaged one does not pass unseen.
-var (
-	mention     = regexp.MustCompile(`keep:([a-z0-9][a-z0-9-]*)/`)
-	cited       = regexp.MustCompile(`^(.*?)[ \t\x{a0}]+sha256:([0-9A-Za-z]*)`)
-	odd         = regexp.MustCompile(`(?i)\bsha[-_ ]?256\b[^0-9A-Za-z]{0,4}([0-9a-f]{8,})`)
-	wrapped     = regexp.MustCompile(`^[\s>*#/|-]*((?i:sha[-_]?256)\b.*)`) // the hash stands on the next line
-	wholeHash   = regexp.MustCompile(`^[0-9a-f]{16,64}$`)
-	aHash       = regexp.MustCompile(`^(?:[0-9a-fA-F]{4}|[0-9a-fA-F]{1,3}$|[0-9A-Za-z]*[0-9][0-9A-Za-z]{11})`) // somebody meant a hash, not the word for one
-	blankName   = regexp.MustCompile(`(^|/)(\.\.\.|…)($|/)|(^|[/#])<[A-Za-z _-]+>($|[/#])`)                    // keep:notes/... and <name>
-	loosely     = regexp.MustCompile(`(?i)\bkeep(?:[ \t]*[:：∶﹕][ \t/]*|[ \t]+)([\pL\pN][\pL\pN-]*)([/／\\]?)`)  // Keep:, keep：, keep: work/..., keep work/...
-	hashLeft    = regexp.MustCompile(`(?i)sha[-_ ]?256[^0-9A-Za-z]{0,3}([0-9a-f]{12,24})\b`)                   // of about the length of a reference, and not of a whole hash
-	quoted      = regexp.MustCompile(`(?i)^[\x60*_)\]>.,;，。\s\x{a0}]*says\s*[:："'“‘「『]`)                       // the form in which the words relied on are written
-	noPlace     = regexp.MustCompile(`^(?:NAME|FILE|PATH|OBJECT(?:#ID)?)$`)                                    // what a manual writes
-	placeholder = regexp.MustCompile(`^\s*(?:[<\[{(*$]|(?:HASH|HEX|SHA(?:256)?|DIGEST|SUM|[xX]{3,}|N+)\b)`)
-	word        = regexp.MustCompile("^(?:[（]?[^\\s`\"'|<>*…，。、；：（）]+[）]?)+")
-)
-
-// RefsIn reads the references in a text, and what looks like one without being one.
-func RefsIn(f io.Reader) (out []Ref, err error) {
-	r := bufio.NewReader(f)
-	text, starts := "", []int{0} // one line, or more where a hash was moved to the next; where each starts
-	last := false
-	for n := 1; ; n++ {
-		l, err := r.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return out, err
-		}
-		l = strings.TrimRight(l, "\r\n")
-		if m := wrapped.FindStringSubmatch(l); m != nil && len(starts) < 4 && endsOpen(text) {
-			text += " "
-			starts = append(starts, len(text))
-			text += m[1]
-		} else {
-			for _, r := range refsIn(text) {
-				first := n - len(starts)
-				for _, at := range starts[1:] {
-					if r.at >= at {
-						first++
-					}
-				}
-				r.Line, r.Quotes = first, quoted.MatchString(text[r.end:])
-				for i := range r.Longer {
-					r.Longer[i].Line = first
-				}
-				out = append(out, r)
-			}
-			text, starts = l, []int{0}
-		}
-		if errors.Is(err, io.EOF) {
-			if last {
-				return out, nil
-			}
-			last = true // once more, with an empty line, for what is still in text
-		}
-	}
-}
-
-// endsOpen says that the last thing on a line is a name that has no hash yet.
-func endsOpen(line string) bool {
-	if !strings.Contains(strings.ToLower(line), "keep") {
-		return false
-	}
-	refs := refsIn(line)
-	if len(refs) == 0 || !refs[len(refs)-1].Bare || refs[len(refs)-1].Source == "" {
-		return false
-	}
-	r := refs[len(refs)-1]
-	name := strings.TrimRight(line[r.at:], " \t\u00a0`*_(")
-	last := name[strings.LastIndexAny(name, " \t")+1:] // a name with blanks ends in something like 1.txt, a sentence does not
-	return last == name || strings.ContainsAny(strings.TrimRight(last, ".,;:!?"), ".#")
-}
-
-// refsIn reads one line: first what is written as a reference, then, in what is left of the line,
-// whatever somebody may have meant as one. Nothing with such a hash or such a name is passed over.
-func refsIn(line string) (out []Ref) {
-	if low := strings.ToLower(line); !strings.Contains(low, "keep") && !strings.Contains(low, "256") {
-		return nil
-	}
-	if !strings.Contains(strings.ToLower(line), "keep") { // a list of hashes can be long
-		for _, m := range hashLeft.FindAllStringSubmatchIndex(line, -1) {
-			out = append(out, Ref{Bare: true, Sum: line[m[2]:m[3]], at: m[0], end: m[1]})
-		}
-		return out
-	}
-	out = written(line)
-	left := []byte(line)
-	for _, r := range out {
-		for i := r.at; i < r.end; i++ {
-			left[i] = 0
-		}
-	}
-	rest := string(left)
-	all := loosely.FindAllStringSubmatchIndex(rest, -1)
-	for i, m := range all {
-		end := len(rest)
-		if i+1 < len(all) {
-			end = all[i+1][0]
-		}
-		if z := strings.IndexByte(rest[m[1]:end], 0); z >= 0 {
-			end = m[1] + z
-		}
-		after, source, slash := rest[m[1]:end], rest[m[2]:m[3]], m[4] < m[5]
-		r := Ref{Source: strings.ToLower(source), Word: strings.TrimRight(word.FindString(after), ".,;:!?)]}_"), at: m[0], end: m[1]}
-		if strings.HasPrefix(rest[m[0]:], "keep") && (noPlace.MatchString(r.Word) || source == "SOURCE" && !odd.MatchString(after)) { // in a manual
-			for k := m[0]; k < end; k++ {
-				left[k] = 0
-			}
-			continue
-		}
-		colon := strings.ContainsAny(rest[m[0]:m[2]], ":：∶﹕")
-		r.Loose = !colon || strings.ContainsAny(rest[m[0]:m[2]], " \t")
-		o := odd.FindStringSubmatchIndex(after)
-		switch {
-		case o != nil && (slash || colon) && strings.Trim(after[len(r.Word):max(o[0], len(r.Word))], " \t\u3000\u00a0`*_(（[") == "" && !strings.HasSuffix(r.Word, "@"):
-			r.Sum, r.Cut, r.Odd, r.end = after[o[2]:o[3]], true, true, m[1]+o[1]
-			out = append(out, r)
-		case slash && colon && !strings.ContainsAny(rest[m[0]:m[2]], " \t"):
-			r.Bare = true
-			out = append(out, r)
-		default:
-			continue
-		}
-		for k := r.at; k < r.end; k++ {
-			left[k] = 0
-		}
-	}
-	for _, m := range hashLeft.FindAllStringSubmatchIndex(string(left), -1) {
-		out = append(out, Ref{Bare: true, Sum: string(left[m[2]:m[3]]), at: m[0], end: m[1]})
-	}
-	slices.SortStableFunc(out, func(a, b Ref) int { return a.at - b.at })
-	return out
-}
-
-// written reads what begins as a reference does. A mention without a hash before one that has it can be
-// part of its name.
-func written(line string) (out []Ref) {
-	var open []Ref
-	bare := func() {
-		for _, r := range open {
-			r.Bare = true
-			out = append(out, r)
-		}
-		open = nil
-	}
-	all := mention.FindAllStringSubmatchIndex(line, -1)
-	for i, m := range all {
-		end := len(line)
-		if i+1 < len(all) {
-			end = all[i+1][0]
-		}
-		rest := line[m[1]:end]
-		r := Ref{Source: line[m[2]:m[3]], Word: strings.TrimRight(word.FindString(rest), ".,;:!?)]}_"), at: m[0], end: m[1]}
-		r.end += len(r.Word)
-		c := cited.FindStringSubmatchIndex(rest)
-		o := odd.FindStringSubmatchIndex(rest)
-		if o != nil && !strings.ContainsAny(rest[o[0]:o[2]], ":=") && strings.ContainsAny(strings.TrimRight(strings.TrimPrefix(rest[:o[0]], r.Word), " \t`*_(["), " \t") {
-			o = nil // In keep:notes/a.md the checksum (sha256 ...) is of something else
-		}
-		switch {
-		case c != nil && aHash.MatchString(rest[c[4]:c[5]]):
-			for k := range open {
-				x := &open[k]
-				x.Name, x.Sum, x.Cut = line[x.at+len("keep:"+x.Source+"/"):m[1]]+rest[:c[3]], rest[c[4]:c[5]], !wholeHash.MatchString(rest[c[4]:c[5]])
-			}
-			r.Name, r.Sum, r.Cut, r.Example, r.Longer = rest[:c[3]], rest[c[4]:c[5]], !wholeHash.MatchString(rest[c[4]:c[5]]), blankName.MatchString(rest[:c[3]]), open
-			r.end = m[1] + c[1]
-			open = nil
-			out = append(out, r)
-		case o != nil:
-			bare()
-			r.Name, r.Sum, r.Cut, r.Odd, r.Example = r.Word, rest[o[2]:o[3]], true, true, blankName.MatchString(r.Word)
-			r.end = m[1] + o[1]
-			out = append(out, r)
-		case c != nil && !placeholder.MatchString(rest[c[4]:]): // sha256: and nothing after it, or something else, such as TODO
-			bare()
-			r.Bare, r.end = true, m[1]+c[1]
-			out = append(out, r)
-		case c != nil: // keep:notes/a.md sha256:<hash> shows how to write one
-			bare()
-			r.Shown, r.end = true, m[1]+c[1]
-			out = append(out, r)
-		default:
-			open = append(open, r)
-		}
-	}
-	bare()
-	return out
-}
 
 // ErrNoBytes says that no kept bytes have that hash.
 var ErrNoBytes error = ErrUnreached{errors.New("nothing that is kept has that hash")}
@@ -288,7 +58,7 @@ func (f *Finder) Where(path string) (source, name string) {
 	if err != nil {
 		return "", ""
 	}
-	path = cleanName(path)
+	path = citetext.CleanName(path)
 	for _, n := range names {
 		rest, whole := strings.CutPrefix(path, n+"/")
 		if !whole { // as add and --under write it
@@ -305,7 +75,7 @@ func (f *Finder) Where(path string) (source, name string) {
 		has := func(p string) bool {
 			return slices.ContainsFunc(s.all, func(a *arrival) bool {
 				return slices.ContainsFunc(a.Set, func(m Member) bool {
-					return cleanName(m.Path) == p || strings.HasSuffix(p, "/") && strings.HasPrefix(m.Path, p)
+					return citetext.CleanName(m.Path) == p || strings.HasSuffix(p, "/") && strings.HasPrefix(m.Path, p)
 				})
 			})
 		}
@@ -357,7 +127,7 @@ func (f *Finder) Pasted(text string) (source, name string, there bool) {
 // NotASource says what to ask instead, when a citation or a path stands where only the name of a source can, or gives "".
 func (f *Finder) NotASource(text string) string {
 	source, name, there := f.Pasted(text)
-	switch ref := Cited(text); {
+	switch ref := citetext.Cited(text); {
 	case source == "":
 		return ""
 	case name == "":
@@ -409,9 +179,9 @@ func (f *Finder) shelf(name string) (*shelf, error) {
 
 // Look says more about a reference to a file whose bytes are there: false when the source it names
 // has them under that name only in a void arrival.
-func (f *Finder) Look(r Ref) (e *Entry, named bool, age Age) {
+func (f *Finder) Look(r citetext.Ref) (e *Entry, named bool, age Age) {
 	x, went := f.went(r)
-	if went && f.moved[r.key()].Went {
+	if went && f.moved[refKey(r)].Went {
 		return f.Look(x) // what is known of it is known there
 	}
 	e, named, age = f.look(r)
@@ -433,9 +203,9 @@ const (
 )
 
 // look is Look in the source that the reference names.
-func (f *Finder) look(r Ref) (e *Entry, named bool, age Age) {
+func (f *Finder) look(r citetext.Ref) (e *Entry, named bool, age Age) {
 	s, err := f.shelf(r.Source)
-	if err != nil || f.moved[r.key()] != (Moved{}) {
+	if err != nil || f.moved[refKey(r)] != (Moved{}) {
 		return nil, true, Newest
 	}
 	if s.source.Kind == Rows {
@@ -445,7 +215,7 @@ func (f *Finder) look(r Ref) (e *Entry, named bool, age Age) {
 		return nil, s.counts(r), age
 	}
 	for _, m := range s.sets[r.Sum[:16]] { // the line has no line break in it, and no blank at the end
-		if !m.void && cleanName(m.Path) == cleanName(r.Name) && strings.HasPrefix(m.SHA256, r.Sum) {
+		if !m.void && citetext.CleanName(m.Path) == citetext.CleanName(r.Name) && strings.HasPrefix(m.SHA256, r.Sum) {
 			r.Name = m.Path
 			break
 		}
@@ -490,7 +260,7 @@ func (f *Finder) look(r Ref) (e *Entry, named bool, age Age) {
 // Meant settles what a reference in a text stands for: the longest name that something has. It gives
 // false for a line that only shows how to write one, which takes a source that can tell: in a damaged
 // one a name that is not found may be what was lost.
-func (f *Finder) Meant(r Ref) (Ref, bool) {
+func (f *Finder) Meant(r citetext.Ref) (citetext.Ref, bool) {
 	for _, x := range r.Longer {
 		if there, _ := f.called(x); there {
 			return x, true
@@ -505,7 +275,7 @@ func (f *Finder) Meant(r Ref) (Ref, bool) {
 
 // called says whether the source has, or points at, something of that name, whatever its bytes, and
 // whether that is sure.
-func (f *Finder) called(r Ref) (there, sure bool) {
+func (f *Finder) called(r citetext.Ref) (there, sure bool) {
 	s, err := f.shelf(r.Source)
 	if err != nil {
 		return false, errors.As(err, new(ErrUndeclared))
@@ -515,10 +285,10 @@ func (f *Finder) called(r Ref) (there, sure bool) {
 		return err == nil, s.whole && (err == nil || errors.As(err, new(ErrUnreached)))
 	}
 	for _, a := range s.all {
-		if slices.ContainsFunc(a.Set, func(m Member) bool { return cleanName(m.Path) == cleanName(r.Name) }) {
+		if slices.ContainsFunc(a.Set, func(m Member) bool { return citetext.CleanName(m.Path) == citetext.CleanName(r.Name) }) {
 			return true, true
 		}
-		if a.Run != nil && a.Run.Script != nil && cleanName(a.Run.Script.Path) == cleanName(r.Name) {
+		if a.Run != nil && a.Run.Script != nil && citetext.CleanName(a.Run.Script.Path) == citetext.CleanName(r.Name) {
 			return true, true
 		}
 	}
@@ -557,7 +327,7 @@ func (e ErrMisnamed) Error() string {
 	return "these bytes were never kept under that name; name or hash is wrong"
 }
 
-func (r Ref) key() string { return r.Source + "/" + r.Name + " " + r.Sum }
+func refKey(r citetext.Ref) string { return r.Source + "/" + r.Name + " " + r.Sum }
 
 // Moved says where a reference that holds was found, when that is not where it says.
 type Moved struct {
@@ -568,7 +338,7 @@ type Moved struct {
 }
 
 // How says it without the name.
-func (m Moved) How(r Ref) string {
+func (m Moved) How(r citetext.Ref) string {
 	switch {
 	case m.Went:
 		if m.Void != "" {
@@ -583,13 +353,13 @@ func (m Moved) How(r Ref) string {
 	return fmt.Sprintf("the source it names cannot be read here; found in %q", m.Source)
 }
 
-func (f *Finder) Moved(r Ref) Moved { return f.moved[r.key()] }
+func (f *Finder) Moved(r citetext.Ref) Moved { return f.moved[refKey(r)] }
 
 // Open writes the bytes a reference stands for. Nothing is written unless they are the right ones and
 // have that name in the source it names. When that source is not known here, or is damaged, others are
 // looked through: a source may have been renamed, and then the hash decides for a file.
 // The answer depends on nothing else that this Finder was asked.
-func (f *Finder) Open(r Ref, w io.Writer) error {
+func (f *Finder) Open(r citetext.Ref, w io.Writer) error {
 	names, err := f.home.Names()
 	if err != nil {
 		return err
@@ -600,14 +370,14 @@ func (f *Finder) Open(r Ref, w io.Writer) error {
 		object := ""
 		if object, last = own.open(f.home, r, w, true); last == nil {
 			if object != "" {
-				f.moved[r.key()] = Moved{Source: r.Source}
+				f.moved[refKey(r)] = Moved{Source: r.Source}
 			} else if x, went := f.went(r); went { // void where it was, and good where it is
 				_, here, _ := f.look(r)
 				if _, there, _ := f.look(x); there && !here {
 					if f.opensElsewhere(r, io.Discard) {
-						m := f.moved[r.key()]
+						m := f.moved[refKey(r)]
 						_, m.Void = own.voidFor(r)
-						f.moved[r.key()] = m
+						f.moved[refKey(r)] = m
 					}
 				}
 			}
@@ -646,7 +416,7 @@ func (f *Finder) Open(r Ref, w io.Writer) error {
 			return ErrMisnamed{reference(n, x.Name, r.Sum)}
 		case err == nil:
 			if !named {
-				f.moved[r.key()] = Moved{Source: n, Renamed: x.Name != r.Name}
+				f.moved[refKey(r)] = Moved{Source: n, Renamed: x.Name != r.Name}
 			}
 			return nil
 		case errors.As(err, new(ErrMisnamed)):
@@ -681,7 +451,7 @@ func (e ErrNotHere) Unwrap() error { return ErrUnreached{e.Err} }
 
 // opensElsewhere tries the project that a file moved into. The source it was cited from may still be there, and may never have
 // had the bytes.
-func (f *Finder) opensElsewhere(r Ref, w io.Writer) bool {
+func (f *Finder) opensElsewhere(r citetext.Ref, w io.Writer) bool {
 	x, ok := f.went(r)
 	if !ok {
 		return false
@@ -691,13 +461,13 @@ func (f *Finder) opensElsewhere(r Ref, w io.Writer) bool {
 		_, err = s.open(f.home, x, w, false)
 	}
 	if err == nil {
-		f.moved[r.key()] = Moved{Source: x.Source, Went: true}
+		f.moved[refKey(r)] = Moved{Source: x.Source, Went: true}
 	}
 	return err == nil
 }
 
 // went gives the reference by which a file is cited since it moved into a project.
-func (f *Finder) went(r Ref) (Ref, bool) {
+func (f *Finder) went(r citetext.Ref) (citetext.Ref, bool) {
 	names, _ := f.home.Names()
 	for _, n := range names {
 		s, err := f.shelf(n)
@@ -705,12 +475,12 @@ func (f *Finder) went(r Ref) (Ref, bool) {
 			continue
 		}
 		for _, m := range s.sets[r.Sum[:16]] {
-			if m.Was != "" && cleanName(m.Was) == cleanName(r.Source+"/"+r.Name) && strings.HasPrefix(m.SHA256, r.Sum) {
-				return Ref{Source: n, Name: m.Path, Sum: r.Sum}, true
+			if m.Was != "" && citetext.CleanName(m.Was) == citetext.CleanName(r.Source+"/"+r.Name) && strings.HasPrefix(m.SHA256, r.Sum) {
+				return citetext.Ref{Source: n, Name: m.Path, Sum: r.Sum}, true
 			}
 		}
 		for _, w := range f.anywhere(r.Source + "/" + r.Name) {
-			if x := (Ref{Source: n, Name: w.name, Sum: r.Sum}); w.project == n && s.has(x) { // these very bytes are there
+			if x := (citetext.Ref{Source: n, Name: w.name, Sum: r.Sum}); w.project == n && s.has(x) { // these very bytes are there
 				return x, true
 			}
 		}
@@ -719,8 +489,8 @@ func (f *Finder) went(r Ref) (Ref, bool) {
 }
 
 // Void says of a reference that Look finds only in void arrivals which one that is, and why it is void.
-func (f *Finder) Void(r Ref) (text, why string) {
-	if x, went := f.went(r); went && f.moved[r.key()].Went {
+func (f *Finder) Void(r citetext.Ref) (text, why string) {
+	if x, went := f.went(r); went && f.moved[refKey(r)].Went {
 		r = x
 	}
 	s, err := f.shelf(r.Source)
@@ -739,7 +509,7 @@ func (f *Finder) Void(r Ref) (text, why string) {
 }
 
 // voidFor gives the void arrivals that have these bytes under this name, and what the declaration says of the first.
-func (s *shelf) voidFor(r Ref) (found []int, why string) {
+func (s *shelf) voidFor(r citetext.Ref) (found []int, why string) {
 	for _, a := range s.all {
 		if !a.void || !s.brought(a, r) {
 			continue
@@ -748,7 +518,7 @@ func (s *shelf) voidFor(r Ref) (found []int, why string) {
 			continue
 		}
 		for _, v := range s.source.Void {
-			if v.Arrival == a.Arrival {
+			if int(v.Arrival) == a.Arrival {
 				why = cmp.Or(strings.Join(strings.Fields(v.Why), " "), "no reason is given")
 				break
 			}
@@ -758,7 +528,7 @@ func (s *shelf) voidFor(r Ref) (found []int, why string) {
 }
 
 // brought says that this arrival has the bytes under this name.
-func (s *shelf) brought(a *arrival, r Ref) bool {
+func (s *shelf) brought(a *arrival, r citetext.Ref) bool {
 	if s.source.Kind == Rows {
 		for i := strings.LastIndexByte(r.Name, '#'); i > 0; i = strings.LastIndexByte(r.Name[:i], '#') {
 			if marks, _ := a.marks(r.Name[:i]); marks[r.Sum[:16]] {
@@ -768,16 +538,16 @@ func (s *shelf) brought(a *arrival, r Ref) bool {
 		return false
 	}
 	is := func(name, sum string) bool {
-		return cleanName(name) == cleanName(r.Name) && strings.HasPrefix(sum, r.Sum)
+		return citetext.CleanName(name) == citetext.CleanName(r.Name) && strings.HasPrefix(sum, r.Sum)
 	}
 	return a.Run != nil && a.Run.Script != nil && is(a.Run.Script.Path, a.Run.Script.SHA256) ||
 		slices.ContainsFunc(a.Set, func(m Member) bool { return is(m.Path, m.SHA256) })
 }
 
 // has says that a source of files kept these bytes under this name, void or not.
-func (s *shelf) has(r Ref) bool {
+func (s *shelf) has(r citetext.Ref) bool {
 	return slices.ContainsFunc(s.sets[r.Sum[:16]], func(m heldAs) bool {
-		return cleanName(m.Path) == cleanName(r.Name) && strings.HasPrefix(m.SHA256, r.Sum)
+		return citetext.CleanName(m.Path) == citetext.CleanName(r.Name) && strings.HasPrefix(m.SHA256, r.Sum)
 	})
 }
 
@@ -793,7 +563,7 @@ func (s *shelf) called(sum string) string {
 
 // open gives the bytes when they have that name here. For a row it says which object has it, if
 // that is another one than the reference says; these are only looked through when all is true.
-func (s *shelf) open(h *Home, r Ref, w io.Writer, all bool) (object string, err error) {
+func (s *shelf) open(h *Home, r citetext.Ref, w io.Writer, all bool) (object string, err error) {
 	if s.source.Kind == Rows {
 		return s.openRow(h, r, w, all)
 	}
@@ -835,7 +605,7 @@ func (s *shelf) open(h *Home, r Ref, w io.Writer, all bool) (object string, err 
 	return "", ErrNoBytes
 }
 
-func (s *shelf) openRow(h *Home, r Ref, w io.Writer, all bool) (object string, err error) {
+func (s *shelf) openRow(h *Home, r citetext.Ref, w io.Writer, all bool) (object string, err error) {
 	wrong := ""
 	try := func(o string) []byte {
 		for _, l := range s.readRows(h, o)[r.Sum[:16]] {
@@ -894,9 +664,9 @@ func (s *shelf) nameOf(line []byte) string { return row{line: line}.name(s.sourc
 
 // isCalled says whether a row has this id, also when the id is written in another way: 7.0 for 7.
 func (s *shelf) isCalled(line []byte, id string) bool {
-	id = cleanName(id)
+	id = citetext.CleanName(id)
 	for _, fields := range s.ids() {
-		if cleanName(row{line: line}.name(fields)) == id {
+		if citetext.CleanName(row{line: line}.name(fields)) == id {
 			return true
 		}
 		var m map[string]json.RawMessage
@@ -915,13 +685,8 @@ func (s *shelf) isCalled(line []byte, id string) bool {
 	return false
 }
 
-// cleanName is a name as a reference writes it, on one line.
-func cleanName(name string) string {
-	return strings.TrimRight(strings.NewReplacer("\n", " ", "\r", " ").Replace(name), " \t\u00a0")
-}
-
 // outdated says whether the row has a newer version.
-func (s *shelf) outdated(r Ref) bool {
+func (s *shelf) outdated(r citetext.Ref) bool {
 	for i := strings.LastIndexByte(r.Name, '#'); i > 0; i = strings.LastIndexByte(r.Name[:i], '#') {
 		o := r.Name[:i]
 		if s.latest[o] == nil {
@@ -964,9 +729,6 @@ func namesOf(all []*arrival) map[string][]string {
 	return out
 }
 
-// Placeholder says that a name is what a manual writes where a name belongs.
-func Placeholder(name string) bool { return noPlace.MatchString(name) }
-
 // Known says whether there is a source of that name, also when it cannot be read: that is said elsewhere.
 func (f *Finder) Known(name string) bool {
 	is, ok := f.known[name]
@@ -979,7 +741,7 @@ func (f *Finder) Known(name string) bool {
 }
 
 // counts says whether an arrival that is not void brought this row, or saw it again.
-func (s *shelf) counts(r Ref) bool {
+func (s *shelf) counts(r citetext.Ref) bool {
 	if !s.whole { // the arrival that brought it again may be the one that is lost
 		return true
 	}

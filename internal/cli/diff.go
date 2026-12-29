@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/gh-xj/keep/internal/citetext"
 	"github.com/gh-xj/keep/internal/store"
 )
 
@@ -20,10 +21,10 @@ func (c *diffCmd) Run(g *cli) error {
 	if c.Name == "" || strings.HasPrefix(c.Name, "sha256:") {
 		return c.one(g)
 	}
-	c.Source, c.Name = store.Cited(c.Source), store.Cited(c.Name)
+	c.Source, c.Name = citetext.Cited(c.Source), citetext.Cited(c.Name)
 	if strings.HasPrefix(c.Source, "keep:") {
-		a, ok := store.ParseRef(strings.TrimSpace(c.Source))
-		b, ok2 := store.ParseRef(strings.TrimSpace(c.Name))
+		a, ok := citetext.ParseRef(strings.TrimSpace(c.Source))
+		b, ok2 := citetext.ParseRef(strings.TrimSpace(c.Name))
 		if !ok || !ok2 {
 			for _, x := range []string{c.Source, c.Name} {
 				if text := g.home.Finder().Short(x); text != "" {

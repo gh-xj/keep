@@ -5,7 +5,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // toCommit gives the line that puts into git what an arrival of a project added to it: the hashes, and the rules where git
@@ -55,6 +57,47 @@ func gitSays(top string, args ...string) ([]byte, error) {
 		}
 	}
 	return c.Output()
+}
+
+// added gives the text of a file as git add took it last, where no commit has that text: it stands in the index of git and
+// nowhere else, so no line that keep prints may write over it there. of is the time that the file had then, zero where git does
+// not say it. It is nil for a file that git does not have like that, and for a text of nothing but white space.
+func added(top, file string) (text []byte, of time.Time) {
+	out, err := gitSays(top, "--literal-pathspecs", "ls-files", "-s", "--debug", "--", file)
+	if err != nil {
+		return nil, of
+	}
+	id, entries := "", 0
+	for _, l := range strings.Split(string(out), "\n") {
+		if at, found := strings.CutPrefix(l, "  mtime: "); found {
+			sec, nsec, _ := strings.Cut(at, ":")
+			s, err := strconv.ParseInt(sec, 10, 64)
+			n, err2 := strconv.ParseInt(nsec, 10, 64)
+			if err == nil && err2 == nil && s > 0 {
+				of = time.Unix(s, n)
+			}
+		} else if l != "" && !strings.HasPrefix(l, " ") {
+			entry, _, _ := strings.Cut(l, "\t") // mode, hash and stage: one that is not 0 is a side of a merge
+			if f := strings.Fields(entry); len(f) == 3 && strings.HasPrefix(f[0], "100") && f[2] == "0" {
+				id = f[1]
+			}
+			entries++
+		}
+	}
+	if id == "" || entries != 1 {
+		return nil, time.Time{}
+	}
+	if has, err := gitSays(top, "--literal-pathspecs", "ls-tree", "HEAD", "--", file); err == nil { // an error: no commit yet
+		entry, _, _ := strings.Cut(string(has), "\t")
+		if f := strings.Fields(entry); len(f) == 3 && f[2] == id {
+			return nil, time.Time{}
+		}
+	}
+	text, err = gitSays(top, "cat-file", "blob", id)
+	if err != nil || len(strings.TrimSpace(string(text))) == 0 {
+		return nil, time.Time{}
+	}
+	return text, of
 }
 
 // typed gives the words by which git and these files are called from any folder: whoever copies them may stand elsewhere by then.

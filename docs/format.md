@@ -14,6 +14,10 @@ and only a person or an agent edits `source.yaml` and `config.yaml`.
 <folder>/arrivals/000007/saw.txt       which names came to the source or left it, see below
 <folder>/.last                         number and record hash of the newest arrival
 <at>/arrivals/NUMBER/files/...         large files of a project, see below; <at>/source names it
+<at>/.incoming/NUMBER-HEX/             where a put builds them; HEX stands for the project
+<at>/.incoming/NUMBER-HEX.of           what that put built, until its arrival is in place
+<at>/.incoming/source-HEX              <at>/source while it is built; it stays when a put is killed just then
+<at>/left-NUMBER-TIME/                 what a killed put had left under NUMBER; no arrival of the project speaks of it
 
 <project>/.keep/config.yaml            a source that a project carries: its rules, edited by hand
 <project>/.keep/.gitignore             written by keep
@@ -58,10 +62,17 @@ look-in: [~/projects]
 A path may begin with `~`, the home folder of this computer. One that is not whole starts
 from the folder of `sources.yaml`, not from the current folder. A project can be written as
 `{folder: ..., large: ...}`: `large` is where this computer has its large files, in place of
-`large: at` of the project, or `none` when it has none of them. `look-in` is no source:
+`large: at` of the project, or `none` when it has none of them. When a project gets another
+name in its `config.yaml`, as through git, nothing is stored or read by either name until the
+new one is written in the place of the old one in its line here, by hand, and the rest of the
+line stays; `check` and `declare --here` say so. `look-in` is no source:
 below each of its folders `check` and `ls` look for every `.keep` with a `config.yaml`, and
 report one that the list does not have (`not-listed`), and a folder they cannot look into
 (`unreadable`). `.git` and `node_modules` are passed over.
+
+The list is edited by hand too, and `keep declare` adds one line at its end: what stands there stays as it was written,
+comments too. Only a list that is written whole between `{` and `}` takes no line behind it; one without a comment is then written anew, and for one with a comment `declare` gives the line to add by hand,
+inside the braces and behind a comma. A `put` into a project that is not on such a list stores all the same, and gives that line in a note.
 
 ## A project's own .keep
 
@@ -89,7 +100,7 @@ source outside of a project. The fields of `source.yaml` for files (`every`, `du
 
 **A new computer.** The `.keep` that one stands in counts also when the list does not have it:
 `check`, `latest` and `ls` work there, and `--under NAME:TASK` finds it; `check` notes that from another folder nobody sees it. The first `put` or
-`add` that stores puts it on the list, as `keep declare --here` does. A refusal and
+`add` that stores puts it on the list, as `keep declare --here` does, or says what to write there by hand. A refusal and
 `--dry-run` write nothing. No two sources of one computer have one name.
 
 **git work trees.** `git worktree remove` deletes what git ignores, and git ignores the
@@ -130,9 +141,11 @@ only in capitals, `-`, `_` or blanks (`w0040`); nothing is put there instead.
 every time. It takes no `--covers`, so a source with periods or with rows takes `put`.
 
 **was.** After a folder of a source has moved into a project (`was: [notes/trips]`),
-`keep put notes --under trips/TASK` stores into the project and says so. Anything else that
-would go below the old folder in `notes`, such as `--name trips/...` or another case of
-`trips`, is refused with the `--under` to say. An old citation is opened in the project by the
+`keep put notes --under trips/TASK` stores into the project and says so, in whatever capitals `trips` is
+typed there: a folder before a task is read as the name of a project is. So where the old folder has a capital
+letter of its own (`was: [notes/Trips]`), that command is refused with the line to say, as is anything else that
+would go below the old folder in `notes`, such as `--name trips/...` or a task in other capitals
+(`trips/w-0040`). An old citation is opened in the project by the
 `was` of a member in `record.json` (below), or by the `was` of `config.yaml` when the project
 has those bytes under the rest of the name. Asked by the old name, `latest` and `diff` go on
 answering from `notes`, and note it when the project has another version under the rest of the name;
@@ -140,7 +153,8 @@ answering from `notes`, and note it when the project has another version under t
 is in the project says the `was` of that very member. For its neighbours, what was moved out of the same old folder decides, then what was
 moved out of the folder above, and at last the line in `config.yaml`. One file that has another place by itself says nothing of the
 others. When this leaves several places, or two projects have the same `was` and the records do not say whose the folder is, `put` and `add`
-store nothing (exit 2) and give the line to copy for each, and `latest` says that it may be there. Without a line in `config.yaml` the
+store nothing (exit 2) and give the line to copy for each, and `latest` says that it may be there. So they do when a project without a line has records of that
+very folder or file, and the one with the line for the folder above has none. Without a line in `config.yaml` the
 `was` of the members counts for reading only, and what is stored under the old name stays in `notes`. A project
 that cannot be read, or not whole, stops none of this; `latest`, `diff` and `check --refs-in` note it, and `put` and `add` into a folder of a source
 store there and exit 3. What moved is then read from a `config.yaml` with a mistake in it, or from the records.
@@ -167,7 +181,7 @@ the old source as long as that is on the list. A source that has to go on ringin
    other folders, then mend its line. The hash of the finished `SHA256SUMS` goes into `sums`.
 5. In `config.yaml`: the lines under `void`, `explained` and `changed`, with the new numbers. A forgotten `void` brings a wrong arrival back, and
    nothing rings unless it was marked. The records say which `every` and `due` were in force, and a project has none: `check` rings, and gives the
-   two lines for `changed`. For days of `--nothing` add `{what: quiet, from: 3d, to: none, on: TODAY, why: ...}` yourself, with the old `quiet`; do not explain them one by one.
+   two lines for `changed`. For days of `--nothing` add `{what: quiet, from: 3d, to: none, on: TODAY, why: "..."}` yourself, with the old `quiet`; do not explain them one by one.
    After that nobody hears of a look that is late or of a month missing at the end; one missing in between still rings. Keeping
    the old `every` or `due` keeps that, but then `add` is refused, and only `put --covers` stores. The periods of two sources in one project count together: one fills a hole of the other.
 6. When all else in the records is right, from the first on: `previous` is the SHA-256 of the `record.json` before it as it is now; the very first
@@ -224,7 +238,8 @@ there is none, or into the folder around it. Only `.DS_Store` and `._*` are pass
 and each `SHA256SUMS`. So git has the rules, the names of the files and their hashes. The originals
 and `record.json` (command lines, notes, addresses, paths) stay out. Who has only git sees what is
 missing. A file of `files/` or a `record.json` that git would hold is refused and reported
-(`plain-in-git`); `keep declare --here` writes a lost or changed `.gitignore` again.
+(`plain-in-git`). `keep declare --here` writes a `.gitignore` again that is lost, or that git says lets one of those in, and
+then names the lines that are gone with it. Lines added by hand to one that keeps them out stay as they are.
 A `.gitignore` takes out nothing that git has already: after `git add -f`, `check` names the command that does.
 `git clean -x` deletes the originals: back up the folder like any other. So does `git clean -fd`, run twice, as long as
 `.gitignore` is not in git: the first run deletes that, and every `SHA256SUMS` that is not in git yet. `keep declare --here`
@@ -232,25 +247,72 @@ says what to commit; `check` has a note, no problem, when such a list is older t
 `SHA256SUMS` that is gone it gives the line that writes it again from the files.
 When `.git` is a file that names a folder which is not on this computer, as in a synced folder whose
 repository is on another one, git cannot be asked. Then that `.gitignore` answers: stored is only when it is
-byte for byte as `keep` writes it, with no other `.gitignore` in `arrivals/`, and a note says so. Commit on
-the computer that has the repository.
+byte for byte as `keep` writes it, with no other `.gitignore` in `arrivals/`, and a note says so; `keep declare --here`
+writes any other again there. Commit on the computer that has the repository.
 
 **Too large for the project.** With `large`, a file above `over` is stored below `at`, as
 `<at>/arrivals/NUMBER/files/...`, and a link stands at its place in the project. Its member in
 `record.json` has `outside: true` and no path: `config.yaml`, or `large` in `sources.yaml`,
 says where it is, and the link is only a convenience. `check` notes a link that leads elsewhere;
-`keep declare --here` makes the links again. The folder `at` has to be there: `keep` does not
-make it, because an empty mount point looks the same. It serves one project, named in
-`<at>/source`, because each project counts its arrivals by itself. A `put` of a large file is refused,
+`keep declare --here` makes the links again, each one when its file is where the rules say, and none of a void arrival. While it is not, as after
+`at` got another folder and the files were not brought there, the link stays as it is and `check` says
+where the files still are. The folder `at` has to be there: `keep` does not
+make it, because an empty mount point looks the same. For the same reason a `put` of a large file
+is refused when the arrivals of the project speak of large files and the folder has none of them
+and no `source`: it is not the folder that they are in. It serves one project, named in
+`<at>/source`, because each project counts its arrivals by itself. That file is built as `<at>/.incoming/source-HEX` and gets
+its name by a hard link, which takes no name that is taken: it is there whole or not at all, and a `put` that is killed just then
+leaves the `source-HEX`, which holds the name and nothing else. An empty `source` is what a `put` left that was killed between
+making the file and writing the name into it: one of a `keep` before 0.13.0, or one on a disk without hard links, as FAT32 and
+exFAT, where it is still made in that way. For a minute the next `put` of a large file is refused, since another one may be writing
+it just then. After that the folder counts as one without the file: what is in it says whether the project may store there, and then
+the empty file is moved into `.incoming/` and looked at once more. If it is empty there too, it is deleted and a new one is placed;
+if it has a name after all, it is put back and the `put` is refused. When the project gets another name, the new one is
+written into that file by hand: until then a `put` of a large file is refused and says so. A copy of a project that is on the
+list by the old name needs a folder of its own instead, and is told that. A `put` of a large file is refused,
 with `--dry-run` too, when `at` is named for another project, is the folder of a source, has large files under the number that
-comes next, or has only large files that this project has no record of: two projects can have one name. While it is not there, or when nothing says where it is, `put` refuses such a
+comes next which no killed `put` of this project left there, or has only large files that no arrival of this project speaks of: two projects can have one name, and a small arrival of
+its own under the number of such files does not make them its own. While it is not there, or when nothing says where it is, `put` refuses such a
 file and stores nothing. A folder `at` that was deleted from a disk that is there is a loss,
 not "not read".
+
+A `put` builds the large files in `<at>/.incoming/NUMBER-HEX/` and writes `NUMBER-HEX.of` beside that: its `previous`, the
+`.keep`, and a line for each file that it built, as in `SHA256SUMS`. One rename then moves the folder to
+`<at>/arrivals/NUMBER`, the arrival goes into the project, and the `.of` is removed. When a `put` is killed between the two, the
+next one of that project that has a large file finds files under its number and no arrival for them. They are what the killed
+one left when they are exactly the files of the `.of`, byte for byte, and they are read once to see that. Then they are moved to
+`<at>/left-NUMBER-TIME/`, and the `put` says so at once, before it copies its own files, and once more when it is refused after
+that; later only a note of `check` names that folder, for as long as it stands in `at`. No arrival of the project speaks of
+`left-NUMBER-TIME/`: keep it or delete it. It stays on that disk and takes its room: where the disk has no room for the files
+twice, the `put` is refused, `no space left on device`, each time, until that folder is deleted or moved to another disk. In any
+other case the files under the number are somebody else's, and the `put` is
+refused and says what to do. None of this goes by an inode, so it is the same on FAT32 and exFAT; what macOS writes beside every
+file there, `._NAME`, is passed over, and so is `.DS_Store`, up to 1 MB each.
+A `.of` goes with its folder, which stands beside it or under its number. One whose files are nowhere is removed by the next
+`put` that puts large files under that number. A `keep` before 0.13.0 does not do that: when a second project of the same name
+and computer number stores the very same bytes with it, after what was left was taken away by hand, they are taken for what was
+left and moved to `left-NUMBER-TIME/`, and `check` of that project says that they are missing, unless the `put` that moved them
+stored the same bytes there again. The same happens with this release when the folder `NUMBER-HEX` of a killed `put` was deleted
+from `.incoming/` by hand and its `.of` stayed: a `.of` without its folder says that the files under its number are the ones that
+it lists, left there by that `put`, and the second project may have stored the very same bytes there since. So where two such
+projects store into one `at`, see that `check` is fine in both before deleting a `left-NUMBER-TIME/`; the `put` says so each time.
+What a killed `put` left stays where it is when no `put` of that project has a large file for that number again, as after a
+small arrival took the number or the project got another `at`: a folder `NUMBER-HEX` in `.incoming/`, or the files under
+`arrivals/NUMBER`, and the `.of`. No arrival speaks of them. `check` notes them each time, and a `left-NUMBER-TIME/` too, with
+their names and where they are, and exits 0. It does not say whose they are, because it cannot: where another project of the same
+name and computer number stores into this `at`, its files stand under `arrivals/` like these, and `check` of each project notes the
+files of the other. Under a number of another computer it notes nothing: those can be finished files of this project, whose list git
+has not brought yet. The folder in `.incoming/` can be deleted by hand, always together with its `.of`, while no `put` is running. The files
+under `arrivals/NUMBER` can be moved out of there, and their `.of` deleted after that, not before: it is what says that they are
+this project's. Without it, and with no other large file of the project in the folder, they are taken for another project's, and a
+`put` of a large file is refused until they are moved out.
 
 ## Not read
 
 Only below `/Volumes/` can a disk be away. If the folder `at` is missing anywhere else, its files are lost,
-and `check` rings; so it does on Linux while a disk under `/mnt` is not mounted. Files stored outside, and no
+and `check` rings; so it does on Linux while a disk under `/mnt` is not mounted. A disk that is off there leaves
+its mount point behind, an empty folder: `put` stores no large file into it as long as the project has large
+files and none of them is in it, and says what to do. The first large file of a project has nothing to go by. Files stored outside, and no
 `large:` line any more, are a problem too, unless the list of this computer says `large: none`. git must not
 hold the files in `at` either.
 
@@ -308,20 +370,25 @@ from: 2025-01-01                  # optional: silences before this are not repor
 stays: here                       # optional: nothing of it may go into a project; or only-here
 
 explained:                        # one hole each; start and end as `check` prints them
-  - {from: 2026-07-22T06:20-07:00, to: 2026-07-25T17:59-07:00, why: ...}
-  - {from: 2026-10-01, to: 2026-10-31, why: ...}    # whole days, both included
-  - {arrival: 5, why: ...}        # or one marked arrival that is right after all
+  - {from: 2026-07-22T06:20-07:00, to: 2026-07-25T17:59-07:00, why: "..."}
+  - {from: 2026-10-01, to: 2026-10-31, why: "..."}    # whole days, both included
+  - {arrival: 5, why: "..."}        # or one marked arrival that is right after all
 void:                             # skipped by readers; delete the line to bring it back
-  - {arrival: 3, why: ...}
+  - {arrival: 3, why: "..."}
 changed:                          # needed when every, due or quiet grows, from moves later, or id or time change;
                                   # from: what it was; on: the day it holds from, so earlier holes stay
-  - {what: quiet, from: 30h, to: 48h, on: 2027-02-01, why: ...}    # files that had no quiet: from: none
+  - {what: quiet, from: 30h, to: 48h, on: 2027-02-01, why: "..."}    # files that had no quiet: from: none
 ```
 
+A reason stands in quotes, as `check` prints the line: without them one that has `, ` or `: ` in it is read as more fields, and then the file cannot be read at all (exit 4).
+Between the quotes two characters must not stand as they are: write `\"` for a `"`, which would end the reason, and `\\` for a `\`, which makes
+another character of what follows it, or a file that cannot be read: `why: "the bank said \"cut\", see C:\\new"`.
 In a project these lines go into git: a made-up login quoted in a `why` can stop the commit, and then the allow list of that scanner is the place to say so.
 
 An unknown field is an error, and so are a second `---` document and a line for an
 arrival that does not exist. `kind` cannot change; declare a new source.
+The number of an arrival is decimal, as it is written: `12`, `000012` and `"000012"` are the same, and anything but digits (`0o14`, `12.0`)
+is an error. A `keep` before 0.13.0 takes `000012` for 10 and refuses the file for a number in quotes (exit 4), so where one still reads the file, leave out the zeros and the quotes.
 
 With `stays: here`, a `put` or `add` into any project is refused for a file that lies in this
 source's folder, and for one of 64 bytes or more with the same bytes as a file kept in it. With
@@ -566,7 +633,7 @@ copy is gone.
      count them, and it rings (`only-nothing`) when for longer than `quiet` there was nothing else, from the first such day to
      the last. When something comes at last the long stretch stays a problem, until a line under `explained` says that it was
      true; the count then starts anew. `quiet: none` is refused here. To add `quiet` to a source that has data takes a line
-     under `changed`, `{what: quiet, from: none, to: 3d, on: DAY, why: ...}`: it holds from that day on. What was said before
+     under `changed`, `{what: quiet, from: none, to: 3d, on: DAY, why: "..."}`: it holds from that day on. What was said before
      `quiet` was declared goes on counting for nothing; say it again.
 
   1. Days without anything are normal: do not name periods. The look counts, and `every` rings when nobody looks.

@@ -18,6 +18,10 @@ cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test)
 - `internal/cli/arrivals.go`, `internal/store/history.go`: `ls SOURCE --arrivals`.
 - `internal/cli/table.go`: columns, also with Chinese letters.
 - `internal/cli/refs.go`: `check --refs-in`, many texts and their references.
+- `internal/citetext/`: everything that finds and reads citations in a text; it opens no file and knows no source. `ref.go`: a
+  reference, damaged ones too, and the words quoted behind it; `search.go`: where one original is cited; `views.go`: a text with
+  its escapes undone; `labels.go`: lines that use the label of a citation.
+- `internal/store/refs.go`, `citing.go`: whether what a citation says is there (`Finder`).
 - `internal/store/source.go`: `source.yaml`, the list of sources, `declare`.
 - `internal/store/project.go`: the `.keep` of a project: its rules, numbers per computer, `look-in`,
   `stays`, large files, its `.gitignore` and `README.md`.
@@ -29,8 +33,8 @@ cite them), [`docs/invariants.md`](docs/invariants.md) (INV-n, each with a test)
 - `internal/store/put.go`: one arrival, from files handed over to one rename.
 - `internal/store/list.go`: `put --list`, files that each have their own address.
 - `internal/store/rows.go`: when two rows are the same item, and what is new.
-- `internal/store/door.go`, `login.go`: what a login on a command line or in a note looks like; plain
-  text in git.
+- `internal/store/door.go`: plain text in git.
+- `internal/secret`: what a login looks like, on a command line, in a note, in an address; it knows nothing of a source and does not import `store`.
 - `internal/store/latest.go`: the only place that merges versions.
 - `internal/store/check.go`: everything `check` can say.
 - `internal/store/cite.go`: one row by its id, its reference; standard input.

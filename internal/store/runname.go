@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/gh-xj/keep/internal/secret"
 )
 
 // What a command prints is named by what the command is about: the program, the script, the host of an address, the files asked about. The name
@@ -97,7 +99,7 @@ func about(command []string) (words []string) {
 		if len(words) >= 4 {
 			break
 		}
-		if strings.HasPrefix(w, "-") || i > 0 && strings.HasPrefix(rest[i-1], "-") && loginish.MatchString(rest[i-1]) {
+		if strings.HasPrefix(w, "-") || i > 0 && strings.HasPrefix(rest[i-1], "-") && secret.Sounds(rest[i-1]) {
 			continue
 		}
 		if f := aPath(w); f != "" {

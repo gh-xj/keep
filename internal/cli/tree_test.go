@@ -22,7 +22,7 @@ func TestOriginalsLeftInAWorkTree(t *testing.T) { // INV-35
 	for range 2 {
 		out, e := w.keep(1, "check")
 		w.has(out, "wt[1]/.keep is in a linked git work tree and holds arrivals, which nobody checks and git worktree remove deletes: 1")
-		w.has(e, "store the files in ")
+		w.has(e, "/wt[1]/.keep/arrivals to a place outside of it that stays, and keep it")
 		os.Remove(w.p("wt[1]/.keep/config.yaml")) // also without its rules
 	}
 	os.RemoveAll(w.p("wt[1]/.keep/arrivals"))

@@ -1,5 +1,10 @@
 # keep
 
+> **[evid](https://github.com/gh-xj/evid) comes after `keep`**: a fresh start in Rust, with a search. It is not ready,
+> so until its first release `keep` is the one to use. 0.13 is meant to be the last version of `keep` with anything
+> new in it; faults that lose data or give a wrong answer are still mended. `evid` will not read a store of `keep`.
+> Your store stays what it is: plain files that `keep` goes on opening, and that can be read without it.
+
 Agents write conclusions; months later somebody asks what one of them rests on, and the page is gone. `keep`
 stores the original behind it: byte for byte, each once, in plain folders you can read without `keep`. It gives
 a line to cite the original by, and it says when something is missing or damaged.

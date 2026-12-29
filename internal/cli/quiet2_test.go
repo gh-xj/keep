@@ -83,7 +83,7 @@ func TestLessQuietSaysHowTheOldDaysStay(t *testing.T) { // INV-32
 	w.keep(0, "check", "bank")
 	w.rewrite("root/bank/source.yaml", "quiet: 10d", "quiet: 3d")
 	_, e := w.keep(1, "check", "bank")
-	w.has(e, "- {what: quiet, from: ..., to: 3d, on: ..., why: ...}")
+	w.has(e, "- {what: quiet, from: ..., to: 3d, on: ..., why: \"...\"}")
 	w.edit("bank", "changed:\n  - {what: quiet, from: 10d, to: 3d, on: 2026-12-08, why: too long}\n")
 	w.keep(0, "check", "bank")
 }

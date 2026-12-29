@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -65,6 +66,7 @@ func (h *Home) each(names []string, atOnce int, look func(name string) *Report) 
 			return nil, err
 		}
 		loose := h.loose()
+		listed, _, _ := h.list()
 		for _, n := range h.unlisted() {
 			at := resolved(filepath.Join(h.Root, n))
 			if slices.ContainsFunc(loose, func(l Loose) bool { return l.Err == nil && l.Folder == at }) {
@@ -77,7 +79,13 @@ func (h *Home) each(names []string, atOnce int, look func(name string) *Report) 
 		}
 		if _, err := h.nearest(); err != nil {
 			r := &Report{Name: "here", Checked: h.Now()}
-			r.blind(err)
+			if u := (unusable{}); errors.As(err, &u) {
+				if r.blind(u.error); u.name == "" { // or the report of that name says it, below
+					r.Hints = append(r.Hints, u.do...)
+				}
+			} else {
+				r.blind(err)
+			}
 			out = append(out, r)
 		}
 		for _, l := range loose {
@@ -89,10 +97,23 @@ func (h *Home) each(names []string, atOnce int, look func(name string) *Report) 
 			} else if l.Stray > 0 {
 				p := r.add(NotListed, "%s is in a linked git work tree and holds arrivals, which nobody checks and git worktree remove deletes: %d", l.Folder, l.Stray)
 				p.Count = l.Stray
-				r.Hints = append(r.Hints, "before that work tree is removed, store the files in "+filepath.Join(l.Folder, "arrivals")+"/*/files again, now into the project; then delete that arrivals folder")
+				// Not "store them again, then delete": what is stored again has a new record, and the old one alone says when and from where.
+				r.Hints = append(r.Hints, "before that work tree is removed, move "+filepath.Join(l.Folder, "arrivals")+" to a place outside of it that stays, and keep it: beside the files, the record.json of each arrival there is the only place that says when they were read and where they are from. To have the files in the project too, store them again from that place, with --taken and --note as the record.json has them")
 			} else {
 				r.add(NotListed, "%s is not in the list of sources, so nobody checks it", l.Folder)
-				r.Hints = append(r.Hints, "to put it there: cd "+ShellWord(filepath.Dir(l.Folder))+" && keep declare --here")
+				line := "cd " + ShellWord(filepath.Dir(l.Folder)) + " && keep declare --here"
+				if s, err := readSource(l.Folder); err == nil && listed[s.Name] != "" {
+					// A copy, or a second checkout: under the name of the first, the line is refused, and names the rules of the other. The
+					// folder for large files that its rules name is that of the first one too.
+					large := ""
+					if s.Large != nil {
+						large = " and a folder of its own for large files (at, under large:, in the same file), with copies of those that it has"
+					}
+					r.Hints = append(r.Hints, fmt.Sprintf("it is called %s, and the list has a source of that name already, in %s. Each of the two has arrivals of its own. If this one is a copy or a second checkout of that one, move it to where look-in does not look. If it is a project of its own, give it a name of its own first (name: in %s)%s, then: %s",
+						s.Name, listed[s.Name], s.yaml(), large, line))
+				} else {
+					r.Hints = append(r.Hints, "to put it there: "+line)
+				}
 			}
 			out = append(out, r)
 		}
@@ -117,9 +138,14 @@ func (h *Home) check(name string, full bool) *Report {
 	s, err := h.Open(name)
 	if err != nil {
 		r.blind(err)
-		if errors.Is(err, errGone) {
+		if errors.Is(err, errGone) || errors.Is(err, errEmpty) {
 			folders, _ := h.folders()
-			r.Hints = append(append(r.Hints, h.written(name, folders[name])...), h.Finder().Went(name, "check")...)
+			r.Hints = append(append(r.Hints, h.toDo(name, folders[name])...), h.Finder().Went(name, "check")...)
+		}
+		if folders, _ := h.folders(); isProject(folders[name]) {
+			if is, err := readSource(folders[name]); err == nil && is.Name != name {
+				r.Hints = append(r.Hints, h.renamed(name, is))
+			}
 		}
 		if errors.As(err, new(ErrUndeclared)) {
 			r.Hints = append(append(r.Hints, h.OffList(name)...), h.Finder().Went(name, "check")...)
@@ -182,6 +208,7 @@ func (h *Home) check(name string, full bool) *Report {
 	s.checkDeclaration(r, all, h.Now())
 	s.checkZone(r, all)
 	s.checkDoubts(r, all, h.Now())
+	h.checkWas(s, r, all)
 	h.checkUnasked(s, r, append(all[:len(all):len(all)], s.clouded...))
 	s.checkLooks(r, all)
 	s.checkOwed(r, all, bad)
@@ -205,7 +232,7 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, broken map[int]b
 	lost, void := s.missing(all)
 	for _, n := range lost {
 		r.add(Lost, "arrival %d is missing", n).Arrival = n
-		r.Hints = append(r.Hints, fmt.Sprintf("put arrivals/%s back from a copy; if it is lost for good, add under void: in %s:  - {arrival: %d, why: ...}", number(n), s.yaml(), n))
+		r.Hints = append(r.Hints, fmt.Sprintf("put arrivals/%s back from a copy; if it is lost for good, add under void: in %s:  - {arrival: %d, why: \"...\"}", number(n), s.yaml(), n))
 	}
 	for _, n := range void {
 		r.note("arrival %d is void and no longer there", n)
@@ -213,6 +240,7 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, broken map[int]b
 	r.Cloud = len(s.cloud)
 	r.Coming = len(s.coming) - r.Cloud
 	links, unread := 0, map[string]bool{}
+	behind := map[string]int{}  // a folder that large files are still in, by their links, while the rules name another -> how many
 	have := map[string]string{} // place relative to arrivals/ -> hash as found
 	var places []string
 	looked := append(all[:len(all):len(all)], s.clouded...)
@@ -232,11 +260,16 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, broken map[int]b
 				continue
 			}
 			p := s.kept(at)
-			if to, _ := os.Readlink(filepath.Join(a.dir, filepath.FromSlash(rel))); s.outside[at] && s.Large != nil && s.Large.At != elsewhere && to != p {
-				links++
-			}
 			info, err := os.Stat(p)
 			why := s.away(at)
+			// Not of a void arrival: its link may have been taken away with a login (SECURITY.md), and this line would bring it back.
+			if to, _ := os.Readlink(filepath.Join(a.dir, filepath.FromSlash(rel))); !a.void && s.outside[at] && s.Large != nil && s.Large.At != elsewhere && to != p {
+				if _, still := os.Stat(to); err == nil {
+					links++ // only these can be made again: where the rules say, a file is
+				} else if old, found := strings.CutSuffix(to, filepath.Join(string(filepath.Separator), "arrivals", filepath.FromSlash(at))); found && still == nil && why == "" {
+					behind[old]++
+				}
+			}
 			if err != nil && why == "" {
 				missing++
 				continue
@@ -335,10 +368,18 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, broken map[int]b
 	}
 	if n := len(unsaid); n > 0 {
 		r.add(BadDeclaration, "files were stored outside of the project: %d, and there is no large: line in %s that says where", n, filepath.Base(s.yaml())).Count = n
-		r.Hints = append(r.Hints, "put the large: line back into "+s.yaml()+"; on a computer that does not have them, say large: none in the list of sources")
+		// The whole line, and where it goes: "large: none" by itself, added to the list, declares a source called large.
+		r.Hints = append(r.Hints, "put the large: line back into "+s.yaml()+"; on a computer that does not have them, write this in "+h.List+" in place of the line "+s.Name+":   "+elsewhereLine(s))
 	}
 	if links > 0 {
-		r.note("links to large files that lead elsewhere than the rules say: %d; keep declare --here, in %s, makes them again", links, filepath.Dir(s.Folder))
+		r.note("links to large files that lead elsewhere than the rules say: %d; this makes them again: cd %s && keep declare --here", links, ShellWord(filepath.Dir(s.Folder)))
+	}
+	for _, old := range slices.Sorted(maps.Keys(behind)) {
+		r.Hints = append(r.Hints, fmt.Sprintf("large files that are not below %s, where at: says, and are still below %s, where their links lead: %d. Copy each to the same place below %s, or write the at: of before back into %s",
+			s.Large.At, old, behind[old], filepath.Join(s.Large.At, "arrivals"), s.yaml()))
+	}
+	for _, left := range s.leftOver() {
+		r.note("%s", left)
 	}
 	why := r.Why
 	if !s.project { // its own files may stay where they are for as long as they like
@@ -441,21 +482,43 @@ func (h *Home) checkFiles(s *Source, r *Report, all []*arrival, broken map[int]b
 // whereTo says what to do with what keep did not put into the folder of a source.
 func (s *Source) whereTo(strays []string) (out []string) {
 	if !s.project { // the names may be somebody's
-		return []string{fmt.Sprintf("in %s keep has only %s, arrivals, .last, .lock and .incoming: move the rest out of it, or hand it over with keep put if it is to be kept", s.Folder, sourceFile)}
+		// put refuses a file that lies in this folder, so "or hand it over" was no second way: out first, in any case.
+		return []string{fmt.Sprintf("in %s keep has only %s, arrivals, .last, .lock and .incoming: move the rest out of it. What of it is to be kept is handed over after that, from where it was moved to: keep put %s FILE", s.Folder, sourceFile, s.Name)}
 	}
 	copies := func(name string) bool {
 		return strings.Contains(name, "config") && (strings.Contains(name, ".yaml") || strings.Contains(name, ".yml"))
 	}
 	for _, n := range strays[:min(len(strays), 3)] {
 		text := "not put there by keep: " + filepath.Join(s.Folder, n) + ". "
-		if copies(n) {
-			text += "Most likely a second copy of config.yaml, left by an editor or by two computers that changed it at once: put what it says into config.yaml, then delete the copy"
+		if copies(n) { // nothing that is said here may put the copy in the place of the rules: it is the older text as often as not
+			text += "Most likely a second copy of config.yaml, left by an editor or by two computers that changed it at once. What an editor leaves is the older text, so it does not go in the place of config.yaml: add to config.yaml by hand what only the copy has and is still meant, then move the copy out of .keep. What differs: diff " + ShellWord(s.yaml()) + " " + ShellWord(filepath.Join(s.Folder, n))
 		} else {
-			text += "Move it out of .keep, for example into the folder around it: git does not get it here. A note on this .keep can stand in its README.md, which keep does not write again and git has"
+			text += "Move it out of .keep: git does not get it here. A note on this .keep can stand in its README.md, which keep does not write again and git has. "
+			if to := filepath.Join(filepath.Dir(s.Folder), n); notThere(lstat(to)) { // mv writes over what has that name, and -n is for whoever comes in between
+				text += "For example into the folder around it, where nothing is called so: mv -n " + ShellWord(filepath.Join(s.Folder, n)) + " " + ShellWord(to)
+			} else {
+				text += "Not into the folder around it as it is called: " + to + " is there, and mv would write over it"
+			}
 		}
 		out = append(out, text)
 	}
 	return out
+}
+
+// elsewhereLine is the line of the list of sources that says of a project that this computer has none of its large files.
+func elsewhereLine(s *Source) string {
+	word := func(v string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Value: v} }
+	b, err := yaml.Marshal(&yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{word(s.Name),
+		{Kind: yaml.MappingNode, Style: yaml.FlowStyle, Content: []*yaml.Node{word("folder"), word(s.Folder), word("large"), word(elsewhere)}}}})
+	if err != nil {
+		return s.Name + ": {folder: ..., large: " + elsewhere + "}"
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func lstat(p string) error {
+	_, err := os.Lstat(p)
+	return err
 }
 
 // listAgain gives the line that writes a list of files again that is gone, as after git clean, or "". The hash in the record
@@ -609,7 +672,7 @@ func (s *Source) checkDeclaration(r *Report, all []*arrival, now time.Time) {
 			}
 			if was := f.was(a.Declared); f.bad(f.now, was) && !explained(f.what, orNone(f.now), orNone(was)) {
 				r.add(UnexplainedChange, "%s went from %s to %s without a changed line that says when and why", f.what, orNone(was), orNone(f.now))
-				r.Hints = append(r.Hints, fmt.Sprintf("if that was meant, add under changed: in %s:  - {what: %s, from: %q, to: %q, on: %s, why: ...}", s.yaml(), f.what, orNone(was), f.now, now.In(s.Loc).Format(time.DateOnly)))
+				r.Hints = append(r.Hints, fmt.Sprintf("if that was meant, add under changed: in %s:  - {what: %s, from: %q, to: %q, on: %s, why: \"...\"}", s.yaml(), f.what, orNone(was), f.now, now.In(s.Loc).Format(time.DateOnly)))
 				break
 			}
 		}
@@ -636,7 +699,7 @@ func (s *Source) checkDoubts(r *Report, all []*arrival, now time.Time) {
 		if p.Arrival, p.Count = a.Arrival, n; n > 0 {
 			p.Text += fmt.Sprintf(": %d", n)
 		}
-		r.Hints = append(r.Hints, fmt.Sprintf("if that is right after all, add under explained: in %s:  - {arrival: %d, why: ...}   if it is wrong, add under void: the same line", s.yaml(), a.Arrival))
+		r.Hints = append(r.Hints, fmt.Sprintf("if that is right after all, add under explained: in %s:  - {arrival: %d, why: \"...\"}   if it is wrong, add under void: the same line", s.yaml(), a.Arrival))
 	}
 	for _, a := range all {
 		if a.void || a.raw == nil {
@@ -851,7 +914,7 @@ func (s *Source) checkSilence(r *Report, all []*arrival, now time.Time) {
 		}
 		s.during(r.add(code, "%s from %s to %s%s", word, from, to, why), x)
 		if len(r.Hints) < 3 {
-			r.Hints = append(r.Hints, fmt.Sprintf("if the hole cannot be filled and you know why, add under explained: in %s:  - {from: %q, to: %q, why: ...}", s.yaml(), from, to))
+			r.Hints = append(r.Hints, fmt.Sprintf("if the hole cannot be filled and you know why, add under explained: in %s:  - {from: %q, to: %q, why: \"...\"}", s.yaml(), from, to))
 		}
 	}
 }

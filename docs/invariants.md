@@ -15,7 +15,7 @@ form and characters that are not valid UTF-8.
 read-only from then on. This holds for rows that keep growing and for `keep`'s
 own records too: there is no append to an existing file. The one exception is
 `.last` (in a project `.last-NNNN`), which names the newest arrival and is replaced as a whole;
-`declare --here` also writes a changed `.gitignore` of `.keep` again.
+`declare --here` also writes the `.gitignore` of `.keep` again when it does not keep the originals out of git any more, and names the lines that are gone with it.
 *Test:* hash, size and modification time of everything old are equal before and
 after every command, including failed ones.
 
@@ -25,8 +25,9 @@ two files with one name do not collide.
 
 **INV-4  Whole or nothing.** Killed at any moment, an arrival is either complete
 or not there, and what is left over does not block the next one. Two writers at
-once both end up whole.
-*Test:* `kill -9` at random points, a full disk, two writers.
+once both end up whole. In the folder for large files two things hold the next one up: an empty `source`, for a minute, which a killed put leaves only on a disk without hard links or when it was of a `keep` before 0.13.0 (INV-39); and what a killed put
+left there, on a disk that has no room for the same files twice, until somebody deletes it or takes it away: it is moved aside, never deleted, and the next put copies its files anew.
+*Test:* `kill -9` at random points, a full disk, two writers; a put killed with its large file in place on a disk image that has room for one copy.
 
 **INV-5  Accidents show.** Each arrival has a record of its files and hashes. A
 missing, shortened, edited or extra file makes `check` fail, also when a whole
@@ -67,8 +68,8 @@ item edited twice and one edited back; an old export handed over after a newer
 one; the same question before and after a void line.
 
 **INV-10  Void is reversible.** A void arrival is skipped by readers and by the
-search for holes; without the line everything is as before.
-*Test:* add the line, remove it, compare.
+search for holes; without the line everything is as before. The line goes by the number as it is written, and by no other: `000012` is arrival 12.
+*Test:* add the line, remove it, compare; each way to write a number, here and under `explained`, and what is none.
 
 ## What it reports
 
@@ -272,17 +273,41 @@ computer's, and one that is only in the cloud, are counted, not taken for read a
 `check` says how many and why, with `--json` too and beside a problem, and which files it could compare with nothing, and exits 0; nothing is fetched for it without `--full`. In a project it
 rings after 31 days, but never for a disk of another computer. What needs such a file exits 4. A large
 file is never put on a disk that is not there, its place is what the rules say, not what a link says,
-and a record names no disk. A folder for large files that was deleted from a disk that is there is a
+and a record names no disk. Nor is it put into the empty folder that a disk leaves where it was attached: a folder
+that has neither the file `source` nor one of the large files which the arrivals of the project speak of is refused. A folder for large files that was deleted from a disk that is there is a
 loss.
 *Test:* the disk taken away, renamed, damaged, and its folder deleted; a broken link; `large: none`; a file made to look as
-if it were in the cloud, with and without `--full`, and one that cannot be fetched.
+if it were in the cloud, with and without `--full`, and one that cannot be fetched; an empty folder in the place of the one with the large files.
 
 **INV-39  A folder for large files serves one project.** A put never replaces, moves aside or mixes in with the
 large files of another project, also one of the same name, on another computer or declared anew on this one; it is refused, and the dry
-run says so too. Only what a put of this project that was killed left under that number is moved aside, never deleted: a file `.incoming/NUMBER.of` beside it says whose it is until the arrival is in place.
-Not caught: two projects of one name that store the first large file at the same moment. Their numbers differ, so both stay whole.
+run says so too. Into a folder that has large files it is let only where its arrivals say that one of them is its own, or cannot say, being void, not here whole or not readable: an arrival of its own
+without a large file does not make what stands under its number its own. Only what a put of this very project that was killed left under that number is moved aside, never deleted, and the put says where to as soon as it has moved it, before it copies a file, and again when it is refused after that: until the arrival is in place, a file in `.incoming/`, one
+for each project, lists the files that this put had built, each with its hash, and what stands under the number has to hold exactly those, byte for byte; they are read once for that.
+No number that a disk gives out is proof of anything here, so this holds on FAT32 and exFAT as on the disk of the computer: there a new folder gets the inode of one that was taken away.
+A put that is about to put large files under a number first removes such a list of another put when its files are nowhere any more: the same bytes can be those of another project.
+What cannot be proven stays where it is, also when the project was moved since, and the put is refused.
+A project that got another name is refused too until `<at>/source` has the new one, and is told to write it there: its own arrivals say what it was called before. Where the list of this computer has another project of that name, it is a copy of that one, and is told to take a folder of its own.
+The file `source` is there whole or not at all where the disk has hard links. An empty one is what a put left that was killed between making the file and writing the name into it: one of a `keep` before 0.13.0, or one on a disk
+without hard links, as FAT32 and exFAT. For a minute another put may be writing it just then, and a put is refused; after that the folder counts as one without the file, and what is in it says who may store there. The empty file is
+moved aside and looked at before it is deleted: one that has a name after all is put back, over nothing, and the put is refused. Two puts that take an empty one in the very same moment are not caught on a disk without hard links.
+Not caught: two projects of one name that store the first large file at the same moment. Where their numbers differ, both stay whole; where not, as with settings that were copied, one is refused, also when it is run again.
+Nor a second project of that name which stores its first large file while the folder has none of the first, as after those were taken away by hand: then only the name says whose the folder is.
+Nor two of one name and one computer number whose large files are in one folder all the same, as a `keep` before 0.13.0 let them come to be, which took any arrival of the second under a number
+that was there for a sign that the files were its own: they stand side by side under other numbers, exit 0, and both stay whole; the first that comes to a number of the other is told to give that one a folder of its own.
+`check` of each notes the files of the other as files that no arrival of it speaks of, as it notes what a killed put left: by name and place, and without a word on what to do with them. What stands under a number of
+another computer it does not note: the project may have stored that there, and nothing here says so before git has brought the list.
+Nor such a second project that still runs a `keep` before 0.13.0, which leaves the list of a killed put where it is: when it stores the very same bytes under that number after what was left was taken away
+by hand, the killed put, run again, takes them for its own and moves them aside. Nothing is deleted, `check` of the other says that they are missing unless that put stored the same bytes there again, and the put names the case in which what it moved is not to be deleted.
+Nor such a second project on this release when the folder that the killed put had built in `.incoming/` was deleted by hand and its list stayed: a list without its folder says that the files under the number are those
+of that put, and the second project may have stored the very same bytes there since. They are moved aside in the same way.
 *Test:* another name; the same name on two computers and after the first left the list; the `.keep` of another
-project, its own, the folder of a source; a put killed after the large files were in place, also when the next one was refused or the state folder is gone; an empty `source`.
+project, its own, the folder of a source; one of the same name and number that is just storing; a race that was lost, and the same put again; a put killed after the large files were in place, also when
+the next one was refused, the state folder is gone, or the project was moved; what stands under the number with another file, other bytes, a link, or what macOS writes beside files; what the
+killed put left taken away and the other project storing, on the disk of the computer and on disk images in FAT32 and exFAT, also attached again (made with `hdiutil`; skipped where there
+is none); the same bytes stored by the other project; a list whose files are still where they were built; a put that is refused after it moved what was left, and one that is killed after it; a project declared anew, and one with copied settings, after each has arrivals of its own under the numbers that are there;
+two of one name and number whose large files a hand put into one folder; what a killed put left under a number that a small arrival took, with its list and without; the same bytes put there as an older `keep` does, and a list that was left without its folder;
+an empty `source`, new and old, in an empty folder and in one with large files, for their project and for another, one that got a name in the meantime, and that a kill leaves none where the disk has hard links; a project under a new name, and a copy under one; what `check` notes of all this, and that it notes nothing of what the same project stored from another computer.
 
 ## Comparing
 

@@ -18,10 +18,11 @@ import (
 
 	"github.com/alecthomas/kong"
 
+	"github.com/gh-xj/keep/internal/citetext"
 	"github.com/gh-xj/keep/internal/store"
 )
 
-var version = "0.12.0"
+var version = "0.13.0"
 
 const (
 	exitOK = iota
@@ -110,7 +111,8 @@ func (c *declareCmd) Run(g *cli) error {
 		near, listed = g.home.Near()
 	}
 	if err := g.home.Declare(s); err != nil {
-		if c.Here && errors.Is(err, store.ErrBack) { // nothing to complain about: it is what --here is for
+		// Nothing to complain about: it is what --here is for, and what check sends to for a source that dropped off the list.
+		if errors.Is(err, store.ErrBack) {
 			if c.JSON {
 				err = g.jsonThen(map[string]any{"source": s.Name, "folder": s.Folder, "zone": s.Zone, "kind": s.Kind}, "to_commit", g.rules(s))
 			} else {
@@ -120,7 +122,7 @@ func (c *declareCmd) Run(g *cli) error {
 			}
 			return errors.Join(err, c.unused(s))
 		}
-		return err // also store.ErrBack: nothing given now was used
+		return err
 	}
 	if len(near) > 0 {
 		names := []string{}
@@ -152,7 +154,7 @@ func (c *declareCmd) Run(g *cli) error {
 // not taken, and not said, makes other days than the ones that were asked for.
 func (c *declareCmd) unused(s *store.Source) error {
 	out := []string{}
-	for _, x := range [][3]string{{"--what", c.What, s.What}, {"--who", c.Who, s.Who}, {"--zone", c.Zone, s.Zone}, {"--every", c.Every, s.Every}, {"--due", c.Due, s.Due}, {"--quiet", c.Quiet, s.Quiet}, {"--from", c.From, s.From}} {
+	for _, x := range [][3]string{{"--what", c.What, s.What}, {"--who", c.Who, s.Who}, {"--kind", c.Kind, s.Kind}, {"--zone", c.Zone, s.Zone}, {"--every", c.Every, s.Every}, {"--due", c.Due, s.Due}, {"--quiet", c.Quiet, s.Quiet}, {"--id", strings.Join(c.ID, ","), strings.Join(s.ID, ",")}, {"--time", c.Time, s.Time}, {"--from", c.From, s.From}} {
 		if x[1] != "" && x[1] != x[2] {
 			out = append(out, x[0])
 		}
@@ -231,6 +233,7 @@ func (c *putCmd) Run(g *cli) error {
 	if err != nil {
 		return err
 	}
+	g.home.Named = c.Name
 	if _, err := os.Stat(c.Source); (here.Source != "" || here.Whose(c.Under)) && (err == nil && (len(c.Paths) == 0 || g.home.Alike(c.Source) == "") || c.Source == "-") && !g.home.Finder().Known(c.Source) { // put FILE, and the source is worked out
 		c.Source, c.Paths = "", append([]string{c.Source}, c.Paths...)
 	}
@@ -254,7 +257,11 @@ func (c *putCmd) store(g *cli, here *store.Here, place store.Goes, saw, list []b
 		return onlineOnly(here.NoSource(err, false))
 	}
 	g.folder(place)
-	noTask := g.noTask(r, place, c.DryRun)
+	cite := "" // of what came by standard input: there is no file to hand over again
+	if slices.Contains(c.Paths, "-") && len(r.Refs) == 1 {
+		cite = r.Refs[0]
+	}
+	noTask := g.noTask(r, place, c.DryRun, cite)
 	it, arrival := fmt.Sprintf("arrival %d", r.Arrival), any(r.Arrival)
 	if c.DryRun { // nothing that could be cited: it is not there. The names are for whoever asks for lines
 		if c.Refs {
@@ -367,7 +374,7 @@ func (c *putCmd) store(g *cli, here *store.Here, place store.Goes, saw, list []b
 	case r.Counts:
 		fmt.Fprintf(status, "; on record: nothing new for %s. After more than %s of that in a row it rings (quiet %s)", r.Covers, r.Declared.Quiet, r.Declared.Quiet)
 	case r.Filled == nil && c.Nothing && r.Declared.Quiet == "":
-		fmt.Fprintf(status, "; \"nothing\" does not show that %s is there, so check will miss it. If days without anything are normal here, say for how long: a line quiet: 3d in source.yaml, and under changed: {what: quiet, from: none, to: 3d, on: FIRST-SUCH-DAY, why: ...}; then say this again. Or the next file holds both: --covers FROM..TO", r.Covers)
+		fmt.Fprintf(status, "; \"nothing\" does not show that %s is there, so check will miss it. If days without anything are normal here, say for how long: a line quiet: 3d in source.yaml, and under changed: {what: quiet, from: none, to: 3d, on: FIRST-SUCH-DAY, why: \"...\"}; then say this again. Or the next file holds both: --covers FROM..TO", r.Covers)
 	case r.Filled == nil:
 		fmt.Fprintf(status, "; nothing in it is new, so it does not show that %s is there. If nothing came in that time, that is --covers none; if the next one holds both, give it --covers FROM..TO", r.Covers)
 	default:
@@ -433,28 +440,28 @@ func readList(p string) ([]byte, error) {
 }
 
 type latestCmd struct {
-	Source string `arg:"" help:"A source; or a reference, such as 'keep:bank/a.pdf sha256:0123456789abcdef', to get exactly those bytes."`
-	Object string `arg:"" optional:"" help:"One chat, account or file, written to standard output. OBJECT#ID: one row, in its newest version; several id fields are joined with commas. With a / at its end: everything in that folder. Put -- before a name that begins with a dash."`
-	To     string `type:"path" help:"Write everything, or what OBJECT names (a file, a folder), into this empty folder."`
-	Since  int    `placeholder:"ARRIVAL" help:"Only what came in, or in a newer version, after this arrival. The answer says which arrival to give next time."`
-	Refs   bool   `help:"Not the content, but the line by which to cite it, for each file or row asked for."`
-	JSON   bool   `help:"The list, or the one file, row or reference asked for, as one JSON object per line: name, reference, arrival, who, notes, where it came from."`
-	Gone   bool   `help:"Not the content, but what put --saw found out, a line each: gone, back, or owed (it is there, and its bytes were never handed over), since when, and the name. OBJECT is a part, as in put --of."`
+	Source string       `arg:"" help:"A source; or a reference, such as 'keep:bank/a.pdf sha256:0123456789abcdef', to get exactly those bytes."`
+	Object string       `arg:"" optional:"" help:"One chat, account or file, written to standard output. OBJECT#ID: one row, in its newest version; several id fields are joined with commas. With a / at its end: everything in that folder. Put -- before a name that begins with a dash."`
+	To     string       `type:"path" help:"Write everything, or what OBJECT names (a file, a folder), into this empty folder."`
+	Since  store.Number `placeholder:"ARRIVAL" help:"Only what came in, or in a newer version, after this arrival. The answer says which arrival to give next time."`
+	Refs   bool         `help:"Not the content, but the line by which to cite it, for each file or row asked for."`
+	JSON   bool         `help:"The list, or the one file, row or reference asked for, as one JSON object per line: name, reference, arrival, who, notes, where it came from."`
+	Gone   bool         `help:"Not the content, but what put --saw found out, a line each: gone, back, or owed (it is there, and its bytes were never handed over), since when, and the name. OBJECT is a part, as in put --of."`
 }
 
 func (c *latestCmd) Run(g *cli) error {
 	if err := c.citation(g); err != nil {
 		return err
 	}
-	if x := strings.TrimSpace(c.Source + " " + c.Object); store.Cited(x) != x {
-		c.Source, c.Object = store.Cited(x), ""
+	if x := strings.TrimSpace(c.Source + " " + c.Object); citetext.Cited(x) != x {
+		c.Source, c.Object = citetext.Cited(x), ""
 	}
 	if strings.HasPrefix(c.Source, "keep:") {
-		ref, ok := store.ParseRef(strings.TrimSpace(c.Source + " " + c.Object))
+		ref, ok := citetext.ParseRef(strings.TrimSpace(c.Source + " " + c.Object))
 		given := strings.TrimSpace(c.Source + " " + c.Object)
 		if source, name := g.home.Finder().Where(strings.TrimPrefix(given, "keep:")); source != "" { // also with the source left out
 			given = "keep:" + source + "/" + name
-		} else if source, _, _ := strings.Cut(strings.TrimPrefix(given, "keep:"), "/"); store.WithoutHash(given) != "" {
+		} else if source, _, _ := strings.Cut(strings.TrimPrefix(given, "keep:"), "/"); citetext.WithoutHash(given) != "" {
 			if _, err := g.home.Open(source); err != nil {
 				g.asked = strings.TrimPrefix(given, "keep:")
 				return err
@@ -463,7 +470,7 @@ func (c *latestCmd) Run(g *cli) error {
 		if source, name, _ := g.home.Finder().Pasted(given); source != "" && name == "" {
 			return store.ErrUsage{Text: "the name of a source stands alone: keep latest " + source}
 		}
-		if text := store.WithoutHash(given); text != "" {
+		if text := citetext.WithoutHash(given); text != "" {
 			return store.ErrUsage{Text: text}
 		}
 		if ok && (c.To != "" || c.Refs) {
@@ -527,7 +534,7 @@ func (c *latestCmd) Run(g *cli) error {
 	if c.Object != "" {
 		g.asked = c.Source + "/" + c.Object
 	}
-	l, err := g.home.Latest(c.Source, store.LatestOptions{Object: c.Object, To: c.To, Since: c.Since, Cite: c.JSON || c.Refs}, g.guarded())
+	l, err := g.home.Latest(c.Source, store.LatestOptions{Object: c.Object, To: c.To, Since: int(c.Since), Cite: c.JSON || c.Refs}, g.guarded())
 	if errors.Is(err, errBinary) {
 		size := int64(0)
 		if l, err := g.home.Latest(c.Source, store.LatestOptions{Object: c.Object, Cite: true}, io.Discard); err == nil && len(l.List) == 1 {
@@ -891,6 +898,11 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 		}
 		return exitUsage
 	}
+	if say := twice(ctx); say != "" {
+		fmt.Fprintf(stderr, "keep: %s\n", say)
+		g.cannot(args, say, nil)
+		return exitUsage
+	}
 	defer func() {
 		if g.last != nil {
 			g.last()
@@ -898,6 +910,8 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	}()
 	if g.home, err = store.NewHome(); err == nil {
 		g.home.Program = "keep " + version
+		g.home.Moved = g.aside
+		g.home.Anew = func(name, note string) { fmt.Fprintf(stderr, "%s: note: %s\n", name, note) }
 		if now := os.Getenv("KEEP_NOW"); now != "" {
 			fmt.Fprintf(stderr, "keep: KEEP_NOW is set, pretending it is %s\n", now)
 		}
@@ -949,6 +963,25 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	return g.code
 }
 
+// twice names a flag that holds one value and was given more than one: only the last would count, and nobody would know.
+func twice(ctx *kong.Context) string {
+	seen := map[*kong.Flag]bool{}
+	for _, p := range ctx.Path {
+		if p.Flag == nil || p.Resolved || p.Flag.IsCumulative() || p.Flag.IsBool() {
+			continue
+		}
+		if seen[p.Flag] {
+			say := "--" + p.Flag.Name + " was given twice and holds one value"
+			if p.Flag.Name == "covers" {
+				say += "; one period from the first day to the last: --covers FROM..TO. Periods with a gap between them need a put each"
+			}
+			return say + ". Nothing was done"
+		}
+		seen[p.Flag] = true
+	}
+	return ""
+}
+
 // unasked says in one line with which sources nobody could compare what went into a project, though it may be theirs and have to stay here.
 func (g *cli) unasked(r *store.Record, dry bool) {
 	if text := g.home.Unsure; text != "" {
@@ -986,9 +1019,18 @@ func (g *cli) doubts(out map[string]any, r *store.Record) {
 	}
 }
 
+// aside says where a put has moved what a killed one left in the folder for large files, as soon as it is moved and before anything
+// is copied: said only at the end, a put that was killed while it copied had moved it without a word, and no later one named the
+// folder, because nothing was left for it to move.
+func (g *cli) aside(r *store.Record) {
+	fmt.Fprintf(g.err, "%s: note: a put that was killed had left large files under arrival %d. They are in %s now, and no arrival of this project speaks of them: keep them or delete them. %s\n", r.Source, r.Arrival, r.Aside, r.Others())
+}
+
 func (g *cli) unsaid(r *store.Record) {
-	if r.NoGit != "" {
-		fmt.Fprintf(g.err, "%s: note: %s\n", r.Source, r.NoGit)
+	for _, note := range []string{r.NoGit, r.OffList} {
+		if note != "" {
+			fmt.Fprintf(g.err, "%s: note: %s\n", r.Source, note)
+		}
 	}
 	how := map[string]string{"from": "where it is from (--note from=ADDRESS)", "by": "who stored it (--by NAME, or KEEP_BY)"}
 	said := []string{}

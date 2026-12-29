@@ -198,7 +198,7 @@ func (c *addCmd) Run(g *cli) error {
 	if err != nil {
 		return err
 	}
-	g.home.Adds = true
+	g.home.Adds, g.home.Named = true, c.Name
 	if text := c.wrong(g); text != "" {
 		return store.ErrUsage{Text: text + "; nothing was stored or run"}
 	}
@@ -251,7 +251,11 @@ func (c *addCmd) command(g *cli, here *store.Here, place store.Goes, notes []str
 	noTask := ""
 	if r != nil {
 		g.folder(place)
-		noTask = g.noTask(r, place, false)
+		cite := "" // of what the command printed, when that is an answer: one that failed is run again
+		if !r.Run.Failed() && len(r.Set) > 0 && r.Set[0].Bytes > 0 {
+			cite = r.Said.Read
+		}
+		noTask = g.noTask(r, place, false, cite)
 	}
 	if r == nil {
 		return here.NoSource(err, true)
@@ -269,7 +273,7 @@ func (c *addCmd) command(g *cli, here *store.Here, place store.Goes, notes []str
 	if r.Run.Failed() {
 		open := ""
 		if r.Said.Read != "" {
-			open = fmt.Sprintf(" Read it: keep latest '%s'.", r.Said.Read)
+			open = " Read it: keep latest " + store.ShellWord(r.Said.Read) + "." // a name can have a ' in it
 		}
 		good := "there is no good version of it yet"
 		if r.Said.Before != "" {

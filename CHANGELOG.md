@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.13.0 — 2026-12-29
+
+`keep` is being followed by [evid](https://github.com/gh-xj/evid), which is not ready yet. Nothing changes for a store of today.
+
+Look at this once after the upgrade:
+
+- `000012` under `void:` and `explained:`, and in `latest --since`, is arrival 12 now. Before, it was read as octal and voided arrival 10, and `check` is fine with either. Where a rule
+  has zeros in front, look at `keep ls NAME --arrivals`. `12.0`, `1_2` and `0x0c` are refused.
+
+Refused now, exit 2, with nothing stored:
+
+- A flag that takes one value and is given twice. Before, the last one counted: `--covers 2026-01 --covers 2026-02` recorded February alone.
+- `put` and `add` by the old name of something that moved into a project, when it is not certain where it went. The answer has a line to copy for each place, with the name that the
+  file has there now. Before, it could go to the wrong project, or the answer named only the folder, and who did that had the file twice.
+
+Large files of a project (`large:`):
+
+- Two projects of one name could store into one folder, and one took the files of the other for what a killed `put` had left. Now a project is let into a folder with large files only
+  when one of them is its own.
+- What a killed `put` had put in place there is moved to `left-NUMBER-TIME/` when the next large file comes, if it is proven to be that. `check` notes it until you take it away.
+- The empty folder that stays where a disk was attached is refused once the project has large files. Before, the next one was stored there, and hidden when the disk was back.
+- A killed `put` could leave the file `source` empty, and every later one was refused. Now it is there whole or not at all (FAT32 and exFAT cannot do that), and an empty one is
+  written anew after a minute.
+
+`declare`:
+
+- It removes nothing without a word. Before, `declare --here` made the link to a large file `film.mov` again and deleted an original that was called `film.mov.new`; `check` says "files
+  missing" then. It also dropped your lines in `.keep/.gitignore`, and `declare` the comments in `sources.yaml`. That `.gitignore` is now written anew only when it lets originals
+  into git, or git cannot be asked, and the answer names the lines that are gone.
+- `declare --here` says, exit 1, when `config.yaml` is empty, has a mistake in it or another name than the list, or when a file could not be written, and what to do. Before, it could
+  say that the project is on the list, exit 0.
+- A source that had dropped off the list is put back with exit 0, unless what you give differs from its rules. Before, always exit 1.
+
+Lines that `keep` prints for you to run:
+
+- Some lost something: newer rules under an older text, a file of the same name, the only record of an arrival. These are mended.
+- When what a command printed was stored under a task that the tracker does not have, `add` gives the line that stores the same bytes under the right one.
+- For a copy of a listed project, `check` says what it needs to be one of its own: a name, and a folder for large files.
+- The reason in `void:`, `explained:` and `changed:` stands in quotes. Write `\"` for a `"` in it, and `\\` for a `\`.
+
+`SECURITY.md` says how to take a login out of a large file.
+
 ## 0.12.0 — 2026-12-28
 
 - What was stored in a project without being compared with a source that may have to keep it (exit 3) is on record: `not_compared_with` in `record.json`.

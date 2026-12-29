@@ -5,22 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 )
-
-var noHash = regexp.MustCompile(`^keep:([a-z0-9][a-z0-9-]*)/(.+)$`)
-
-// WithoutHash says what to type instead of a reference that lacks its hash, or "" when text is something else.
-func WithoutHash(text string) string {
-	m := noHash.FindStringSubmatch(text)
-	if m == nil || strings.Contains(text, " sha256:") {
-		return ""
-	}
-	return fmt.Sprintf("without its sha256 that does not say which version. The newest one: keep latest %s '%s'; with --refs you get the line to cite", m[1], strings.ReplaceAll(m[2], "'", `'\''`))
-}
 
 // isRow says that a name is not an object or a folder of a rows source, but a row: OBJECT#ID.
 func (s *Source) isRow(all []*arrival, name string) bool {
@@ -62,7 +50,7 @@ func (s *Source) rowCalled(all []*arrival, name string) (out []Entry, err error)
 	}
 	if object == "" {
 		object, _, _ = strings.Cut(name, "#")
-		return nil, ErrUnreached{fmt.Errorf("%s holds no object called %q; keep latest %s lists what there is", s.Name, object, s.Name)}
+		return nil, ErrUnreached{errNothing{source: s.Name, what: "no object", name: object}}
 	}
 	return nil, ErrUnreached{fmt.Errorf("%s: %q has no row with the id %q; an id here is: %s", s.Name, object, name[len(object)+1:], strings.Join(s.ID, ","))}
 }

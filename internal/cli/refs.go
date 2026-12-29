@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gh-xj/keep/internal/citetext"
 	"github.com/gh-xj/keep/internal/store"
 )
 
@@ -114,12 +115,12 @@ func texts(named []string) (out []text) {
 }
 
 // read gives the references of one text. A file found in a folder that is not text holds none.
-func (t text) read() ([]store.Ref, error) {
+func (t text) read() ([]citetext.Ref, error) {
 	if t.err != nil {
 		return nil, t.err
 	}
 	if t.name == "-" {
-		return store.RefsIn(os.Stdin)
+		return citetext.RefsIn(os.Stdin)
 	}
 	f, err := os.Open(t.name)
 	if err != nil {
@@ -136,7 +137,7 @@ func (t text) read() ([]store.Ref, error) {
 			return nil, err
 		}
 	}
-	return store.RefsIn(f)
+	return citetext.RefsIn(f)
 }
 
 // refs opens every reference in the given texts. No reference at all is no success: somebody expected some.
@@ -251,9 +252,9 @@ func (c *checkCmd) refs(g *cli) error {
 }
 
 // open follows the references of one text, saying on the way what is wrong unless the answer is JSON.
-func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) textJSON {
+func (g *cli) open(f *store.Finder, name string, found []citetext.Ref, quiet bool) textJSON {
 	j := textJSON{File: name, Refs: []refJSON{}}
-	var bare []store.Ref
+	var bare []citetext.Ref
 	cites := map[string]bool{} // SOURCE/NAME up to the first blank
 	quotes := map[int]bool{}   // lines
 	unsure := map[string]int{} // note -> how many citations
@@ -264,7 +265,7 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 		}
 		if r.Loose && !f.Known(r.Source) { // We keep src/main.go (sha256 ...)
 			if len(r.Sum) <= 24 {
-				bare = append(bare, store.Ref{Line: r.Line, Sum: r.Sum})
+				bare = append(bare, citetext.Ref{Line: r.Line, Sum: r.Sum})
 			}
 			continue
 		}
@@ -358,7 +359,7 @@ func (g *cli) open(f *store.Finder, name string, found []store.Ref, quiet bool) 
 		switch {
 		case r.Source == "": // a hash, and nothing before it that can be read
 			to = &hashes
-		case r.Word == "" || strings.HasSuffix(r.Word, "/") || strings.Contains(r.Word, "...") || store.Placeholder(r.Word):
+		case r.Word == "" || strings.HasSuffix(r.Word, "/") || strings.Contains(r.Word, "...") || citetext.Placeholder(r.Word):
 			continue
 		case cites[r.Source+"/"+r.Word]:
 			to = &again

@@ -31,7 +31,7 @@ func TestOriginalsThatGitHasAlready(t *testing.T) { // INV-17
 		w.Chdir(w.p(at))
 		out, e := w.keep(1, "check", "trips")
 		w.has(out, "git would hold its files in plain text")
-		if strings.Contains(e, "gone or was changed") {
+		if strings.Contains(e, ".gitignore was changed") || strings.Contains(e, ".gitignore is gone") {
 			t.Fatal(e)
 		}
 		line := hinted(t, e, "copy them first. ")
@@ -68,7 +68,7 @@ func TestOriginalsThatGitHasAlready(t *testing.T) { // INV-17
 	// rules that were changed are still said to be
 	w.write("trips/.keep/.gitignore", "")
 	_, e = w.keep(1, "check", "trips")
-	w.has(e, "gone or was changed")
+	w.has(e, ".gitignore was changed")
 }
 
 // onlyLists says that git has the hashes and the rules of a .keep, and nothing else of it.

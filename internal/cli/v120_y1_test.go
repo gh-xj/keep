@@ -110,7 +110,10 @@ func TestWhatShouldHaveStayedIsFoundLater(t *testing.T) { // INV-36
 		w.has(o, map[bool]string{false: "W-1/b.txt", true: "run.sh"}[script])
 		w.hasNot(o, "arrival "+filepath.Base(dirs[0]))
 		w.has(first(w.keep(1, "check", "trips", "--json")), `"code":"marked"`)
-		line := regexp.MustCompile(`- \{arrival: ` + n + `, why: \.\.\.\}`).FindString(o)
+		line := regexp.MustCompile(`- \{arrival: ` + n + `, why: "\.\.\."\}`).FindString(o)
+		if line == "" {
+			t.Fatalf("no line to add in:\n%s", o)
+		}
 		was, _ := os.ReadFile(w.p("trips/.keep/config.yaml"))
 		for _, how := range []string{"explained", "void"} { // the line as it is printed; it stays known
 			w.write("trips/.keep/config.yaml", string(was)+how+":\n  "+strings.Replace(line, "...", "asked", 1)+"\n")

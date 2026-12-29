@@ -139,7 +139,7 @@ func (s *Source) checkLooks(r *Report, all []*arrival) {
 		n := few[of]
 		p := r.add(FewSeen, "arrival %d saw less than half of what had been there: %d instead of %d", n[0], n[1], n[2])
 		p.Arrival, p.Count = n[0], n[2]-n[1]
-		r.Hints = append(r.Hints, fmt.Sprintf("a look that sees it again settles that; if so little is right, add under explained: in %s:  - {arrival: %d, why: ...}", s.yaml(), n[0]))
+		r.Hints = append(r.Hints, fmt.Sprintf("a look that sees it again settles that; if so little is right, add under explained: in %s:  - {arrival: %d, why: \"...\"}", s.yaml(), n[0]))
 	}
 }
 

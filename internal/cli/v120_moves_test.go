@@ -74,13 +74,14 @@ func TestOneFileDoesNotSpeakForItsFolder(t *testing.T) { // INV-33
 			out, _ := w.keep(0, "put", "work", f, "--under", c.under, "--refs")
 			w.has(out, "keep:house/"+c.to+"/new.txt ")
 			_, e := w.keep(1, "put", "work", f, "--name", c.under+"/z.txt")
-			w.has(e, "say --under house:"+c.to+".")
+			w.has(e, "has moved to the source house: keep put --under house:"+c.to+" --name z.txt FILE. Nothing was stored")
 			continue
 		}
-		for _, args := range [][]string{{"put", "work", f, "--under", c.under}, {"put", "work", f, "--name", c.under + "/z.txt"}, {"add", c.under, f, "--source", "work"}} {
+		for line, args := range map[string][]string{"keep put --under house:%s FILE": {"put", "work", f, "--under", c.under}, "keep put --under house:%s --name z.txt FILE": {"put", "work", f, "--name", c.under + "/z.txt"},
+			"keep add house:%s FILE": {"add", c.under, f, "--source", "work"}} {
 			_, e := w.keep(2, args...)
 			for _, to := range c.ask {
-				w.has(e, map[bool]string{true: "\n  keep add ", false: "\n  keep put --under "}[args[0] == "add"]+"house:"+to+" FILE\n")
+				w.has(e, "\n  "+fmt.Sprintf(line, to)+"\n")
 			}
 		}
 	}
@@ -280,7 +281,7 @@ func TestOldNamesAgainstAModel(t *testing.T) { // INV-20, INV-33
 				}
 				var o, e strings.Builder
 				code := Execute([]string{"put", "work", w.write("in/new.txt", "x\n"), "--under", d, "--dry-run", "--refs"}, &o, &e)
-				at := regexp.MustCompile(`would be cited as keep:(\S+)/new.txt|say --under (\S+)\. Nothing`).FindStringSubmatch(o.String() + e.String())
+				at := regexp.MustCompile(`would be cited as keep:(\S+)/new.txt|keep put --under (\S+) FILE\. Nothing`).FindStringSubmatch(o.String() + e.String())
 				switch {
 				case code == 2:
 					if asked++; !strings.Contains(e.String(), "Say it yourself") {

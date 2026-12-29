@@ -5,7 +5,7 @@ description: Use when you start to research or look up anything outside (a web p
 
 # keep: the original behind a conclusion
 
-Needs `keep --version` 0.12.0 or later.
+Needs `keep --version` 0.13.0 or later.
 
 ## Before you research or fetch
 
@@ -103,7 +103,8 @@ From standard input: `--name ann.jsonl -`.
 
 ## When a note was wrong
 
-What is kept is never changed. Void that arrival in its `source.yaml` or `.keep/config.yaml` (`void:` and `- {arrival: 12, why: ...}`), put ALL
+What is kept is never changed. Void that arrival in its `source.yaml` or `.keep/config.yaml` (`void:` and `- {arrival: 12, why: "..."}`;
+in the reason write `\"` for a `"` and `\\` for a `\`), put ALL
 files of that arrival again with the right note, for `latest` no longer has those you leave out, and read it back with `keep latest`. Old citations stay good.
 Void by mistake? Take the line out again: nothing was deleted, and all is as before. Only when the arrival is right, never to make a citation hold.
 

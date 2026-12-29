@@ -92,13 +92,7 @@ func (h *Home) openMemory(s *Source) (string, map[string]read, error) {
 	for _, at := range slices.Sorted(maps.Keys(last)) {
 		b.WriteString(last[at].line(at))
 	}
-	fresh := h.memoryOf(s) + ".new"
-	os.Remove(fresh)
-	if err := writeNew(fresh, []byte(b.String()), 0o600); err != nil {
-		os.Remove(fresh)
-		return began, last, err
-	}
-	return began, last, os.Rename(fresh, h.memoryOf(s))
+	return began, last, writeWhole(h.memoryOf(s), []byte(b.String()), 0o600)
 }
 
 // remember adds one reading, right after it: a check that is cut off goes on from there, and what

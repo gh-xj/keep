@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gh-xj/keep/internal/citetext"
 	"gopkg.in/yaml.v3"
 )
 
@@ -68,7 +69,7 @@ func (s *Source) settle() error {
 		return errors.New("stays belongs to a source that is in no project")
 	}
 	for _, w := range s.Was {
-		if source, under, ok := strings.Cut(w, "/"); !ok || !nameRule.MatchString(source) || under == "" || cleanName(under) != under {
+		if source, under, ok := strings.Cut(w, "/"); !ok || !nameRule.MatchString(source) || under == "" || citetext.CleanName(under) != under {
 			return fmt.Errorf("was: %q should be the source and the folder it had there before, such as notes/trips", w)
 		}
 	}
@@ -220,9 +221,7 @@ func (h *Home) becomes(s *Source, dry bool) error {
 		return nil
 	}
 	lines := append(others, fmt.Sprintf("%d %s %s", n, id, machine()))
-	tmp := h.computerFile() + ".new"
-	os.Remove(tmp)
-	if err := errors.Join(writeNew(tmp, []byte(strings.Join(lines, "\n")+"\n"), 0o600), os.Rename(tmp, h.computerFile())); err != nil {
+	if err := writeWhole(h.computerFile(), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		return err
 	}
 	s.own, s.id = n, id
@@ -427,10 +426,15 @@ func (h *Home) enter(s *Source) {
 	s.at, s.stage = h.Now(), h.incoming(s)
 	if s.project {
 		s.own, s.id, _ = h.computer()
-		if _, _, large, err := h.whole(); err == nil && s.Large != nil {
+		folders, _, large, err := h.whole()
+		if err == nil && s.Large != nil {
 			s.Large.At = cmp.Or(large[s.Name], s.Large.At, elsewhere)
 		} else if err == nil {
 			s.apart = large[s.Name] == elsewhere
+		}
+		s.another = func(name string) bool {
+			at, listed := folders[name]
+			return listed && h.standsAt(at) != h.standsAt(s.Folder)
 		}
 	}
 }
@@ -481,21 +485,77 @@ Git holds the rules and the hashes, not the originals, nor ` + "`record.json`" +
 With the program (https://github.com/gh-xj/keep): ` + "`keep latest %s`" + ` lists what there is, ` + "`keep check %s`" + ` says what is missing.
 `
 
-// furnish writes what a project folder needs besides its rules: what git may hold, and what this is.
+// furnish writes what a project folder needs besides its rules: what git may hold, and what this is. The rules for git are written
+// again when they are gone, and when they do not keep the originals out any more; then it is said at once which lines are gone with
+// them. Lines that a hand added to rules which do are left alone. README.md is written once: what stands under that name, in
+// whatever state, is left as it is.
 func (h *Home) furnish(s *Source) error {
 	h.enter(s)
-	for name, text := range map[string]string{".gitignore": gitRules, "README.md": fmt.Sprintf(projectReadme, s.Name, s.Name, s.Name, s.Name)} {
-		p := filepath.Join(s.Folder, name)
-		if b, err := os.ReadFile(p); err == nil && (name != ".gitignore" || string(b) == text) {
-			continue
-		}
-		tmp := p + ".new"
-		os.Remove(tmp)
-		if err := errors.Join(writeNew(tmp, []byte(text), 0o644), os.Rename(tmp, p)); err != nil {
+	p := filepath.Join(s.Folder, ".gitignore")
+	if was, holds, none := s.keepsOut(); !holds {
+		if err := s.viaStage(p, func(tmp string) error { return writeNew(tmp, []byte(gitRules), 0o644) }); err != nil {
 			return err
 		}
+		if !notThere(none) && h.Anew != nil {
+			h.Anew(s.Name, fmt.Sprintf("%s did not keep the originals out of git, or git could not say so here. It was written anew, as keep has it. %s", p, goneWith(was, none)))
+		}
+	}
+	p = filepath.Join(s.Folder, "README.md")
+	if _, err := os.Lstat(p); notThere(err) {
+		text := fmt.Sprintf(projectReadme, s.Name, s.Name, s.Name, s.Name)
+		if err := s.viaStage(p, func(tmp string) error { return writeNew(tmp, []byte(text), 0o644) }); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
 	}
 	return s.relink()
+}
+
+// keepsOut gives the rules for git in the .keep of a project as they stand there, and whether they leave out its originals, whatever
+// a hand added to them. Git itself is asked, in an empty repository that has these rules and no others, for the two things that every
+// arrival has beside its list of hashes: out of a folder that is left out no later rule lets a file in. Where git cannot be used on
+// this computer, only the very rules that keep writes count, as for a put.
+func (s *Source) keepsOut() (rules string, holds bool, err error) {
+	p := filepath.Join(s.Folder, ".gitignore")
+	b, err := os.ReadFile(p)
+	if i, none := os.Lstat(p); err != nil || none != nil || !i.Mode().IsRegular() { // git follows no link there
+		return string(b), false, err
+	}
+	if rules = string(b); rules == gitRules || gitElsewhere(s.Folder) != "" {
+		return rules, rules == gitRules, nil
+	}
+	dir, err := os.MkdirTemp("", "keep-") // for this user only
+	if err != nil {
+		return rules, false, nil
+	}
+	defer os.RemoveAll(dir)
+	const one = "arrivals/1234000001/"
+	if errors.Join(os.MkdirAll(filepath.Join(dir, one, "files"), 0o700), writeNew(filepath.Join(dir, ".gitignore"), b, 0o600)) != nil {
+		return rules, false, nil
+	}
+	if _, err := gitSays(dir, "init", "-q", "--template="); err != nil {
+		return rules, false, nil
+	}
+	out, _ := gitSays(dir, "-c", "core.excludesFile=/dev/null", "check-ignore", "--no-index", "--", one+"files", one+"record.json")
+	return rules, strings.Count(string(out), "\n") == 2, nil
+}
+
+// goneWith says what is gone with rules for git that were written anew: the lines that keep does not write itself.
+func goneWith(rules string, unread error) string {
+	if unread != nil {
+		return "What stood in it could not be read"
+	}
+	gone := []string{}
+	for _, l := range strings.Split(rules, "\n") {
+		if l = strings.TrimSuffix(l, "\r"); strings.TrimSpace(l) != "" && !strings.Contains("\n"+gitRules, "\n"+l+"\n") {
+			gone = append(gone, strconv.Quote(l))
+		}
+	}
+	if len(gone) == 0 {
+		return "No line that was added by hand is gone with it"
+	}
+	return "What was added to it by hand is gone: " + strings.Join(gone, ", ")
 }
 
 // ignore writes the rules for git where a project that is not on the list has none, as after a clone. Without them git would
@@ -505,8 +565,67 @@ func (h *Home) ignore(s *Source) error {
 	if _, err := os.Lstat(p); !s.project || h.listed(s.Name) || !notThere(err) {
 		return nil
 	}
-	tmp := fmt.Sprintf("%s.%d", p, os.Getpid())
-	return errors.Join(writeNew(tmp, []byte(gitRules), 0o644), os.Rename(tmp, p))
+	return s.viaStage(p, func(tmp string) error { return writeNew(tmp, []byte(gitRules), 0o644) })
+}
+
+// viaStage builds what takes a place inside the .keep of a project, and moves it there whole. It is built where arrivals are built,
+// in .incoming, which is keep's own and holds nothing that is finished, under a name that is drawn for it and that nothing has: what
+// builds it refuses a name that is taken. Beside the place itself every name can be that of an original, or of a note that
+// somebody left: before 0.13.0 it was built as NAME.new, and whatever was called so was removed first. Nothing is removed to make
+// room here. A put clears .incoming when it begins and when it ends, so what is gone before it could be moved is built once more.
+// What could not be put in its place is said by its own name (unwritten), and not by the one that was drawn.
+func (s *Source) viaStage(to string, build func(tmp string) error) (err error) {
+	if s.stage == "" {
+		return errors.New("nobody said where " + to + " is built")
+	}
+	for range 3 {
+		tmp := filepath.Join(s.stage, fmt.Sprintf("for-%016x", rand.Uint64()))
+		if err = os.MkdirAll(s.stage, 0o700); err != nil {
+			break
+		}
+		if err = build(tmp); err == nil {
+			if err = os.Rename(tmp, to); err == nil {
+				_ = os.Remove(s.stage) // when nothing else is in it: it was made for this
+				return nil
+			}
+			_ = os.Remove(tmp) // made here a moment ago, under a name of its own
+		}
+		if !notThere(err) {
+			break
+		}
+	}
+	e := unwritten{to, filepath.Dir(to), err}
+	var p *fs.PathError
+	var l *os.LinkError
+	if errors.As(err, &p) {
+		e.in, e.why = filepath.Dir(p.Path), p.Err
+	} else if errors.As(err, &l) {
+		e.in, e.why = filepath.Dir(l.New), l.Err
+	}
+	return e
+}
+
+// unwritten is something in the .keep of a project that keep writes itself and could not put in its place. in is the folder that did
+// not take it: its own, or the one where it is built.
+type unwritten struct {
+	file, in string
+	why      error
+}
+
+func (e unwritten) Error() string { return e.file + " could not be written: " + e.why.Error() }
+func (e unwritten) Unwrap() error { return e.why }
+
+// unfurnished is the answer of declare when that happened: first how the project stands, then the file, and last what to do.
+func unfurnished(stands string, err error) error {
+	var e unwritten
+	if !errors.As(err, &e) {
+		return fmt.Errorf("%s%w", stands, err)
+	}
+	do := "When that is mended, run this again"
+	if errors.Is(e.why, syscall.EACCES) {
+		do = "Let yourself write there, and run this again: chmod u+rwx " + ShellWord(e.in)
+	}
+	return fmt.Errorf("%s%w. %s", stands, err, do)
 }
 
 func (s *Source) projectText() ([]byte, error) {
@@ -597,8 +716,8 @@ func (h *Home) putBack(name string) string {
 	if isProject(folder) {
 		return "to put it there: cd " + ShellWord(filepath.Dir(folder)) + " && keep declare --here"
 	}
-	line, _ := yaml.Marshal(map[string]string{name: folder})
-	return fmt.Sprintf("to put it back, add this line to %s: %s", h.List, strings.TrimSpace(string(line)))
+	where, line := h.byHand(name, folder)
+	return fmt.Sprintf("to put it back, add this line to %s%s: %s", h.List, where, line)
 }
 
 const tooCommon = 64 // bytes; as few as that are alike by chance
@@ -625,7 +744,7 @@ func (h *Home) staysOut(r *Record, in []input) error {
 		}
 		no := func(what string) error {
 			if broken != nil {
-				return ErrUnreached{fmt.Errorf("%s is of %s, which cannot be read, so nobody can say whether it may leave this computer: %s. Mend that first: keep check %s. %s", what, n, reason(broken), n, nothingStored)}
+				return ErrUnreached{fmt.Errorf("%s is of %s, which cannot be read, so nobody can say whether it may leave this computer: %s. %s Mend that first: keep check %s", what, n, reason(broken), nothingStored, n)}
 			}
 			return fmt.Errorf("%s is of %s, which stays on this computer (stays in %s) and goes into no project. Cite it from there. %s", what, n, s.yaml(), nothingStored)
 		}
@@ -774,7 +893,7 @@ func (h *Home) checkUnasked(s *Source, r *Report, all []*arrival) {
 			first = cmp.Or(first, open[still][0])
 		}
 		if len(parts) > 0 {
-			r.note("stored without being compared with %s, which may hold what must stay out of a project (%s). check compares them as soon as it can. When you have made sure yourself, add a line for each under explained: in %s:  - {arrival: %d, why: ...}", n, strings.Join(parts, "; "), s.yaml(), first)
+			r.note("stored without being compared with %s, which may hold what must stay out of a project (%s). check compares them as soon as it can. When you have made sure yourself, add a line for each under explained: in %s:  - {arrival: %d, why: \"...\"}", n, strings.Join(parts, "; "), s.yaml(), first)
 		}
 	}
 }
@@ -818,13 +937,13 @@ func (s *Source) belongsElsewhere(r *Report, a *arrival, its *Source, found []Me
 		}
 		return
 	}
-	if i := slices.IndexFunc(s.Explained, func(e Explained) bool { return e.Arrival == a.Arrival }); i >= 0 {
+	if i := slices.IndexFunc(s.Explained, func(e Explained) bool { return int(e.Arrival) == a.Arrival }); i >= 0 {
 		r.note("%s. Explained: %s", text, s.Explained[i].Why)
 		return
 	}
 	p := r.add(Marked, "%s", text)
 	p.Arrival, p.Count = a.Arrival, len(found)
-	line := fmt.Sprintf("- {arrival: %d, why: ...}", a.Arrival)
+	line := fmt.Sprintf("- {arrival: %d, why: \"...\"}", a.Arrival)
 	r.Hints = append(r.Hints, fmt.Sprintf("if arrival %d may be in this project after all, add under explained: in %s:  %s   If not, add that line under void:, put any other files of it again, and cite this from %s. Void deletes nothing: leave %s out when you share the project", a.Arrival, s.yaml(), line, its.Name, at))
 }
 
@@ -1011,7 +1130,18 @@ func (s *Source) asFound(at, want string) string {
 	return sum
 }
 
-// relink makes the links to large files again, where the rules say they are.
+// below counts the large files of the project that are in a folder now.
+func (s *Source) below(at string) (n int) {
+	for place := range s.outside {
+		if _, err := os.Lstat(filepath.Join(at, "arrivals", filepath.FromSlash(place))); err == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// relink makes the links to large files again, where the rules say they are. A link stays as it is while the file is not there:
+// after at: was given another folder and the files were not brought, it is the last thing that says where they are.
 func (s *Source) relink() error {
 	if s.Large == nil || s.Large.At == elsewhere {
 		return nil
@@ -1020,15 +1150,22 @@ func (s *Source) relink() error {
 		return err
 	}
 	for at := range s.outside {
+		if n, _ := strconv.Atoi(strings.SplitN(at, "/", 2)[0]); s.voided(n) {
+			continue // somebody may have taken its link away on purpose, with the file or before it
+		}
 		p, to := filepath.Join(s.arrivalsDir(), filepath.FromSlash(at)), s.kept(at)
 		if now, err := os.Readlink(p); now == to || err == nil && now == "" {
 			continue
 		} else if _, there := os.Lstat(p); err != nil && there == nil {
 			continue // no link: not ours to replace
 		}
-		tmp := p + ".new"
-		os.Remove(tmp)
-		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.Symlink(to, tmp), os.Rename(tmp, p)); err != nil {
+		if _, err := os.Stat(to); err != nil {
+			continue // nothing is there, or not now: a link that still leads to the file is the only word of where it is
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			return err
+		}
+		if err := s.viaStage(p, func(tmp string) error { return os.Symlink(to, tmp) }); err != nil {
 			return err
 		}
 	}
@@ -1072,8 +1209,8 @@ func (h *Home) unreadFor(s *Source, now map[string]bool) (late int, err error) {
 }
 
 // tooLarge gives the folder outside of the project in which a file is built that is too large for it, or "". A dry run gives
-// the same refusals, and builds it where it builds everything.
-func (s *Source) tooLarge(from string, r *Record, all []*arrival) (string, error) {
+// the same refusals, and builds it where it builds everything. moved hears of what it moved aside as soon as that is done.
+func (s *Source) tooLarge(from string, r *Record, all []*arrival, moved func(*Record)) (string, error) {
 	if !s.project || s.Large == nil {
 		return "", nil
 	}
@@ -1085,16 +1222,30 @@ func (s *Source) tooLarge(from string, r *Record, all []*arrival) (string, error
 	if s.Large.At == elsewhere {
 		return "", fmt.Errorf("%s is larger than %s, and nothing says where such files go on this computer: at in %s, or large in %s", filepath.Base(from), s.Large.Over, s.yaml(), "the list of sources")
 	}
-	if r.outside != "" {
+	if r.outside != "" || r.asked {
 		return r.outside, nil
 	}
 	if _, err := os.Stat(s.Large.At); err != nil { // never made here: an empty mount point looks the same
 		return "", fmt.Errorf("%s is larger than %s and goes to %s, which is not there: attach the disk, or make that folder once", filepath.Base(from), s.Large.Over, s.Large.At)
 	}
 	if err := s.alone(r, all); err != nil || r.dry {
+		r.asked = err == nil
 		return "", err
 	}
+	if r.killed { // that put got as far as this, and nothing speaks of it
+		aside := filepath.Join(s.Large.At, fmt.Sprintf("left-%s-%d", number(r.Arrival), time.Now().UnixNano()))
+		if err := os.Rename(s.outPlace(r), aside); err != nil {
+			return "", err
+		}
+		r.Aside = aside // and whatever this put comes to, it says so: the folder is not as it was
+		if moved != nil {
+			moved(r)
+		}
+	}
 	stage := s.outStage(r)
+	if err := s.unprove(r); err != nil {
+		return "", err
+	}
 	if err := os.RemoveAll(stage); err != nil { // left by a put that was killed
 		return "", err
 	}
@@ -1108,6 +1259,9 @@ func (s *Source) tooLarge(from string, r *Record, all []*arrival) (string, error
 func (s *Source) alone(r *Record, all []*arrival) error {
 	at := s.Large.At
 	own := "give " + s.Name + " a folder of its own: at, under large:, in " + s.yaml()
+	if n := s.below(at); n > 0 { // they are looked for in the new one from then on, and nothing else says to bring them
+		own += fmt.Sprintf(". %s has large files below %s: %d. Copy each to the same place below the arrivals/ of the new folder, file by file and not a folder as a whole, in which another source can have files too", s.Name, filepath.Join(at, "arrivals"), n)
+	}
 	for _, f := range []string{projectFile, sourceFile} {
 		if _, err := os.Stat(filepath.Join(at, f)); !notThere(err) {
 			return fmt.Errorf("%s is where a source keeps its own arrivals, not a place for large files; %s", at, own)
@@ -1119,18 +1273,35 @@ func (s *Source) alone(r *Record, all []*arrival) error {
 	if err != nil && !free {
 		return err
 	}
+	left := false // empty, by a put that was killed after it had made the file, before the name was in it
 	if its := strings.TrimSpace(string(b)); err == nil && its == "" {
-		return fmt.Errorf("%s is empty, so nobody can say whose large files these are: another put is just writing it, or was killed. Run this again; if it stays empty and the files are those of %s, write that name into it", owner, s.Name)
+		if i, err := os.Stat(owner); err != nil || time.Since(i.ModTime()).Abs() < writing {
+			return fmt.Errorf("%s is empty, so nobody can say whose large files these are: another put is just writing it, or was killed while it did. Run this again in a minute: one that is still empty then was left by a put that was killed, and is written anew", owner)
+		}
+		free, left = true, true // the folder is as one without the file: what is in it says whether this project may store there
 	} else if err == nil && its != s.Name {
+		if !s.another(its) && slices.ContainsFunc(all, func(a *arrival) bool { return a.Source == its && s.computer(a.Arrival) != movedIn }) {
+			// its own arrivals were stored by that name: the project has another one now, and a folder of its own would be without its files.
+			// Where the list has another project of that name, this one is a copy of it, and the folder is that of the other
+			return fmt.Errorf("%s says %s, which is what %s was called before: write %s into that file in its place, and run this again", owner, its, s.Name, s.Name)
+		}
 		return fmt.Errorf("%s belongs to the source %s; %s", at, its, own)
+	}
+	if free && !s.holds(at) {
+		return fmt.Errorf("%s has no file source and none of the large files that %s has stored, so it is not the folder that they are in. A disk that is off leaves such an empty folder where it was attached, and what is stored into that is hidden when the disk is back: attach it, or move them into this folder. If they are lost for good, write %s into %s, and run this again", at, s.Name, s.Name, owner)
 	}
 	there, err := os.ReadDir(filepath.Join(at, "arrivals"))
 	if err != nil && !notThere(err) {
 		return err
 	}
+	// Under these numbers large files of this project can stand: its arrivals say so, or cannot say. An arrival that was read
+	// and has no large file says that what stands under its number is not its own. Before, any arrival of that number made
+	// it so, and a project declared anew was let in beside the old one as soon as it had counted as far.
 	known := map[int]bool{}
-	for _, a := range slices.Concat(all, s.clouded) {
-		known[a.Arrival] = true
+	for _, a := range all {
+		if a.raw == nil { // its record cannot be read, or is of a newer keep
+			known[a.Arrival] = true
+		}
 	}
 	for place := range s.outside {
 		n, _ := strconv.Atoi(strings.SplitN(place, "/", 2)[0])
@@ -1146,6 +1317,7 @@ func (s *Source) alone(r *Record, all []*arrival) error {
 			taken = true
 		case known[n] || s.coming[n] || s.voided(n):
 			mine = true
+		case s.began(n): // what a killed put of this project left, before an arrival without large files took the number
 		default:
 			strange = n
 		}
@@ -1153,8 +1325,9 @@ func (s *Source) alone(r *Record, all []*arrival) error {
 	if taken {
 		do := "leave them there, and " + own
 		if mine { // its other large files are there, and are looked for there
-			do = "find out whose they are, and move " + filepath.Join(at, "arrivals", number(r.Arrival)) + " to where it is kept"
+			do = "give that project a folder of its own, and move " + s.outPlace(r) + " into the arrivals/ of that"
 		}
+		do += fmt.Sprintf(". If no project has an arrival %d in its .keep, and none is storing just now, nothing speaks of them: move %s out of there, and run this again", r.Arrival, s.outPlace(r))
 		return fmt.Errorf("%s has large files of an arrival %d already, and %s has no record of it. They are of another project of that name, or of a put that was killed, or the record was lost: %s", at, r.Arrival, s.Name, do)
 	}
 	if strange > 0 && !mine {
@@ -1163,39 +1336,216 @@ func (s *Source) alone(r *Record, all []*arrival) error {
 	if !free || r.dry {
 		return nil
 	}
-	if err := writeNew(owner, []byte(s.Name+"\n"), 0o600); errors.Is(err, fs.ErrExist) {
+	err = nil
+	if left {
+		err = s.emptyAway(owner)
+	}
+	if err == nil {
+		err = s.nameIt(owner)
+	}
+	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%s was taken by another put just now. If that was one of this project, run this again; if not, %s", at, own)
+	}
+	return err
+}
+
+// writing is how long an empty file source is left alone. A keep before 0.13.0 made that file and then wrote the name into it, and
+// on a disk without hard links nameIt still does. It is written at once, so one that is empty for longer was left by a put that was
+// killed between the two; before, every put after that was refused until somebody wrote the name into it by hand. The time is the
+// one of the disk, which can be ahead: so far ahead is as long ago.
+const writing = time.Minute
+
+// emptyAway takes an empty file source out of the way of nameIt. Another put can have written its name into it since it was looked
+// at, and that one has the folder then: so it is not removed where it stands but moved to a name that is drawn for it in .incoming/,
+// and looked at there. One with a name in it is put back, over nothing, and the answer is that the name is taken.
+func (s *Source) emptyAway(owner string) error {
+	tmp, err := s.drawn(owner)
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(owner, tmp); notThere(err) {
+		return nil // another put took it away; nameIt says which of the two was quicker
 	} else if err != nil {
 		return err
+	}
+	b, err := os.ReadFile(tmp)
+	if err == nil && strings.TrimSpace(string(b)) == "" {
+		return os.Remove(tmp)
+	}
+	if err == nil {
+		err = placed(tmp, owner, b)
+	}
+	if err != nil {
+		return fmt.Errorf("%s got a name while this put looked at it. It is in %s now, and could not be put back: %v", owner, tmp, err)
+	}
+	_ = os.Remove(tmp) // its bytes stand in its place again
+	return fs.ErrExist
+}
+
+// holds says that a folder can be the one for the large files of this project: its arrivals speak of none yet, or one of those
+// files is there. A folder that has none of them, and no file that names the project, is another one. Only below /Volumes is
+// a disk that is off told from its folder: elsewhere its mount point stays behind, empty, and looks like the folder made new.
+func (s *Source) holds(at string) bool {
+	for place := range s.outside {
+		if _, err := os.Lstat(filepath.Join(at, "arrivals", filepath.FromSlash(place))); err == nil {
+			return true
+		}
+	}
+	return len(s.outside) == 0
+}
+
+// nameIt writes the file source of a folder for large files so that it is there whole or not at all. It was made and then written,
+// and a put that was killed between the two left it empty: every put after that was refused until somebody wrote the name into it
+// by hand. Now it is built in the .incoming/ of that folder, which holds nothing that is finished, under a name that is drawn for it,
+// and gets its own name by a hard link, which takes no name that is taken: another put that was quicker is not written over. A disk
+// that has no hard links, as FAT32 and exFAT, gets it the way of before.
+func (s *Source) nameIt(owner string) error {
+	tmp, err := s.drawn(owner)
+	if err != nil {
+		return err
+	}
+	text := []byte(s.Name + "\n")
+	if err := writeNew(tmp, text, 0o600); err != nil {
+		if !errors.Is(err, fs.ErrExist) {
+			_ = os.Remove(tmp) // made here, half
+		}
+		return err
+	}
+	err = placed(tmp, owner, text)
+	_ = os.Remove(tmp) // made here a moment ago, under a name of its own
+	return err
+}
+
+// drawn gives a name for a file source in the .incoming/ of its folder, which is made.
+func (s *Source) drawn(owner string) (string, error) {
+	in := filepath.Join(filepath.Dir(owner), ".incoming")
+	return filepath.Join(in, fmt.Sprintf("source-%016x", rand.Uint64())), os.MkdirAll(in, 0o700)
+}
+
+// placed gives the file source its name, over nothing that is there. tmp has the same text and stays.
+func placed(tmp, owner string, text []byte) error {
+	if err := os.Link(tmp, owner); err == nil || errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	return writeNew(owner, text, 0o600)
+}
+
+// proof is a file beside the large files of an arrival that is not in place yet. It is on the same disk as they are, and is there
+// until the arrival is, whatever else happens to this computer. Each project has one of its own, so nobody writes over another's.
+func (s *Source) proof(r *Record) string { return s.outStage(r) + ".of" }
+
+// began says that a put of this project was killed after it had put large files under a number: its list is there, and the folder
+// that it had built is gone from where it was built. Whether they still stand under the number, only their bytes say, and they are
+// not read for this: who has a small arrival of that number passes them by, as before.
+func (s *Source) began(n int) bool {
+	r := &Record{Arrival: n}
+	_, list := os.Lstat(s.proof(r))
+	_, built := os.Lstat(s.outStage(r))
+	return list == nil && notThere(built)
+}
+
+// says is what stands in it: after which arrival, the .keep, and every file of the folder that was built, with its hash. Nothing in
+// it is a number that a disk gives out: FAT32 gives the inode of a folder that is gone to the next new one at once, ExFAT when the
+// disk is attached again, and then the note of a put that was killed spoke of the folder of another project.
+func (s *Source) says(r *Record) string {
+	return r.Previous + "\n" + resolved(s.Folder) + "\n" + string(formatSums(r.built))
+}
+
+// smallest is what a file has to be larger than to be stored outside of a project: over cannot be less.
+const smallest = 1_000_000
+
+// hasJust says that a folder has these files, each with these bytes, and no other. What macOS leaves beside them is passed over as
+// long as it is too small to be the large file of anybody: on FAT32 and ExFAT a ._NAME stands next to every file and folder.
+func hasJust(folder string, files map[string]string) bool {
+	if i, err := os.Lstat(folder); err != nil || !i.IsDir() || len(files) == 0 {
+		return false
+	}
+	there := 0
+	err := filepath.WalkDir(folder, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		i, err := d.Info()
+		if err != nil || litter(d.Name()) && i.Mode().IsRegular() && i.Size() <= smallest {
+			return err
+		}
+		if !i.Mode().IsRegular() {
+			return fmt.Errorf("%s is no file", p)
+		}
+		there++
+		return nil
+	})
+	if err != nil || there != len(files) {
+		return false
+	}
+	for p, sum := range files { // by the name that was written down: a disk may give it back in another form
+		if p = filepath.FromSlash(p); !filepath.IsLocal(p) {
+			return false
+		}
+		if is, err := hashFile(filepath.Join(folder, p)); err != nil || is != sum {
+			return false
+		}
+	}
+	return true
+}
+
+// leftBy says that a put of this very project left the large files that stand under this number, and no arrival speaks of them. That
+// it was about to put them there does not say so: another project may have been quicker. So what stands there has to hold what that
+// put had built, file for file and byte for byte, and the folder that it had built has to be gone from where it was built: as long
+// as that one is there, it is not the one in place. The files are read for this, once, on a way that only a kill leads to.
+func (s *Source) leftBy(r *Record) bool {
+	b, err := os.ReadFile(s.proof(r))
+	list, ok := strings.CutPrefix(string(b), r.Previous+"\n"+resolved(s.Folder)+"\n")
+	built := parseSums([]byte(list))
+	if err != nil || !ok || string(formatSums(built)) != list {
+		return false
+	}
+	_, staged := os.Lstat(s.outStage(r))
+	_, arrived := os.Lstat(filepath.Join(s.Folder, "arrivals", number(r.Arrival)))
+	return notThere(staged) && notThere(arrived) && hasJust(s.outPlace(r), built)
+}
+
+// unsaid removes the notes of other puts for this number whose files are nowhere any more: not where they were built, and not in
+// place, since nothing is there. Whoever took them away left the note, and it would go on saying that such files, when they come to
+// stand here, are those of a put that was killed: the same bytes under the same names can be those of another project. The folders
+// are looked at first and the place after that, so the note of a put that moves its files there just now is not among them. 0.12.0
+// wrote one note for all projects.
+func (s *Source) unsaid(r *Record) error {
+	in := filepath.Join(s.Large.At, ".incoming")
+	there, _ := os.ReadDir(in)
+	var gone []string
+	for _, e := range there {
+		built, is := strings.CutSuffix(e.Name(), ".of")
+		if !is || built != number(r.Arrival) && !strings.HasPrefix(built, number(r.Arrival)+"-") {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(in, built)); notThere(err) {
+			gone = append(gone, filepath.Join(in, e.Name()))
+		}
+	}
+	if _, err := os.Lstat(s.outPlace(r)); !notThere(err) {
+		return nil
+	}
+	for _, note := range gone {
+		if err := os.Remove(note); err != nil && !notThere(err) {
+			return err
+		}
 	}
 	return nil
 }
 
-// proof is a file beside the large files of an arrival that is not in place yet: which project puts them there, and after which
-// arrival. It is on the same disk as they are, and is there until the arrival is, whatever else happens to this computer.
-func (s *Source) proof(r *Record) string {
-	return filepath.Join(s.Large.At, ".incoming", number(r.Arrival)+".of")
-}
-
-// leftBy says that a put of this project left the large files of this number, and no arrival speaks of them. The folder
-// may have moved since; but where the one that is named has such an arrival, they are of that one.
-func (s *Source) leftBy(r *Record) bool {
-	b, err := os.ReadFile(s.proof(r))
-	previous, folder, ok := strings.Cut(strings.TrimSuffix(string(b), "\n"), "\n")
-	if err != nil || !ok || previous != r.Previous {
-		return false
-	}
-	_, err = os.Lstat(filepath.Join(folder, "arrivals", number(r.Arrival)))
-	return notThere(err)
-}
-
 func (s *Source) prove(r *Record) error {
-	tmp := s.proof(r) + "-new"
-	_ = os.Remove(tmp)
-	if err := writeNew(tmp, []byte(r.Previous+"\n"+resolved(s.Folder)+"\n"), 0o600); err != nil {
+	return errors.Join(writeNew(s.proof(r), []byte(s.says(r)), 0o600), syncDir(filepath.Dir(s.proof(r))))
+}
+
+// unprove comes before the folder that was built is deleted: without that, the proof would say that it got into place.
+func (s *Source) unprove(r *Record) error {
+	if err := os.Remove(s.proof(r)); notThere(err) {
+		return nil
+	} else if err != nil {
 		return err
 	}
-	return errors.Join(os.Rename(tmp, s.proof(r)), syncDir(filepath.Dir(tmp)))
+	return syncDir(filepath.Dir(s.proof(r)))
 }
 
 // outStage has the project in its name, so that no other one clears it away.
@@ -1203,19 +1553,21 @@ func (s *Source) outStage(r *Record) string {
 	return filepath.Join(s.Large.At, ".incoming", number(r.Arrival)+"-"+hash([]byte(s.id + resolved(s.Folder)))[:12])
 }
 
+func (s *Source) outPlace(r *Record) string {
+	return filepath.Join(s.Large.At, "arrivals", number(r.Arrival))
+}
+
+// Halt is for tests, which stop or kill a put right before its large files are in place, and when they are and its arrival is not.
+var Halt = func(placed bool) {}
+
 // moveOut puts the large files in place, before the arrival that speaks of them.
-func (s *Source) moveOut(r *Record) error {
+func (s *Source) moveOut(r *Record, all []*arrival) error {
 	if !r.large { // or all of them were kept before
 		return nil
 	}
-	to := filepath.Join(s.Large.At, "arrivals", number(r.Arrival))
+	to := s.outPlace(r)
 	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
 		return err
-	}
-	if _, err := os.Lstat(to); err == nil && r.killed { // that put got as far as this; nothing speaks of it
-		if err := os.Rename(to, filepath.Join(s.Large.At, fmt.Sprintf("left-%s-%d", number(r.Arrival), time.Now().UnixNano()))); err != nil {
-			return err
-		}
 	}
 	if err := filepath.WalkDir(r.outside, func(p string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() {
@@ -1225,25 +1577,103 @@ func (s *Source) moveOut(r *Record) error {
 	}); err != nil {
 		return err
 	}
+	if err := s.unsaid(r); err != nil {
+		return err
+	}
 	if err := s.prove(r); err != nil {
 		return err
 	}
-	if err := os.Rename(r.outside, to); err != nil { // also when another project was quicker: nothing is replaced
-		return err
+	Halt(false)
+	if err := os.Rename(r.outside, to); err != nil { // nothing is replaced: when another project was quicker, alone says so
+		return cmp.Or(s.alone(r, all), err)
 	}
 	r.moved = to
+	Halt(true)
 	return syncDir(filepath.Dir(to))
 }
 
 func (s *Source) clearOut(r *Record) {
-	if r.moved != "" { // and the arrival that speaks of them did not get into place
-		if os.Rename(r.moved, r.outside) == nil {
-			_ = os.Remove(s.proof(r))
-		}
+	if r.outside == "" || r.moved != "" && os.Rename(r.moved, r.outside) != nil { // the arrival that speaks of them did not get into place
+		return // the proof stays with them
 	}
-	if r.outside != "" {
+	if s.unprove(r) == nil {
 		_ = os.RemoveAll(r.outside)
 	}
+}
+
+// leftOver names what stands in the folder for large files of a project and no arrival of it speaks of: what a put wrote there for
+// an arrival that is not in place, what a put that was killed had left and a later one moved aside, and files under a number. Only
+// the put that found such a thing said so, once, and check said ok. Whose they are cannot be told from here: another project of the
+// same name that stores into the folder has files there too, and they may be all it has of them. So this names them and where they
+// are, and says nothing about what may be done with them. A number of another computer is passed by: this project stores into the
+// folder from there too, and until its list comes by git, a finished file of it looks like something left. That computer notes its own.
+func (s *Source) leftOver() (notes []string) {
+	if !s.project || s.Large == nil || s.Large.At == elsewhere {
+		return nil
+	}
+	at := s.Large.At
+	if b, err := os.ReadFile(filepath.Join(at, "source")); err != nil || strings.TrimSpace(string(b)) != s.Name {
+		return nil // away, or named for another: a put says so
+	}
+	some := func(names []string) string {
+		if more := len(names) - 3; more > 0 {
+			return fmt.Sprintf("%s and %d more", strings.Join(names[:3], ", "), more)
+		}
+		return strings.Join(names, ", ")
+	}
+	var building, aside, under []string
+	mark := "-" + hash([]byte(s.id + resolved(s.Folder)))[:12] // as outStage has it
+	in, _ := os.ReadDir(filepath.Join(at, ".incoming"))
+	for _, e := range in {
+		if strings.HasSuffix(strings.TrimSuffix(e.Name(), ".of"), mark) {
+			building = append(building, e.Name())
+		}
+	}
+	top, _ := os.ReadDir(at)
+	for _, e := range top {
+		if e.IsDir() && strings.HasPrefix(e.Name(), "left-") {
+			aside = append(aside, e.Name())
+		}
+	}
+	spoken := map[string]int{} // number -> the files there of which an arrival speaks; asked for one by one, as some disks spell a name anew
+	for place := range s.outside {
+		if _, err := os.Lstat(filepath.Join(at, "arrivals", filepath.FromSlash(place))); err == nil {
+			n, _, _ := strings.Cut(place, "/")
+			spoken[n]++
+		}
+	}
+	files := 0
+	numbers, _ := os.ReadDir(filepath.Join(at, "arrivals"))
+	for _, e := range numbers {
+		if n, err := strconv.Atoi(e.Name()); err != nil || s.computer(n) != s.own || s.coming[n] {
+			continue // or all that speaks of it here is only in the cloud
+		}
+		there := 0
+		_ = filepath.WalkDir(filepath.Join(at, "arrivals", e.Name()), func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && !litter(d.Name()) {
+				there++
+			}
+			return nil
+		})
+		if there > spoken[e.Name()] {
+			files += there - spoken[e.Name()]
+			under = append(under, e.Name())
+		}
+	}
+	if len(building) > 0 {
+		notes = append(notes, fmt.Sprintf("in %s there is what a put of %s wrote for an arrival that is not in place: %s. That put is at it just now, or was killed",
+			filepath.Join(at, ".incoming"), s.Name, some(building)))
+	}
+	if len(aside) > 0 {
+		// It is noted for as long as it is there: somebody may have chosen to keep it, and can keep it anywhere else.
+		notes = append(notes, fmt.Sprintf("in %s there is what a put that was killed had left, moved aside by a later one: %s. No arrival of %s speaks of it, and it is noted for as long as it stands in that folder. Where another project of that name stores there too, files of that one may be among it",
+			at, some(aside), s.Name))
+	}
+	if len(under) > 0 {
+		notes = append(notes, fmt.Sprintf("below %s there are files that no arrival of %s speaks of: %d, under %s. A put that was killed left them, or one that is at it just now, or an arrival that is no longer there; or they are those of another project of that name, and all that it has of them",
+			filepath.Join(at, "arrivals"), s.Name, files, some(under)))
+	}
+	return notes
 }
 
 // notThere says why a kept file is not among those of its arrival: that arrival is on its way, or the file is lost.

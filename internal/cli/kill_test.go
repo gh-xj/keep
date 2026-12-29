@@ -10,11 +10,28 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gh-xj/keep/internal/store"
 )
 
 // TestMain lets the test binary stand in for keep, so a real process can be killed.
 func TestMain(m *testing.M) {
 	if os.Getenv("KEEP_AS_PROGRAM") == "1" {
+		wait := func(here bool) { // as long as that file exists
+			if at := os.Getenv("KEEP_HALT"); at != "" && here {
+				for err := os.WriteFile(at, nil, 0o600); err == nil; _, err = os.Stat(at) {
+					time.Sleep(time.Millisecond)
+				}
+			}
+		}
+		store.Halt = func(placed bool) { wait(os.Getenv("KEEP_HALT_PLACED") == fmt.Sprint(placed)) }
+		names := 0
+		store.Made = func(path string) { // the first, the second ... that is source, or that is built to become it
+			if name := filepath.Base(path); name == "source" || strings.HasPrefix(name, "source-") {
+				names++
+				wait(os.Getenv("KEEP_HALT_SOURCE") == fmt.Sprint(names))
+			}
+		}
 		os.Exit(Execute(os.Args[1:], os.Stdout, os.Stderr))
 	}
 	os.Exit(m.Run())

@@ -111,12 +111,12 @@ func TestOffTheListIsSaidEverywhere(t *testing.T) { // INV-35
 		w.has(e, line)
 		args[1] = "work"
 		_, e = w.keep(4, args...)
-		w.has(e, "add this line to "+w.p("cfg/sources.yaml")+": work: "+work)
+		w.has(e, "add this line to "+w.p("cfg/sources.yaml")+", inside its braces: work: "+work)
 	}
 	_, e := w.keep(1, "check")
 	w.has(e, line)
 	// the line does what it says
-	w.write("cfg/sources.yaml", "work: "+work+"\n")
+	w.write("cfg/sources.yaml", "{work: "+work+"}\n")
 	w.Chdir(house)
 	w.keep(0, "declare", "--here")
 	_, e = w.keep(0, "check")

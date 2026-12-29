@@ -56,7 +56,7 @@ func (s *Source) shrinks(all []*arrival) map[memberOf]*shrink {
 
 // explains says that source.yaml accepts a marked arrival.
 func (s *Source) explains(arrival int) bool {
-	return slices.ContainsFunc(s.Explained, func(e Explained) bool { return e.Arrival == arrival })
+	return slices.ContainsFunc(s.Explained, func(e Explained) bool { return int(e.Arrival) == arrival })
 }
 
 // sound says that an arrival is not what a failed command printed, or that source.yaml accepts it.
@@ -439,7 +439,7 @@ func (h *Home) Latest(name string, o LatestOptions, w io.Writer) (l Latest, err 
 				return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q: a command for it failed (%s). What it printed: keep latest %s '%s'", s.Name, o.Object, how, s.Name, strings.ReplaceAll(k.Path, "'", `'\''`))}
 			}
 		}
-		return l, ErrUnreached{fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is%s%s%s", s.Name, o.Object, s.Name, s.alike(all, o.Object), s.onlyVoid(all, o.Object), after(joined(moved.there(s.Name, o.Object), l.Warning)))}
+		return l, ErrUnreached{s.nothing(o.Object).with(s.alike(all, o.Object) + s.onlyVoid(all, o.Object) + after(joined(moved.there(s.Name, o.Object), l.Warning)))}
 	}
 	return l, nil
 }
@@ -454,7 +454,7 @@ func (s *Source) onlyVoid(all []*arrival, asked string) string {
 			continue
 		}
 		for _, v := range s.Void {
-			if v.Arrival == a.Arrival {
+			if int(v.Arrival) == a.Arrival {
 				return fmt.Sprintf("; arrival %d has it, which %s calls void: %s", a.Arrival, filepath.Base(s.yaml()), v.Why)
 			}
 		}

@@ -62,6 +62,23 @@ func (i input) String() string {
 
 const nothingStored = "Nothing was stored."
 
+// lastly is an error with what can be done about it. That is for the end of an answer: a command is copied up to there.
+type lastly struct {
+	error
+	do string
+}
+
+func (e lastly) Error() string { return e.error.Error() + ". " + e.do }
+func (e lastly) Unwrap() error { return e.error }
+
+// refusal says with an error that nothing was stored, or run: before what can be done about it.
+func refusal(err error, nothing string) error {
+	if e := (lastly{}); errors.As(err, &e) {
+		return fmt.Errorf("%w. %s %s", e.error, nothing, e.do)
+	}
+	return fmt.Errorf("%w. %s", err, nothing)
+}
+
 func modified(file string) time.Time {
 	if i, err := os.Stat(file); err == nil {
 		return i.ModTime()
@@ -210,8 +227,37 @@ func copyWhole(from, to string) (sum string, info fs.FileInfo, err error) {
 	return "", nil, errors.New("it is still being written; stop the writer or hand over a copy")
 }
 
+// movedAside is a refusal of a put that had found what a killed one left in the folder for large files. That was moved before anything
+// else could refuse, so "Nothing was stored" is not all there is to say.
+type movedAside struct {
+	error
+	text string
+}
+
+func (e movedAside) Error() string { return e.text }
+func (e movedAside) Unwrap() error { return e.error }
+
+// Others says when what was moved aside is not to be deleted. Whose the files are is told by their bytes, and a second project of
+// the same name can have stored the same ones there: a keep before 0.13.0 leaves the list of a killed put where it is.
+func (r *Record) Others() string {
+	return fmt.Sprintf("If another project called %s stores into %s too, see first that keep check is fine there", r.Source, filepath.Dir(r.Aside))
+}
+
+// aside adds to a refusal where what a killed put left was moved to.
+func (r *Record) aside(err error) error {
+	if err == nil || r.Aside == "" {
+		return err
+	}
+	said := fmt.Sprintf("What a put that was killed had left under arrival %d is in %s now, and no arrival of this project speaks of it: keep it or delete it. %s", r.Arrival, r.Aside, r.Others())
+	text := err.Error()
+	if !strings.Contains(text, nothingStored) {
+		return movedAside{err, strings.TrimSuffix(text, ".") + ". " + said}
+	}
+	return movedAside{err, strings.Replace(text, nothingStored, said+". "+nothingStored, 1)}
+}
+
 // Put stores one arrival, whole or not at all.
-func (h *Home) Put(name string, o PutOptions) (*Record, error) {
+func (h *Home) Put(name string, o PutOptions) (stored *Record, err error) {
 	s, err := h.Open(name)
 	if err != nil {
 		return nil, err
@@ -455,6 +501,11 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		}
 	}()
 	defer s.clearOut(r)
+	defer func() {
+		if stored == nil {
+			err = r.aside(err)
+		}
+	}()
 	if err := os.MkdirAll(filepath.Join(stage, "files"), 0o700); err != nil {
 		return nil, err
 	}
@@ -504,7 +555,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		}
 	}
 	if n, err := s.inPlainGit(paths); err != nil {
-		return nil, fmt.Errorf("%w. %s", err, nothingStored)
+		return nil, refusal(err, nothingStored)
 	} else if n > 0 {
 		return nil, fmt.Errorf("git would hold %d files in plain text. %s %s", n, nothingStored, s.outOfGit())
 	}
@@ -527,7 +578,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		return r, nil
 	}
 	if s.project { // not before all that can refuse
-		if err := h.Enlist(s); err != nil {
+		if r.OffList, err = h.Enlist(s); err != nil {
 			return nil, fmt.Errorf("%w. %s", err, nothingStored)
 		}
 	}
@@ -551,7 +602,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 		err = os.MkdirAll(s.arrivalsDir(), 0o700)
 	}
 	if err == nil {
-		err = s.moveOut(r)
+		err = s.moveOut(r, all)
 	}
 	if err == nil {
 		err = s.setLast(r.Arrival, hash(append(b, '\n')))
@@ -564,10 +615,7 @@ func (h *Home) Put(name string, o PutOptions) (*Record, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w. %s", err, nothingStored)
 	}
-	if r.moved != "" {
-		_ = os.Remove(s.proof(r))
-		r.moved = ""
-	}
+	r.moved = "" // for good
 	if s.project {
 		r.ToCommit = s.toCommit(r.Arrival)
 	}
@@ -596,17 +644,19 @@ func (s *Source) declared() Declared {
 	return Declared{Kind: s.Kind, Every: s.Every, Due: s.Due, Quiet: s.Quiet, From: s.From, Zone: s.Zone, ID: s.ID, Time: s.Time}
 }
 
-// ahead gives an arrival number that source.yaml speaks of and that is higher than any there has been.
+// ahead gives an arrival number that source.yaml speaks of and that is higher than any there has been, or that no arrival can
+// have: in a project every computer counts from 1 behind its own number, so NNNN000000 is none.
 func (s *Source) ahead(all []*arrival) int {
 	tops := s.tops(all)
+	none := func(n int) bool { return n > tops[s.computer(n)] || s.project && n > 0 && n%perComputer == 0 }
 	for _, v := range s.Void {
-		if v.Arrival > tops[s.computer(v.Arrival)] {
-			return v.Arrival
+		if n := int(v.Arrival); none(n) {
+			return n
 		}
 	}
 	for _, e := range s.Explained {
-		if e.Arrival > tops[s.computer(e.Arrival)] {
-			return e.Arrival
+		if n := int(e.Arrival); none(n) {
+			return n
 		}
 	}
 	return 0
@@ -619,7 +669,11 @@ func (s *Source) largeOutOfGit() string {
 
 // outOfGit says what to do when git would hold what is kept in plain text.
 func (s *Source) outOfGit() string {
-	if b, err := os.ReadFile(filepath.Join(s.Folder, ".gitignore")); s.project && err == nil && string(b) == gitRules {
+	rules, holds := "", false
+	if s.project {
+		rules, holds, _ = s.keepsOut()
+	}
+	if holds {
 		if line := s.takeOut(); line != "" {
 			return "git has originals of it already, and .gitignore does not take those out. This does, and leaves the files on this disk; commit after it. If they were committed before, they stay in the history, and git deletes them wherever it goes from such a commit to the new one, as with git pull on another computer: copy them first. " + line
 		}
@@ -628,7 +682,14 @@ func (s *Source) outOfGit() string {
 		}
 	}
 	if s.project {
-		return fmt.Sprintf("%s is gone or was changed; keep declare --here, in %s, writes it again", filepath.Join(s.Folder, ".gitignore"), filepath.Dir(s.Folder))
+		file, again := filepath.Join(s.Folder, ".gitignore"), "cd "+ShellWord(filepath.Dir(s.Folder))+" && keep declare --here"
+		if _, err := os.Lstat(file); notThere(err) {
+			return fmt.Sprintf("%s is gone; this writes it again: %s", file, again)
+		}
+		if holds && rules != gitRules { // as one that names a single arrival
+			return "a line that was added to " + file + " by hand lets them into git: take it out"
+		}
+		return fmt.Sprintf("%s was changed. This writes it again as keep has it, and what was added to it by hand is gone then, so copy that first: %s", file, again)
 	}
 	return fmt.Sprintf("Add %s to the encryption rules in .gitattributes, or put the source outside the repository", s.Folder)
 }
@@ -726,7 +787,7 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
 			return Member{}, false, err
 		}
-		outside, err := s.tooLarge(i.from, r, all)
+		outside, err := s.tooLarge(i.from, r, all, h.Moved)
 		if err != nil {
 			return Member{}, false, err
 		}
@@ -756,7 +817,10 @@ func (h *Home) stageFiles(s *Source, r *Record, all []*arrival, in []input, stag
 		}
 		m.At = number(r.Arrival) + "/" + p
 		if outside != "" {
-			r.large, m.Outside = true, true
+			if r.large, m.Outside = true, true; r.built == nil {
+				r.built = map[string]string{}
+			}
+			r.built[p] = sum
 			if err := os.Symlink(filepath.Join(s.Large.At, "arrivals", filepath.FromSlash(m.At)), filepath.Join(stage, filepath.FromSlash(p))); err != nil {
 				return Member{}, false, err
 			}

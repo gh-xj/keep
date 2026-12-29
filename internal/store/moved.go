@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gh-xj/keep/internal/citetext"
 	"gopkg.in/yaml.v3"
 )
 
@@ -142,6 +143,39 @@ func (c *claim) line(old string) (was string) {
 	return was
 }
 
+// checkWas names the was lines that lead nothing here, as with a spelling mistake. It is said only when the old source is here whole
+// and never had that folder, and no record of the project has it either. A source that is not on the list may have had that name once.
+func (h *Home) checkWas(s *Source, r *Report, all []*arrival) {
+	f := h.Finder()
+	for _, w := range s.Was {
+		source, _, _ := strings.Cut(w, "/")
+		its, err := f.shelf(source)
+		if err != nil || source == s.Name || !its.whole || len(its.all) == 0 && its.source.Kind == Files {
+			continue
+		}
+		below := func(old string) bool {
+			name, _ := good(old)
+			return strings.HasPrefix(name, w+"/")
+		}
+		had := func(in []*arrival, name func(m Member) string) bool {
+			return slices.ContainsFunc(in, func(a *arrival) bool {
+				return slices.ContainsFunc(a.Set, func(m Member) bool { return below(name(m)) })
+			})
+		}
+		why := source + " never had anything in that folder"
+		if its.source.Kind == Rows {
+			why = source + " keeps rows, which are in no folder"
+		} else if had(its.all, func(m Member) string { return source + "/" + m.Path }) {
+			continue
+		}
+		if had(all, func(m Member) string { return cmp.Or(m.Was, "/") }) {
+			continue
+		}
+		r.Early = true // the answer changes with another source, and nothing in this folder shows that
+		r.note("was: %s leads no old name here: %s. If it is misspelt, capitals too, mend it in %s", w, why, s.yaml())
+	}
+}
+
 func (c *claim) read(all []*arrival) {
 	c.files, c.folders = map[string]string{}, map[string]*evidence{}
 	for _, a := range all {
@@ -240,13 +274,19 @@ func (c *claim) spots(old string) (out []spot, sure bool) {
 }
 
 // near says that something of this folder, or of one above it, is in the project, for when no was line says so.
-func (c *claim) near(folder string) bool {
+func (c *claim) near(folder string) bool { return c.nearest(folder) != "" }
+
+// nearest gives this folder, or the first one above it, of which the records say where it went, or "".
+func (c *claim) nearest(folder string) string {
 	for ; strings.Contains(folder, "/"); folder = path.Dir(folder) {
 		if e := c.folders[folder]; e != nil {
-			return len(e.to) > 0
+			if len(e.to) == 0 {
+				return ""
+			}
+			return folder
 		}
 	}
-	return false
+	return ""
 }
 
 // anywhere gives every place that any project gives for an old name.
@@ -260,7 +300,7 @@ func (f *Finder) anywhere(old string) (out []spot) {
 
 // now says where an old name is: SOURCE/NAME, or SOURCE/FOLDER/. Several projects may have it. A record of that very file decides,
 // then files that were moved out of that very folder, then the longer was line, then whether anything of that line came at all.
-// To store, only a was line counts: without one the old source goes on.
+// To store, a was line is needed: without one the old source goes on.
 func (f *Finder) now(old string, store bool) (p whereabouts) {
 	type answer struct {
 		c    *claim
@@ -295,7 +335,40 @@ func (f *Finder) now(old string, store bool) (p whereabouts) {
 	for _, a := range all {
 		p.in, p.sure = append(p.in, a.in...), p.sure && a.sure && !a.in[0].part
 	}
+	if store && len(p.in) > 0 && !p.in[0].exact {
+		f.unsaid(old, folder, &p)
+	}
 	return p
+}
+
+// unsaid adds the projects that have no was line for something, and whose records say more of it than the project with the line
+// has: that very file, or a folder nearer to it. Somebody moved it there and forgot the line. Then nobody can say for sure.
+func (f *Finder) unsaid(old, folder string, p *whereabouts) {
+	name, failed := good(old)
+	at, all := p.in[0], f.claims()
+	mine := all[slices.IndexFunc(all, func(c *claim) bool { return c.project == at.project })]
+	near := max(len(at.from), len(mine.nearest(folder)))
+	its := strings.TrimSuffix(strings.TrimPrefix(at.name, failedFolder+"/"), strings.TrimPrefix(name, folder)) // where the project has that folder
+	for _, c := range all {
+		if c.line(name) != "" || c.project == strings.SplitN(old, "/", 2)[0] {
+			continue
+		}
+		if now := c.files[old]; now != "" {
+			p.in, p.sure = append(p.in, spot{project: c.project, name: now, exact: true}), false
+			continue
+		}
+		d := c.nearest(folder)
+		top := strings.TrimSuffix(its, strings.TrimPrefix(folder, d)) + "/"
+		if len(d) <= near || mine.folders[at.from] == nil && f.has(spot{project: at.project, name: top}) { // it has no old names on record, and has that folder
+			continue
+		}
+		for _, to := range slices.Sorted(maps.Keys(c.folders[d].to)) {
+			if to = path.Join(to, strings.TrimPrefix(name, d)); failed {
+				to = path.Join(failedFolder, to)
+			}
+			p.in, p.sure = append(p.in, spot{project: c.project, name: to, part: true}), false
+		}
+	}
 }
 
 func b2i(b bool) int {
@@ -306,20 +379,32 @@ func b2i(b bool) int {
 }
 
 // which asks where something goes that may go to several places, with a line to copy for each.
-func (p whereabouts) which(old string, add bool) error {
+func (p whereabouts) which(old string, add bool, name string) error {
 	text := fmt.Sprintf("%s has moved, and nobody can say for sure where %s belongs now. Say it yourself, with one of these:", p.in[0].from, old)
 	for _, w := range p.in {
-		text += "\n  " + w.call(add) + " FILE"
+		text += "\n  " + w.call(add, name) + " FILE"
 	}
 	return ErrUsage{text + "\n" + nothingStored}
 }
 
-func (w spot) call(add bool) string {
+// call is the command that stores there, with the name that was given: without it the file would get one of its own.
+func (w spot) call(add bool, name string) string {
 	to := ShellWord(w.project + ":" + cmp.Or(strings.TrimSuffix(w.name, "/"), "TASK"))
+	if name != "" {
+		to += " " + named(name)
+	}
 	if add {
 		return "keep add " + to
 	}
 	return "keep put --under " + to
+}
+
+// named writes --name for a line to copy. A name that begins with a dash hangs on the flag: by itself keep takes it for a flag.
+func named(name string) string {
+	if strings.HasPrefix(name, "-") {
+		return "--name=" + ShellWord(name)
+	}
+	return "--name " + ShellWord(name)
 }
 
 // movedAway refuses what would go where a folder of this source was before it moved into a project, however it is written. Where a
@@ -329,7 +414,28 @@ func (h *Home) movedAway(s *Source, paths []string) error {
 	if s.project || s.Kind != Files || len(paths) == 0 {
 		return nil
 	}
-	f, said := h.Finder(), map[string]bool{}
+	f, said, as, name := h.Finder(), map[string]bool{}, map[string]string{}, ""
+	if h.Named != "" {
+		name = path.Base(h.Named)
+	}
+	asMoved := func(folder string) string { // files of one folder ask for the same
+		if as[folder] == "" {
+			as[folder] = f.asMoved(s.Name + "/" + folder)
+		}
+		return as[folder]
+	}
+	for _, p := range paths { // a file with a name of its own there first: the line for its folder would store it beside itself
+		if strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") || strings.HasPrefix(p, failedFolder+"/") {
+			continue
+		}
+		folder := asMoved(strings.TrimSuffix(p, path.Base(p)))
+		old, at := folder+path.Base(p), f.now(folder, true)
+		for _, w := range f.now(old, true).in {
+			if w.exact && !(at.certain() && at.in[0].project == w.project && path.Join(at.in[0].name, path.Base(old)) == w.name) {
+				return w.isCalled(old, h.Adds)
+			}
+		}
+	}
 	for _, p := range paths {
 		if strings.HasPrefix(p, "/") {
 			continue
@@ -338,11 +444,12 @@ func (h *Home) movedAway(s *Source, paths []string) error {
 		if !strings.HasSuffix(folder, "/") {
 			folder = strings.TrimPrefix(path.Dir(folder)+"/", "./")
 		}
-		old := f.asMoved(s.Name + "/" + folder)
+		old := asMoved(folder)
 		if at := f.now(old, true); at.certain() {
-			return fmt.Errorf("%s has moved to the source %s: say %s", at.in[0].from, at.in[0].project, strings.TrimPrefix(at.in[0].call(h.Adds), "keep put "))
+			// The line whole, and FILE after it: a place or a name that ends the sentence is copied with its full stop.
+			return fmt.Errorf("%s has moved to the source %s: %s FILE", at.in[0].from, at.in[0].project, at.in[0].call(h.Adds, name))
 		} else if len(at.in) > 0 {
-			return at.which(strings.TrimSuffix(old, "/"), h.Adds)
+			return at.which(strings.TrimSuffix(old, "/"), h.Adds, name)
 		}
 		for _, c := range f.claims() {
 			if w := c.line(old); c.unread && !said[c.project] && (w != "" || c.blind && folder != "") {
@@ -353,21 +460,40 @@ func (h *Home) movedAway(s *Source, paths []string) error {
 	return nil
 }
 
-// asMoved writes the old name of a folder as the was lines and the records do, when it differs only in capitals.
+// asMoved writes the old name of a folder as the was lines and the records do, when it differs only in capitals: like the nearest
+// folder that any of them has, below one that has a line. The project where it went may have none: what is below is then written
+// as the old source has it, or what is stored by the line would be in a folder beside the one that moved, and no old name finds it.
 func (f *Finder) asMoved(old string) string {
-	fold := func(p string) string { return strings.ToLower(cleanName(p)) }
-	for _, c := range f.claims() {
-		best := ""
+	fold := func(p string) string { return strings.ToLower(citetext.CleanName(p)) }
+	best, all := "", f.claims()
+	for _, c := range all {
 		for _, w := range slices.Concat(c.was, slices.Sorted(maps.Keys(c.folders))) {
-			if len(w) > len(best) && strings.Contains(w, "/") && strings.HasPrefix(fold(old), fold(w)+"/") && c.line(w+"/") != "" {
+			nearer := len(w) > len(best) || len(w) == len(best) && strings.HasPrefix(old, w+"/")
+			if nearer && strings.Contains(w, "/") && strings.HasPrefix(fold(old), fold(w)+"/") && slices.ContainsFunc(all, func(c *claim) bool { return c.line(w+"/") != "" }) {
 				best = w
 			}
 		}
-		if best != "" {
-			return best + "/" + strings.Join(strings.Split(old, "/")[strings.Count(best, "/")+1:], "/")
+	}
+	if best == "" {
+		return old
+	}
+	parts := strings.Split(old, "/")
+	top := strings.Count(best, "/") + 1 // what is above that is written like best; the last part is a file, or nothing
+	if x, err := f.shelf(parts[0]); err == nil {
+		for n := len(parts) - 1; n > top; n-- { // the nearest folder that the old source has, in these capitals or in others
+			typed := strings.Join(parts[1:n], "/")
+			if len(lastFolders(x.all, func(f string) bool { return f == typed })) > 0 {
+				break
+			}
+			if like := lastFolders(x.all, func(f string) bool { return fold(f) == fold(typed) }); len(like) > 0 {
+				if its := strings.Split(like[0], "/"); len(like) == 1 && len(its) == n-1 {
+					copy(parts[top:n], its[top-1:])
+				}
+				break
+			}
 		}
 	}
-	return old
+	return best + "/" + strings.Join(parts[top:], "/")
 }
 
 // renamed refuses a file that goes into a project by the name of its old folder, when that very file has another name there: it
@@ -389,13 +515,25 @@ func (f *Finder) renamed(s *Source, folder string, paths []string) error {
 			continue
 		}
 		for _, w := range f.now(folder+"/"+rest, true).in {
-			if w.exact && w.name != p {
-				say := spot{project: w.project, name: strings.TrimPrefix(path.Dir(w.name), ".")}.call(f.home.Adds)
-				return ErrUsage{fmt.Sprintf("%s/%s is called %s in %s now. A new version of it: %s --name %s FILE. %s", folder, rest, w.name, w.project, say, ShellWord(path.Base(w.name)), nothingStored)}
+			if w.exact && (w.name != p || w.project != s.Name) {
+				return w.isCalled(folder+"/"+rest, f.home.Adds)
 			}
 		}
 	}
 	return nil
+}
+
+// isCalled refuses a file by its old name, with the command that stores a new version of it.
+func (w spot) isCalled(old string, add bool) error {
+	folder := path.Dir(w.name)
+	say := spot{project: w.project, name: folder}.call(add, path.Base(w.name))
+	if folder == "." { // it lies in no folder of the project, and a folder that is made up for the line would hold a second file
+		say = "keep put " + w.project + " --under . " + named(path.Base(w.name))
+		if add {
+			say = "keep add . --source " + w.project + " " + named(path.Base(w.name))
+		}
+	}
+	return ErrUsage{fmt.Sprintf("%s is called %s in %s now. A new version of it: %s FILE", old, w.name, w.project, say)}
 }
 
 // away says that the project cannot be read, and what may be there: asked is a name in source, or "".
@@ -428,7 +566,7 @@ func (f *Finder) after(source, name string, old kept) (from spot, now Entry, lat
 		if !ok || x.SHA256 == old.SHA256 {
 			continue
 		}
-		had := s.has(Ref{Name: w.name, Sum: old.SHA256})
+		had := s.has(citetext.Ref{Name: w.name, Sum: old.SHA256})
 		if !had && w.part && !w.exact { // a file of that name beside others that were moved
 			continue
 		}
@@ -473,7 +611,7 @@ func (f *Finder) movedNote(source, name string, old kept) string {
 }
 
 // MovedOn gives the project that has a newer version of a cited file than the source it is cited from, or "".
-func (f *Finder) MovedOn(r Ref) string {
+func (f *Finder) MovedOn(r citetext.Ref) string {
 	from, now, later, maybe := f.newer(r)
 	if _, sum, _ := strings.Cut(now.Ref, " sha256:"); !later || maybe || strings.HasPrefix(r.Sum, sum) {
 		return ""
@@ -481,7 +619,7 @@ func (f *Finder) MovedOn(r Ref) string {
 	return from.project
 }
 
-func (f *Finder) newer(r Ref) (from spot, now Entry, later, maybe bool) {
+func (f *Finder) newer(r citetext.Ref) (from spot, now Entry, later, maybe bool) {
 	s, err := f.shelf(r.Source)
 	if err != nil || s.source.Kind != Files {
 		return
@@ -494,7 +632,7 @@ func (f *Finder) newer(r Ref) (from spot, now Entry, later, maybe bool) {
 
 // Unsure says that a newer version of what is cited by an old name may be in a project that cannot be read, or not whole, or that
 // has a file which may be it, or gives "".
-func (f *Finder) Unsure(r Ref) (project, note string) {
+func (f *Finder) Unsure(r citetext.Ref) (project, note string) {
 	if s, err := f.shelf(r.Source); err == nil && (s.source.project || s.source.Kind != Files) {
 		return "", ""
 	}

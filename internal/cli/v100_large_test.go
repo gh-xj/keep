@@ -1,12 +1,11 @@
 package cli
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // films makes a project on a computer, or in another folder of it, whose large files go to disk/, and gives a large file.
@@ -106,46 +105,91 @@ func TestLargeFilesGoIntoNoSource(t *testing.T) { // INV-39
 }
 
 func TestAKilledPutOfALargeFileBlocksNothing(t *testing.T) { // INV-4, INV-39
-	w := newWorld(t)
-	w.write("disk/x", "")
-	w.films("one", "one/trips", "trips", w.p("disk"))
-	a, b := w.big("a.mov", "aaaaaaaaab"), w.big("b.mov", "bbbbbbbbbc")
-	w.keep(0, "put", a, "--under", "trips:W-1")
-	// as it is when the put is killed after the large files are in place, and before the arrival is
-	n := w.arrivalOf("one", 1)
-	folder, err := filepath.EvalSymlinks(w.p("one/trips/.keep"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256([]byte(folder))
-	stage := w.p("one/cfg/state/incoming-" + hex.EncodeToString(sum[:])[:12])
-	if err := os.MkdirAll(stage, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(w.p("one/trips/.keep/arrivals/"+n), filepath.Join(stage, n)); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(w.p("one/trips/.keep/.last-" + n[:4])); err != nil {
-		t.Fatal(err)
-	}
-	proof := w.write("disk/.incoming/"+n+".of", "\n"+folder+"\n")
-	w.keep(0, "put", b, "--under", "trips:W-1", "--dry-run")
-	w.keep(2, "put", w.write("in/empty", ""), "--under", "trips:W-1") // refused for a reason of its own: the proof stays
-	if err := os.RemoveAll(stage); err != nil {                       // and so it does when the state folder is gone
-		t.Fatal(err)
-	}
-	w.keep(0, "put", b, "--under", "trips:W-1")
-	if _, err := os.Stat(proof); err == nil {
-		t.Error("the arrival is in place, and the proof is still there")
-	}
-	w.keep(0, "check", "trips")
-	if left, _ := filepath.Glob(w.p("disk/left-*/files/W-1/a.mov")); len(left) != 1 {
-		t.Error("the bytes of the killed put are gone")
+	for _, placed := range []bool{false, true} { // the large files, when the kill comes
+		w := newWorld(t)
+		n, a, b := w.twins()
+		w.at("one")
+		w.killed(placed, "put", a, "--under", "trips:W-1")
+		if placed {
+			taken := "has large files of an arrival " + n + " already"
+			w.at("two")
+			w.refused(taken, []string{"disk"}, b, "--under", "trips:W-1") // it cannot know whose they are
+			w.at("one")
+			proof, _ := filepath.Glob(w.p("disk/.incoming/*"))
+			if len(proof) != 1 {
+				t.Fatalf("not one file that says whose these are: %s", proof)
+			}
+			stage := strings.TrimSuffix(proof[0], ".of")
+			if err := os.Mkdir(stage, 0o700); err != nil { // what it had built never left that place, so it is not what stands there
+				t.Fatal(err)
+			}
+			w.refused(taken, []string{"disk"}, b, "--under", "trips:W-1")
+			if err := os.Remove(stage); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.keep(0, "put", b, "--under", "trips:W-1", "--dry-run")
+		w.keep(2, "put", w.write("in/empty", ""), "--under", "trips:W-1") // refused for a reason of its own: the proof stays
+		if err := os.RemoveAll(w.p("one/cfg/state")); err != nil {        // and so it does when the state folder is gone
+			t.Fatal(err)
+		}
+		w.keep(0, "put", b, "--under", "trips:W-1")
+		w.whole("one", b)
+		if left, _ := filepath.Glob(w.p("disk/.incoming/*")); len(left) > 0 {
+			t.Errorf("the arrival is in place, and this is still there: %s", left)
+		}
+		if left, _ := filepath.Glob(w.p("disk/left-" + n + "-*/files/W-1/a.mov")); placed != (len(left) == 1) {
+			t.Errorf("the bytes of the killed put: %s", left)
+		}
 	}
 }
 
-func TestAnEmptyOwnerIsSaidSo(t *testing.T) {
+// A put that has made the file source writes the name into it at once. Killed between the two, it left the file empty, and every
+// put after that was refused until somebody wrote the name into it by hand. One that is empty for a minute is what such a put
+// left: the folder is taken as one without the file, so what is in it says whether the project may store there.
+func TestAnEmptyOwnerIsSaidSo(t *testing.T) { // INV-4, INV-39
 	w := newWorld(t)
+	old := func() {
+		t.Helper()
+		w.write("disk/source", " \n")
+		ago := time.Now().Add(-2 * time.Minute)
+		if err := os.Chtimes(w.p("disk/source"), ago, ago); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner := func(want string) {
+		t.Helper()
+		if is, _ := os.ReadFile(w.p("disk/source")); string(is) != want {
+			t.Errorf("source says %q, not %q", is, want)
+		}
+	}
+	w.write("disk/source", "")
+	w.films("one", "one/trips", "trips", w.p("disk"))
+	a, b := w.big("a.mov", "aaaaaaaaab"), w.big("b.mov", "bbbbbbbbbc")
+	w.refused(w.p("disk/source")+" is empty, so nobody can say whose large files these are: another put is just writing it, or was killed while it did. Run this again in a minute", []string{"disk"}, a, "--under", "trips:W-1")
+	old()
+	w.keep(0, "put", a, "--under", "trips:W-1", "--dry-run")
+	owner(" \n")
+	w.keep(0, "put", a, "--under", "trips:W-1") // the same put again finishes by itself
+	owner("trips\n")
+	w.whole("one", a)
+
+	// emptied later, with the large files of the project in the folder: no other project gets in by it, and its own goes on
+	old()
+	n := w.arrivalOf("one", 1)
+	w.films("one", "one/house", "house", w.p("disk"))
+	w.refused(w.p("disk")+" has large files of an arrival "+n+" already, and house has no record of it", []string{"disk"}, b, "--under", "house:W-1")
+	w.keep(0, "put", w.write("in/small.txt", "s\n"), "--under", "house:W-1") // it counts as the other does, and has that number now
+	w.refused(w.p("disk")+" has large files of an arrival "+n+", and house knows none of those that are there", []string{"disk"}, b, "--under", "house:W-1")
+	owner(" \n")
+	w.Chdir(w.p("one/trips"))
+	w.keep(0, "put", b, "--under", "trips:W-1")
+	owner("trips\n")
+	w.whole("one", a)
+	w.whole("one", b)
+
+	// by hand, as before: the name written into it
+	w = newWorld(t)
 	w.write("disk/source", "")
 	w.films("one", "one/trips", "trips", w.p("disk"))
 	big := w.big("a.mov", "aaaaaaaaab")

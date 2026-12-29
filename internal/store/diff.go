@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/gh-xj/keep/internal/citetext"
 )
 
 // DiffMax is the most of one file that is held in memory to be compared line by line.
@@ -68,10 +70,10 @@ type Diff struct {
 }
 
 // DiffRefs gets the bytes that two references stand for.
-func (h *Home) DiffRefs(a, b Ref) (d Diff, err error) {
+func (h *Home) DiffRefs(a, b citetext.Ref) (d Diff, err error) {
 	f := h.Finder()
 	for _, x := range []struct {
-		ref  Ref
+		ref  citetext.Ref
 		side *Side
 	}{{a, &d.Old}, {b, &d.New}} {
 		if err := f.Open(x.ref, x.side); err != nil {
@@ -131,6 +133,9 @@ func (h *Home) DiffNewest(source, name string) (d Diff, err error) {
 		others += ", so something newer may have been stored there"
 	}
 	note := joined(others, moved)
+	if none := (errNothing{}); errors.As(err, &none) {
+		return d, unreached(none.with(after(note)))
+	}
 	if err != nil {
 		return d, unreached(fmt.Errorf("%w%s", err, after(note)))
 	}
@@ -138,8 +143,22 @@ func (h *Home) DiffNewest(source, name string) (d Diff, err error) {
 	return d, nil
 }
 
-func (s *Source) nothing(name string) error {
-	return fmt.Errorf("%s holds nothing called %q; keep latest %s lists what there is", s.Name, name, s.Name)
+// errNothing says that a source holds nothing under a name. The line that lists what it holds comes last, behind whatever else
+// is said of the name: in the middle of the sentence, as "keep latest pj lists what there is", it was copied with the next word.
+type errNothing struct{ source, what, name, more string }
+
+func (e errNothing) Error() string {
+	return fmt.Sprintf("%s holds %s called %q%s. What it holds: keep latest %s", e.source, e.what, e.name, e.more, e.source)
+}
+
+// with adds to what is said of the name.
+func (e errNothing) with(more string) errNothing {
+	e.more += more
+	return e
+}
+
+func (s *Source) nothing(name string) errNothing {
+	return errNothing{source: s.Name, what: "nothing", name: name}
 }
 
 // Seen says how often one version was read, and when.
@@ -186,7 +205,7 @@ func (h *Home) diffFile(s *Source, all []*arrival, path string) (d Diff, err err
 	}
 	now, ok := s.current(only)[path]
 	if !ok {
-		return d, fmt.Errorf("%w%s", s.nothing(path), s.alike(all, path))
+		return d, s.nothing(path).with(s.alike(all, path))
 	}
 	ordered := inOrder(only)
 	var last Member
@@ -260,7 +279,7 @@ func (s *Source) diffRows(all []*arrival, name string) (d Diff, err error) {
 			}
 		}
 	} else if !slices.Contains(objects(all), name) {
-		return d, fmt.Errorf("%w%s", s.nothing(name), s.alike(all, name))
+		return d, s.nothing(name).with(s.alike(all, name))
 	}
 	past, err := s.allOf(all, object)
 	if err != nil {

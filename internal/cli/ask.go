@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/gh-xj/keep/internal/citetext"
 	"github.com/gh-xj/keep/internal/store"
 )
 
-// noTask says that the tracker of the project does not have the task, and gives it. It is stored all the same.
-func (g *cli) noTask(r *store.Record, place store.Goes, dry bool) string {
+// noTask says that the tracker of the project does not have the task, and gives it. It is stored all the same. cite is the line
+// that cites what was stored when nobody can hand it over a second time: a command printed it, or it came by standard input.
+func (g *cli) noTask(r *store.Record, place store.Goes, dry bool, cite string) string {
 	task := g.home.NoTask(place.Source, place.Under)
 	if task == "" {
 		return ""
@@ -20,6 +24,25 @@ func (g *cli) noTask(r *store.Record, place store.Goes, dry bool) string {
 	then := fmt.Sprintf("void arrival %d in %s, and store it again under the right one", r.Arrival, r.Yaml)
 	if dry {
 		then = "say the right one, nothing was stored yet"
+	} else if cite != "" && len(r.Set) > 0 {
+		// "Store it again" would run the command again, and what that prints is another answer. The line stores the bytes that are
+		// kept, with when they were read and the notes of then, each flag in one word since a value can begin with a dash. The name is
+		// all that stands below the wrong task: cut down to its end, jan/page.txt and feb/page.txt became two versions of one file.
+		its, failed := strings.CutPrefix(r.Set[0].Path, "failed/")
+		to := r.Source + ":TASK"
+		if failed {
+			to = r.Source + ":failed/TASK"
+		}
+		_, name, _ := strings.Cut(its, "/")
+		line := "keep latest " + store.ShellWord(cite) + " | keep add " + store.ShellWord(to) + " --name=" + store.ShellWord(name) +
+			" --taken=" + store.ShellWord(r.Taken.Format(time.RFC3339Nano))
+		if r.By != "" {
+			line += " --by=" + store.ShellWord(r.By)
+		}
+		for _, k := range slices.Sorted(maps.Keys(r.Notes)) {
+			line += " --note=" + store.ShellWord(k+"="+r.Notes[k])
+		}
+		then = fmt.Sprintf("void arrival %d in %s, and store the same bytes under the right one. From what is kept, and nothing runs again, with the task in the place of TASK: %s -", r.Arrival, r.Yaml, line)
 	}
 	fmt.Fprintf(g.err, "%s: note: %s has no %s in .work. If another task is meant: %s\n", r.Source, r.Source, task, then)
 	return task
@@ -73,7 +96,7 @@ func (c *latestCmd) citation(g *cli) error {
 		return nil
 	}
 	text := strings.TrimSpace(c.Source + " " + c.Object)
-	refs, err := store.RefsIn(strings.NewReader(text))
+	refs, err := citetext.RefsIn(strings.NewReader(text))
 	if err != nil {
 		return err
 	}

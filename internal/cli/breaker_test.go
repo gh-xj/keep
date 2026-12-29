@@ -158,8 +158,13 @@ func TestSourceElsewhereDropsOffTheList(t *testing.T) { // 10
 	w.rewrite("cfg/sources.yaml", "far: "+w.p("elsewhere")+"\n", "")
 	out, _ := w.keep(1, "check")
 	w.has(out, "far: it is not in the list")
-	_, e := w.keep(1, args...) // back on the list, and says that the flags were not used
-	w.has(e, "was not used")
+	out, _ = w.keep(0, args...) // back on the list, with the words of before: no failure
+	w.has(out, "far: "+w.p("elsewhere")+" is on the list of this computer")
+	w.keep(0, "check")
+	w.rewrite("cfg/sources.yaml", "far: "+w.p("elsewhere")+"\n", "")
+	args[3] = "z"
+	_, e := w.keep(1, args...) // back too, and says which of the words were not used
+	w.has(e, "this was not used: --what")
 	w.keep(0, "check")
 }
 

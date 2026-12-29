@@ -20,6 +20,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/gh-xj/keep/internal/secret"
 )
 
 // Before something is stored somebody has to decide on a source, a folder and a name. Where a list says so once, or a name can
@@ -46,6 +48,9 @@ func (h *Home) WhereAmI(source, under string) (*Here, error) {
 			return here, nil
 		}
 	}
+	if u := (unusable{}); errors.As(err, &u) { // a line to copy comes last, not before the full stop of another sentence
+		return nil, ErrUnreached{fmt.Errorf("%w. %s %s", u.error, nothingStored, u.what())}
+	}
 	if err != nil {
 		return nil, ErrUnreached{fmt.Errorf("%w. %s", err, nothingStored)}
 	}
@@ -67,6 +72,25 @@ func (h *Home) listed(name string) bool {
 	m, _, _ := h.list()
 	return m[name] != ""
 }
+
+// unusable is the declaration of the project one stands in when it holds nothing, with what to do about it. name is what the list
+// calls the project, or "".
+type unusable struct {
+	error
+	name string
+	do   []string
+}
+
+func (e unusable) Unwrap() error { return e.error }
+
+func (e unusable) what() string {
+	if len(e.do) == 1 {
+		return "What to do: " + e.do[0]
+	}
+	return "What to do, one of:\n  " + strings.Join(e.do, "\n  ")
+}
+
+func (e unusable) Error() string { return e.error.Error() + ". " + e.what() }
 
 var errHalf = errors.New("has no " + projectFile + ": it has not come here whole yet, or was deleted. What belongs to that project would go to another one")
 
@@ -106,6 +130,10 @@ func (h *Home) nearest() (*Source, error) {
 			}
 			no.error = fmt.Errorf("%s: %w", folder, err)
 			return nil, no
+		}
+		if errors.Is(err, errEmpty) { // what declare --here would answer, at once: sent there, the reader was refused and told then
+			name := h.calls(folder)
+			return nil, unusable{fmt.Errorf("%s: %w", folder, err), name, h.toDo(cmp.Or(name, filepath.Base(d)), folder)}
 		}
 		if !notThere(err) {
 			return nil, fmt.Errorf("%s: %w", folder, err)
@@ -233,9 +261,9 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 				if failed {
 					to = path.Join(failedFolder, to)
 				}
-				return x.takes(to, fmt.Sprintf("%s in %s has moved to the source %s", whose, source, x.Name))
+				return x.takes(to, fmt.Sprintf("%s in %s has moved to the source %s", whose, source, x.Name), h.home.Adds)
 			} else if len(at.in) > 0 {
-				return Goes{}, at.which(old, h.home.Adds)
+				return Goes{}, at.which(old, h.home.Adds, h.home.Named)
 			}
 			known := s.Kind == Files && slices.Contains(h.names(), whose)
 			if in := strings.TrimPrefix(rest, failedFolder+"/"); known && strings.Contains(under, ":") {
@@ -276,11 +304,11 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 			return stop("which folder of %s? Say --under %s:TASK; --under . is no folder.%s", source, source, s.lastUsed())
 		}
 		if s.project || h.home.Adds && under != "" { // add says a new folder for every source
-			return s.takes(under, how)
+			return s.takes(under, how, h.home.Adds)
 		}
 		if s.Kind == Files && under != "" {
 			all, _, _ := s.load() // put says what is wrong with it
-			if err := s.noFolder(all, under); err != nil {
+			if err := s.noFolder(all, under, h.home.Adds); err != nil {
 				return Goes{}, err
 			}
 			if text, twin := newFolder(all, under); twin {
@@ -298,16 +326,28 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 			return stop("which folder of %s? Say --under %s:TASK.%s", whose, whose, s.lastUsed())
 		}
 		if err == nil && s.project {
-			return s.takes(rest, "")
+			return s.takes(rest, "", h.home.Adds)
 		}
 		if err != nil && !errors.As(err, new(ErrUndeclared)) {
 			return Goes{}, err
 		}
 		if err == nil && s.Kind == Files {
-			rest := cmp.Or(rest, "FOLDER")
-			say := "keep put " + whose + " --under " + ShellWord(rest) + " FILE"
+			if rest != "" { // where that folder has moved into a project, the line below would be refused, with this answer
+				moved := h.home.movedAway(s, []string{rest + "/" + path.Base(h.home.Named)})
+				if moved != nil && !strings.HasSuffix(moved.Error(), nothingStored) {
+					moved = fmt.Errorf("%w. %s", moved, nothingStored)
+				}
+				if moved != nil {
+					return Goes{}, moved
+				}
+			}
+			rest, as := cmp.Or(rest, "FOLDER"), ""
+			if h.home.Named != "" { // or the file would get another name by this line
+				as = " " + named(h.home.Named)
+			}
+			say := "keep put " + whose + " --under " + ShellWord(rest) + as + " FILE"
 			if h.home.Adds {
-				say = "keep add " + ShellWord(rest) + " --source " + whose + " FILE"
+				say = "keep add " + ShellWord(rest) + " --source " + whose + as + " FILE"
 			}
 			return stop("%s is a source, but no project: %s.", whose, say)
 		}
@@ -327,7 +367,7 @@ func (h *Here) Place(source, under string, files bool) (p Goes, err error) {
 		return stop("which folder? Say --under %s:TASK; --under . is no folder.%s", h.Source, h.s.lastUsed())
 	}
 	h.home.byPlace = h
-	return h.s.takes(under, "")
+	return h.s.takes(under, "", h.home.Adds)
 }
 
 func (h *Here) whoseIs(task string) error {
@@ -342,17 +382,15 @@ func (h *Home) mayGo(s *Source, paths []string) error {
 			return h.byPlace.whoseIs(folder)
 		}
 	}
-	if err := h.Finder().renamed(s, h.moving, paths); err != nil {
+	err := cmp.Or(h.Finder().renamed(s, h.moving, paths), h.movedAway(s, paths))
+	if err == nil || strings.HasSuffix(err.Error(), nothingStored) {
 		return err
 	}
-	if err := h.movedAway(s, paths); err != nil {
-		return fmt.Errorf("%w. %s", err, nothingStored)
-	}
-	return nil
+	return fmt.Errorf("%w. %s", err, nothingStored)
 }
 
 // takes says that something goes into this project, and when its folder is new there: a wrong number shows by that.
-func (s *Source) takes(under, how string) (Goes, error) {
+func (s *Source) takes(under, how string, add bool) (Goes, error) {
 	if s.Closed != "" {
 		return Goes{}, fmt.Errorf("nothing may be stored in %s (closed in %s): %s. %s", s.Name, s.yaml(), s.Closed, nothingStored)
 	}
@@ -364,7 +402,7 @@ func (s *Source) takes(under, how string) (Goes, error) {
 		if err != nil {
 			return Goes{}, ErrUnreached{err}
 		}
-		if err := s.noFolder(all, under); err != nil {
+		if err := s.noFolder(all, under, add); err != nil {
 			return Goes{}, err
 		}
 		if text, _ := newFolder(all, under); text != "" {
@@ -376,14 +414,14 @@ func (s *Source) takes(under, how string) (Goes, error) {
 
 // noFolder refuses the name of a kept file as a new folder: somebody gave the whole citation where its folder was wanted, and
 // what holds both a file and a folder of one name cannot be written out.
-func (s *Source) noFolder(all []*arrival, under string) error {
+func (s *Source) noFolder(all []*arrival, under string, add bool) error {
 	if text, _ := newFolder(all, under); text == "" {
 		return nil
 	}
 	now := s.current(all)
 	for p := under; p != "." && p != "/"; p = path.Dir(p) { // a whole path is refused later
 		if _, ok := now[p]; ok {
-			return s.isFile(p)
+			return s.isFile(p, add)
 		}
 	}
 	return nil
@@ -407,7 +445,7 @@ func (h *Here) elsewhere(under string) error {
 	}
 	if from, name, there := h.home.Finder().Pasted(under); there && from == first && !strings.HasSuffix(name, "/") {
 		if s, err := h.home.Open(from); err == nil && s.Kind == Files && !s.project {
-			return s.isFile(name)
+			return s.isFile(name, h.home.Adds)
 		}
 	}
 	return nil
@@ -417,17 +455,26 @@ func (h *Here) elsewhere(under string) error {
 func (h *Home) movedFile(old string) error {
 	project, name := h.Finder().MovedTo(old)
 	if s, err := h.Open(project); err == nil && name != "" && !strings.HasSuffix(name, "/") {
-		return s.isFile(name)
+		return s.isFile(name, h.Adds)
 	}
 	return nil
 }
 
-func (s *Source) isFile(name string) error {
-	folder := path.Dir(name)
-	if s.project {
-		folder = s.Name + ":" + folder
+// isFile refuses the name of a kept file as a folder, with the line that stores a new version of it. In that line a blank follows
+// the name: written before a full stop, it was copied with it, and what was stored was a second file, a.txt. beside a.txt.
+func (s *Source) isFile(name string, add bool) error {
+	folder, base := path.Dir(name), path.Base(name)
+	say := "keep put " + s.Name + " --under " + ShellWord(folder) + " " + named(base)
+	if !s.project && folder == "." { // the top of a source that is no project is said by no --under
+		say = "keep put " + s.Name + " " + named(base)
 	}
-	return ErrUsage{fmt.Sprintf("%s is a file in %s, not a folder. A new version of it goes into the folder %s, with --name %s. If it has become a folder, hand over that folder whole, called %s, and into the same place. %s", name, s.Name, ShellWord(folder), ShellWord(path.Base(name)), ShellWord(path.Base(name)), nothingStored)}
+	if add {
+		say = "keep add " + ShellWord(folder) + " --source " + s.Name + " " + named(base)
+	}
+	if s.project && folder != "." {
+		say = spot{project: s.Name, name: folder}.call(add, base)
+	}
+	return ErrUsage{fmt.Sprintf("%s is a file in %s, not a folder. A new version of it: %s FILE. If it has become a folder, hand over that folder whole, as %s and into the same place. %s", name, s.Name, say, ShellWord(base), nothingStored)}
 }
 
 // newFolder says that nothing is in that folder yet, and names one that is there and differs from it, or from one above it,
@@ -458,19 +505,27 @@ func fold(name string) string {
 	return strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(name))
 }
 
-// Enlist puts the .keep of a project that came from another computer on the list of this one.
-func (h *Home) Enlist(s *Source) error {
+// Enlist puts the .keep of a project that came from another computer on the list of this one. That the list takes no line is no
+// reason to refuse what is handed over, as what a command printed once: off says then what to write there by hand.
+func (h *Home) Enlist(s *Source) (off string, err error) {
 	if s == nil {
-		return nil
+		return "", nil
 	}
 	m, _, err := h.list()
 	if err != nil || m[s.Name] != "" {
-		return err
+		return "", err
 	}
-	if err := h.Declare(&Source{Name: s.Name, Folder: s.Folder}); err != nil && !errors.Is(err, ErrBack) {
-		return err
+	err = h.Declare(&Source{Name: s.Name, Folder: s.Folder})
+	if e, ok := err.(offList); ok {
+		return "it " + e.why, nil
 	}
-	return nil
+	if errors.Is(err, ErrBack) {
+		err = nil
+	}
+	if e := (unwritten{}); errors.As(err, &e) { // what declare says around it is for whoever asked for a declare
+		err = e
+	}
+	return "", err
 }
 
 // names gives the projects, the one here first.
@@ -542,7 +597,7 @@ func (s *Source) lastUsed() string {
 func (h *Here) NoSource(err error, add bool) error {
 	var none ErrUndeclared
 	if errors.Is(err, errGone) && !strings.Contains(err.Error(), nothingStored) {
-		return ErrUnreached{fmt.Errorf("%w. %s", err, nothingStored)}
+		return ErrUnreached{refusal(err, nothingStored)}
 	}
 	if !errors.As(err, &none) {
 		return err
@@ -663,7 +718,7 @@ func nameFor(from, file string, now time.Time) string {
 	}
 	parts := []string{u.Hostname()}
 	for _, p := range strings.Split(u.Path, "/") {
-		if !strings.Contains(p, "@") && !(len(p) >= 20 && looksMade(p) && !inPieces(p)) {
+		if !strings.Contains(p, "@") && !secret.InPath(p) {
 			parts = append(parts, strings.TrimSuffix(p, kind))
 		}
 	}

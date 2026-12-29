@@ -1,4 +1,5 @@
-package store
+// Package secret knows what a login looks like: on a command line, in a note, in an address. It knows nothing of a source.
+package secret
 
 import (
 	"regexp"
@@ -36,8 +37,8 @@ var forms = []form{
 	{"json web token", []string{"eyJ"}, alone(`eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,}`)},
 }
 
-// formOf gives the known form of a token in a text.
-func formOf(text string) string {
+// Form gives the known form of a token in a text.
+func Form(text string) string {
 	for _, f := range forms {
 		if !slices.ContainsFunc(f.has, func(h string) bool { return strings.Contains(text, h) }) {
 			continue

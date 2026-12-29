@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gh-xj/keep/internal/citetext"
 )
 
 // A disk that goes bad by itself shows in nothing about a file. ls does not see it until the next check,
@@ -65,7 +67,7 @@ func TestListAfterAReaderFoundDamage(t *testing.T) { // INV-27
 		if s.Kind == Rows {
 			sum = hash(bytes.TrimSpace(b))
 		}
-		if err := h.Finder().Open(Ref{Source: s.Name, Name: map[string]string{Files: "a.jsonl", Rows: "a#1"}[s.Kind], Sum: sum}, io.Discard); err == nil {
+		if err := h.Finder().Open(citetext.Ref{Source: s.Name, Name: map[string]string{Files: "a.jsonl", Rows: "a#1"}[s.Kind], Sum: sum}, io.Discard); err == nil {
 			t.Fatal("damaged bytes were handed on")
 		}
 		problems(1)

@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -25,15 +28,38 @@ const (
 	Files = "files"
 )
 
+// Number is that of an arrival, in a rule or behind a flag. It is decimal as it is written, with or without the zeros that its
+// folder has, and quotes: YAML has 000012 for 10, and so has what reads the flags.
+type Number int
+
+func (n *Number) UnmarshalText(b []byte) error {
+	i, err := strconv.ParseUint(string(b), 10, strconv.IntSize-1)
+	if errors.Is(err, strconv.ErrRange) { // digits alone, and too many of them
+		return errors.New("no arrival has a number that large")
+	}
+	if err != nil {
+		return errors.New("that is no number of an arrival; write its digits alone, such as 12 or 000012")
+	}
+	*n = Number(i)
+	return nil
+}
+
+func (n *Number) UnmarshalYAML(v *yaml.Node) error {
+	if err := n.UnmarshalText([]byte(v.Value)); err != nil {
+		return fmt.Errorf("line %d: %w", v.Line, err)
+	}
+	return nil
+}
+
 type Explained struct {
 	From    string `yaml:"from,omitempty"`
 	To      string `yaml:"to,omitempty"`
-	Arrival int    `yaml:"arrival,omitempty"`
+	Arrival Number `yaml:"arrival,omitempty"`
 	Why     string `yaml:"why"`
 }
 
 type Void struct {
-	Arrival int    `yaml:"arrival"`
+	Arrival Number `yaml:"arrival"`
 	Why     string `yaml:"why"`
 }
 
@@ -81,6 +107,8 @@ type Source struct {
 	coming  map[int]bool    // arrivals of other computers that are not here whole yet, filled by load and missing
 	at      time.Time       // now
 	stage   string          // where an arrival is built
+	// another says that the list of this computer has a source of that name, and that it is not this one.
+	another func(name string) bool
 
 	lastNumber  int    // the newest arrival .last vouches for, filled by load
 	lastSum     string // and the hash of its record
@@ -182,7 +210,7 @@ func (s *Source) validate() (err error) {
 
 func (s *Source) voided(n int) bool {
 	for _, v := range s.Void {
-		if v.Arrival == n {
+		if int(v.Arrival) == n {
 			return true
 		}
 	}
@@ -198,7 +226,13 @@ func readSource(folder string) (*Source, error) {
 	s := &Source{Folder: folder}
 	d := yaml.NewDecoder(bytes.NewReader(b))
 	d.KnownFields(true)
-	if err := d.Decode(s); err != nil {
+	if err := d.Decode(s); errors.Is(err, io.EOF) {
+		only := "" // what somebody wrote and then put a # before is not nothing: no rule of it is in force, and it is there to be read
+		if !blank(b) {
+			only = " but comments"
+		}
+		return nil, fmt.Errorf("%s %w%s (%d bytes)", filepath.Base(file), errEmpty, only, len(b))
+	} else if err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Base(file), err)
 	}
 	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
@@ -210,6 +244,11 @@ func readSource(folder string) (*Source, error) {
 	return s, nil
 }
 
+// blank says that a declaration holds nothing that anybody wrote: no byte, or white space alone, as after a disk that was full.
+func blank(b []byte) bool {
+	return len(bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(b), []byte("\ufeff")))) == 0
+}
+
 // Home knows where the list of sources is and what time it is.
 type Home struct {
 	List  string // sources.yaml
@@ -219,7 +258,14 @@ type Home struct {
 
 	Program string // name and version, written into each arrival
 	Adds    bool   // add asks: what is said back is in its words, and a new folder is said for every source
+	Named   string // the --name that was given, for the command in an answer
 	Unsure  string // after storing: what may belong into a project instead that cannot be read now, or ""
+	// Moved is called when a put has moved aside what a killed one left in the folder for large files, at once: it copies large
+	// files next, and when it is killed too, no put after it names the folder that this is in now; only a note of check does.
+	Moved func(r *Record)
+	// Anew is called when the rules for git in the .keep of a project were written over others, at once: the note says which lines are
+	// gone, and they may stand nowhere else.
+	Anew    func(name, note string)
 	moving  string // the old name of the folder that something goes into, SOURCE/FOLDER, when that has moved into a project
 	byPlace *Here  // the project was found only by where one stands
 }
@@ -399,11 +445,19 @@ func (e ErrUndeclared) Error() string {
 	if e.Instead != "" {
 		return fmt.Sprintf("no source is called %q.%s %s Nothing was stored. Known: %s", e.Name, e.meant(), e.Instead, e.Known)
 	}
-	return fmt.Sprintf(`no source is called %q.%s Nothing was stored. Known: %s
-Declare it once, with your own words for the capitals, then put again:
+	none := fmt.Sprintf("no source is called %q.%s Nothing was stored. Known: %s", e.Name, e.meant(), e.Known)
+	// No line that declare would refuse: a name it does not take is said as that, and nothing in the lines needs quotes then.
+	switch {
+	case !nameRule.MatchString(e.Name):
+		return none + "\nNone can be declared under that name either: the name of a source can only hold a-z, 0-9 and -, and begins with a letter or a digit."
+	case e.Name == lookIn || e.Name == failedFolder:
+		return none + "\nNone can be declared under that name either: " + e.Name + " has a meaning of its own. Take another name."
+	}
+	return fmt.Sprintf(`%s
+Declare it once, with your own words for the capitals, then store again:
   keep declare %s --kind files --what WHAT-IT-IS --who WHO-FETCHES-IT --every HOW-OFTEN
   keep declare %s --kind rows --what WHAT-IT-IS --who WHO-FETCHES-IT --every HOW-OFTEN --quiet LONGEST-NORMAL-SILENCE --id FIELDS --time FIELD
-files is an export, a statement or a folder that comes again from time to time; rows is something that keeps growing, one JSON object per line. Lengths of time look like 30h, 1d or 31d; none if nothing is expected.`, e.Name, e.meant(), e.Known, e.Name, e.Name)
+files is an export, a statement or a folder that comes again from time to time; rows is something that keeps growing, one JSON object per line. Lengths of time look like 30h, 1d or 31d; none if nothing is expected.`, none, e.Name, e.Name)
 }
 
 // Short is for whoever only wanted to read.
@@ -441,7 +495,10 @@ func (h *Home) Open(name string) (s *Source, err error) {
 		if err := attached(folder); err != nil {
 			return nil, err
 		}
-		return nil, fmt.Errorf("%s: %w. What to do: keep check %s", name, errGone, name)
+		return nil, lastly{fmt.Errorf("%s: %w", name, errGone), "What to do: keep check " + name}
+	}
+	if errors.Is(err, errEmpty) {
+		return nil, fmt.Errorf("%s: %w. What to do: keep check %s", folder, err, name)
 	}
 	if err != nil {
 		return nil, err
@@ -450,13 +507,14 @@ func (h *Home) Open(name string) (s *Source, err error) {
 		return nil, fmt.Errorf("two sources are called %s: %s, and %s in %s. Give one of them another name", name, near.Folder, folder, h.List)
 	}
 	if s.Name != name {
-		return nil, fmt.Errorf("%s says its name is %q", filepath.Base(s.yaml()), s.Name)
+		return nil, fmt.Errorf("%s says its name is %q. What to do: keep check %s", filepath.Base(s.yaml()), s.Name, name)
 	}
 	h.enter(s)
 	return s, nil
 }
 
-// ErrBack says that nothing was declared: the folder already had a declaration, and it is on the list again.
+// ErrBack says that nothing was declared: the folder already had a declaration, and it is on the list again, with all that keep
+// writes beside it. Where some of that could not be written, the answer is that failure and not this.
 var ErrBack = errors.New("it was declared before and had dropped off the list. It is back as it was; what you gave now was not used")
 
 // Declare creates the folder and source.yaml and adds the source to the list.
@@ -474,7 +532,14 @@ func (h *Home) Declare(s *Source) error {
 		}
 	}
 	s.Folder = folder
-	if old, err := readSource(folder); err == nil && isProject(folder) && (s.Name == "" || s.Name == old.Name) { // it came with the project, or its .gitignore was lost
+	old, err := readSource(folder)
+	if errors.Is(err, errEmpty) || isProject(folder) && err != nil && !notThere(err) { // that it is on the list does not make it fine
+		return h.unruled(s.Name, folder)
+	}
+	if listed := h.calls(folder); err == nil && isProject(folder) && listed != "" && listed != old.Name { // that it is on the list does not make it fine
+		return fmt.Errorf("%s says its name is %q, and the list of this computer has that folder as %s. Nothing was changed. What to do: %s", old.yaml(), old.Name, listed, h.renamed(listed, old))
+	}
+	if err == nil && isProject(folder) && (s.Name == "" || s.Name == old.Name) { // it came with the project, or its .gitignore was lost
 		*s = *old
 	} else if _, none := os.Stat(declarationOf(folder)); isProject(folder) && notThere(none) {
 		if outer := submoduleOf(folder); outer != "" {
@@ -513,7 +578,10 @@ func (h *Home) Declare(s *Source) error {
 	if at, ok := m[s.Name]; ok {
 		if s.project && h.standsAt(at) == resolved(folder) {
 			if _, err := os.Stat(s.yaml()); err == nil {
-				return errors.Join(h.furnish(s), ErrBack)
+				if err := h.furnish(s); err != nil { // not ErrBack beside it: who asks is told that all is as it should be
+					return unfurnished(folder+" is on the list of this computer, but ", err)
+				}
+				return ErrBack
 			}
 		}
 		if _, err := os.Stat(declarationOf(at)); errors.Is(err, fs.ErrNotExist) { // never made anew here: an empty mount point looks the same
@@ -532,8 +600,20 @@ func (h *Home) Declare(s *Source) error {
 	} else if err == nil {
 		if s.project {
 			err = h.furnish(s)
+		} else {
+			*s = *old // what holds, so that whoever asked can be told which of the words given now were not used
 		}
-		return errors.Join(err, h.addToList(s.Name, folder), ErrBack)
+		listed := h.addToList(s.Name, folder)
+		if err == nil {
+			return cmp.Or(listed, ErrBack)
+		}
+		if listed == nil {
+			return unfurnished(folder+" is on the list of this computer now, but ", err)
+		}
+		if _, says := listed.(offList); !says {
+			listed = fmt.Errorf("%s is not on the list of this computer: %w", folder, listed)
+		}
+		return errors.Join(listed, unfurnished("", err))
 	}
 	if left, err := os.ReadDir(folder); err == nil && len(left) > 0 {
 		return fmt.Errorf("%s is not empty; a source needs a folder of its own", folder)
@@ -544,7 +624,9 @@ func (h *Home) Declare(s *Source) error {
 	b, err := yaml.Marshal(s)
 	if s.project {
 		if b, err = s.projectText(); err == nil {
-			err = h.furnish(s)
+			if err = h.furnish(s); err != nil {
+				err = unfurnished("nothing is declared in "+folder+" yet: ", err)
+			}
 		}
 	}
 	if err != nil {
@@ -556,14 +638,44 @@ func (h *Home) Declare(s *Source) error {
 	return h.addToList(s.Name, folder)
 }
 
+// offList says of a source that is declared, with all that belongs to it, that the list of sources takes no line for it, and what to
+// write there by hand.
+type offList struct{ name, folder, why string }
+
+func (e offList) Error() string { return e.name + " is declared, in " + e.folder + ", and " + e.why }
+
+// byHand gives the line of a source for whoever adds it to the list by hand, and where in the list it goes when that is not under
+// the others: where all of it stands between { and }, nothing behind them is read, and a comma in a name ends the name.
+func (h *Home) byHand(name, folder string) (where, line string) {
+	var list yaml.Node
+	b, _ := os.ReadFile(h.List)
+	_ = yaml.Unmarshal(b, &list)
+	word := func(v string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v} }
+	it := &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{word(name), word(folder)}}
+	braces := len(list.Content) == 1 && list.Content[0].Style&yaml.FlowStyle != 0
+	if braces {
+		it.Style, where = yaml.FlowStyle, ", inside its braces"
+		if len(list.Content[0].Content) > 0 {
+			where += " and behind a comma"
+		}
+	}
+	b, _ = yaml.Marshal(it)
+	if line = strings.TrimSpace(string(b)); braces {
+		line = strings.TrimSuffix(strings.TrimPrefix(line, "{"), "}")
+	}
+	return where, line
+}
+
 func (h *Home) addToList(name, folder string) error {
 	m, err := h.raw()
 	if err != nil {
 		return err
 	}
-	if m[name] = folder; isProject(folder) {
-		m[name] = tilde(folder)
+	entry := folder
+	if isProject(folder) {
+		entry = tilde(folder)
 	}
+	m[name] = entry
 	// A source kept elsewhere leaves a link under the root, so that a line lost from the list is noticed.
 	if link := filepath.Join(h.Root, name); link != folder {
 		if err := os.MkdirAll(h.Root, 0o700); err != nil {
@@ -573,19 +685,45 @@ func (h *Home) addToList(name, folder string) error {
 			return err
 		}
 	}
-	b, err := yaml.Marshal(m)
-	if err != nil {
-		return err
-	}
 	list := h.List
 	if real, err := filepath.EvalSymlinks(list); err == nil {
 		list = real
 	}
-	tmp := fmt.Sprintf("%s.%d", list, os.Getpid())
-	if err := writeNew(tmp, b, 0o600); err != nil {
+	// The list is edited by hand too (look-in, large: none, a line that is taken out), and a comment in it stands nowhere else. So
+	// the line is added behind what is written there, and that stays as it is, byte for byte. Before 0.13.0 the whole list was
+	// written anew from what had been read of it: without its comments, and in another order and layout.
+	old, err := os.ReadFile(list)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return ErrUnreached{err}
+	}
+	line, err := yaml.Marshal(map[string]any{name: entry})
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, list)
+	text := old
+	if len(m) == 1 { // "{}" is how a list with nothing in it is written, and takes no line behind it
+		text = nil
+		for l := range bytes.Lines(old) {
+			if strings.TrimSpace(string(l)) != "{}" {
+				text = append(text, l...)
+			}
+		}
+	}
+	if len(text) > 0 && !bytes.HasSuffix(text, []byte("\n")) {
+		text = append(text[:len(text):len(text)], '\n')
+	}
+	text = append(text[:len(text):len(text)], line...)
+	var now map[string]any
+	if err := yaml.Unmarshal(text, &now); err != nil || !reflect.DeepEqual(now, m) { // as when all of it stands between { and }
+		if bytes.ContainsRune(old, '#') {
+			where, line := h.byHand(name, entry)
+			return offList{name, folder, fmt.Sprintf("is not on the list of this computer yet: %s is written so that no line can be added behind what it has, and writing it anew would leave out its comments. Add this line to it by hand%s: %s", h.List, where, line)}
+		}
+		if text, err = yaml.Marshal(m); err != nil {
+			return err
+		}
+	}
+	return writeWhole(list, text, 0o600)
 }
 
 // unlisted gives folders under the default root that hold a source nobody will check.
@@ -651,11 +789,33 @@ func writeNew(path string, b []byte, mode fs.FileMode) error {
 	return writeFrom(path, bytes.NewReader(b), mode)
 }
 
+// Made is for tests, which kill keep when a file is there and has nothing in it yet.
+var Made = func(path string) {}
+
 func writeFrom(path string, from io.Reader, mode fs.FileMode) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
+	Made(path)
 	_, err = io.Copy(f, from)
 	return errors.Join(err, f.Sync(), f.Close())
+}
+
+// writeWhole puts a file of keep's own in place whole, where the one before it may stand: the list of sources, the number of this
+// computer, what it remembers. It is built beside it under a name that is drawn for it and taken with O_EXCL, so that nobody else
+// has it, and then moved over the old one. Nothing is removed to make room: a name such as FILE.new can be somebody's file.
+func writeWhole(path string, b []byte, mode fs.FileMode) error {
+	tmp := fmt.Sprintf("%s.%016x", path, rand.Uint64())
+	if err := writeNew(tmp, b, mode); err != nil {
+		if !errors.Is(err, fs.ErrExist) {
+			_ = os.Remove(tmp) // made here, half
+		}
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp) // made here a moment ago, under a name of its own
+		return err
+	}
+	return nil
 }

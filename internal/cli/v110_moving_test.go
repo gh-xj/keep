@@ -120,7 +120,7 @@ func TestMovingByHandShowsWhatDidNotCome(t *testing.T) { // INV-5
 // The days of put --nothing come along, and the line for quiet in step 5 keeps them covered.
 func TestMovingByHandKeepsTheQuietDays(t *testing.T) { // INV-32
 	b, _ := os.ReadFile("../../docs/format.md")
-	line := "{what: quiet, from: 3d, to: none, on: TODAY, why: ...}"
+	line := "{what: quiet, from: 3d, to: none, on: TODAY, why: \"...\"}"
 	if !strings.Contains(string(b), line) {
 		t.Fatal("the line is gone from docs/format.md")
 	}

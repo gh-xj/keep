@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/gh-xj/keep/internal/store"
+	"github.com/gh-xj/keep/internal/citetext"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -293,7 +293,7 @@ func TestCitingSeesThroughWhatAFormatDoes(t *testing.T) { // INV-20
 		{name, "keep\u00a0: work/visa/fees/page_1.html", "without a hash"}, {name, "all from keep:work/visa/fees", "the folder or object it is in"},
 	} {
 		want := 0
-		if x.how == store.Whole {
+		if x.how == citetext.Whole {
 			want = 1 // it is said, and cites nothing
 		}
 		out, _ := w.keep(want, "check", "--json", "--citing", x.asked, "--refs-in", w.write("r.md", x.text))

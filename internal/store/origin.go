@@ -3,12 +3,14 @@ package store
 import (
 	"encoding/binary"
 	"fmt"
-	"net/url"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/gh-xj/keep/internal/citetext"
+	"github.com/gh-xj/keep/internal/secret"
 )
 
 // Where things came from. It is written down at put, because nobody can find it out later.
@@ -25,11 +27,11 @@ func readNotes(given []string) (map[string]string, error) {
 		if out[k] != "" {
 			return nil, ErrUsage{"--note " + k + " was given twice"}
 		}
-		if isCredentialName(k) {
+		if secret.Field(k) {
 			return nil, ErrUsage{"--note " + k + ": a login is never kept. " + nothingStored}
 		}
-		out[k] = cleanAddress(v)
-		if label := formOf(out[k]); label != "" {
+		out[k] = secret.CleanAddress(v)
+		if label := secret.Form(out[k]); label != "" {
 			return nil, fmt.Errorf("--note %s has a %s in it, and a login is never written down with where something came from. %s", k, label, nothingStored)
 		}
 	}
@@ -48,26 +50,6 @@ func underFolder(p string) (string, error) {
 func inside(p string) (string, bool) {
 	c := path.Clean(slash(p))
 	return c, c != "." && !strings.HasPrefix(c, "/") && c != ".." && !strings.HasPrefix(c, "../") && !strings.ContainsAny(c, "\n\r")
-}
-
-var loginish = regexp.MustCompile(`(?i)tok|sig|key|auth|secret|pass|cred|sess|code|state|nonce|ticket`)
-
-// cleanAddress takes out of a web address what may be a login: a name before the host, what follows #,
-// and parameters that are long or sound like one. What is left still says which page it was.
-func cleanAddress(a string) string {
-	u, err := url.Parse(strings.TrimSpace(a))
-	if err != nil || u.Scheme != "http" && u.Scheme != "https" {
-		return a
-	}
-	u.User, u.Fragment, u.RawFragment = nil, "", ""
-	var keep []string
-	for _, p := range strings.Split(u.RawQuery, "&") {
-		if k, v, _ := strings.Cut(p, "="); p != "" && len(v) <= 40 && !loginish.MatchString(k) {
-			keep = append(keep, p)
-		}
-	}
-	u.RawQuery, u.ForceQuery = strings.Join(keep, "&"), false
-	return u.String()
 }
 
 // addresses reads the list of texts in a binary property list, the form in which macOS notes on a
@@ -121,7 +103,7 @@ func addresses(b []byte) (out []string) {
 			s = string(utf16.Decode(u))
 		}
 		if strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") {
-			out = append(out, cleanAddress(s))
+			out = append(out, secret.CleanAddress(s))
 		}
 	}
 	return out
@@ -134,13 +116,13 @@ func reference(source, name, sum string) string {
 // citable says that the line keep prints for this name is read back as that name, by ParseRef and by the reader of texts.
 func citable(source, name string) bool {
 	const sum, blanks = "0123456789abcdef", " \t\u00a0"
-	same := func(r Ref) bool {
+	same := func(r citetext.Ref) bool {
 		return r.Source == source && r.Sum == sum && strings.TrimRight(r.Name, blanks) == strings.TrimRight(name, blanks)
 	}
 	line := reference(source, name, sum)
-	one, ok := ParseRef(line)
-	in, err := RefsIn(strings.NewReader(line))
-	return ok && same(one) && err == nil && slices.ContainsFunc(in, func(r Ref) bool { // a longer name can hold a mention of its own
+	one, ok := citetext.ParseRef(line)
+	in, err := citetext.RefsIn(strings.NewReader(line))
+	return ok && same(one) && err == nil && slices.ContainsFunc(in, func(r citetext.Ref) bool { // a longer name can hold a mention of its own
 		return same(r) || slices.ContainsFunc(r.Longer, same)
 	})
 }

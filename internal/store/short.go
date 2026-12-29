@@ -2,29 +2,28 @@ package store
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
-)
 
-var shortRef = regexp.MustCompile(`^keep:([a-z0-9][a-z0-9-]*)/([^\n]+?) sha256:([0-9a-f]{0,15})$`)
+	"github.com/gh-xj/keep/internal/citetext"
+)
 
 // Short says of a citation whose hash is written too short that it is that, and which lines it can be the beginning of; "" when
 // text is something else. The bytes are not given: a few characters prove nothing.
 func (f *Finder) Short(text string) string {
-	m := shortRef.FindStringSubmatch(strings.TrimSpace(text))
-	if m == nil {
+	r, ok := citetext.TooShort(text)
+	if !ok {
 		return ""
 	}
-	say := fmt.Sprintf("the hash is too short: %d characters, and it takes 16 to 64", len(m[3]))
-	s, err := f.shelf(m[1])
+	say := fmt.Sprintf("the hash is too short: %d characters, and it takes 16 to 64", len(r.Sum))
+	s, err := f.shelf(r.Source)
 	if err != nil || s.source.Kind == Rows {
 		return say
 	}
 	var lines []string
 	for _, held := range s.sets {
 		for _, x := range held {
-			if line := reference(m[1], x.Path, x.SHA256); !x.void && cleanName(x.Path) == cleanName(m[2]) && strings.HasPrefix(x.SHA256, m[3]) && !slices.Contains(lines, line) {
+			if line := reference(r.Source, x.Path, x.SHA256); !x.void && citetext.CleanName(x.Path) == citetext.CleanName(r.Name) && strings.HasPrefix(x.SHA256, r.Sum) && !slices.Contains(lines, line) {
 				lines = append(lines, line)
 			}
 		}

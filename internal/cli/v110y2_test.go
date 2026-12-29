@@ -171,18 +171,17 @@ func TestAFolderThatIsThereOrWasAFile(t *testing.T) { // INV-33
 
 	// a file that is a folder now: the answer says what works
 	_, e := w.keep(2, "add", "house:t/report", c)
-	w.has(e, "hand over that folder whole, called report")
+	w.has(e, "hand over that folder whole, as report and into the same place")
 	w.write("new/report/i.html", "i\n")
 	w.keep(0, "add", "house:t", w.p("new/report"))
 	w.keep(0, "add", "house:t/report", c)
 
 	// an old name of a file that moved: one answer, and it works
-	right := "the folder house:t, with --name file.log"
 	for _, where := range []string{w.p("house"), w.dir} {
 		w.Chdir(where)
 		for _, args := range [][]string{{"add", "work/moved/t/file.log", c}, {"add", "moved/t/file.log", "--source", "work", c}, {"put", "work", "--under", "moved/t/file.log", c}} {
 			_, e := w.keep(2, args...)
-			w.has(e, right)
+			w.has(e, "A new version of it: "+map[string]string{"add": "keep add house:t", "put": "keep put --under house:t"}[args[0]]+" --name file.log FILE. If it has become a folder")
 		}
 		_, e := w.keep(2, "add", "keep:work/moved/t/file.log", c)
 		w.has(e, "keep add house:t "+c)

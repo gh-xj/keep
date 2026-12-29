@@ -122,7 +122,7 @@ func TestTheOldNameLeadsToThePathInTheProject(t *testing.T) { // INV-33: the top
 			out, _ := w.keep(0, "put", "work", w.write("in/more.txt", "more\n"), "--under", "lab/W-1", "--refs")
 			w.has(out, "keep:house/"+c.lab+"/more.txt ")
 			_, e = w.keep(1, "put", "work", "--name", "lab/W-1/z.txt", w.p("in/more.txt"))
-			w.has(e, "say --under house:"+c.lab+".")
+			w.has(e, "has moved to the source house: keep put --under house:"+c.lab+" --name z.txt FILE. Nothing was stored")
 		})
 	}
 }

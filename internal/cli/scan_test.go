@@ -100,7 +100,7 @@ func TestExplainedNothingStartsAnew(t *testing.T) { // INV-32
 		w.nothing("bank", d)
 	}
 	_, e := w.keep(1, "check", "bank")
-	w.has(e, `{from: "2026-12-02", to: "2026-12-06", why: ...}`)
+	w.has(e, `{from: "2026-12-02", to: "2026-12-06", why: "..."}`)
 	w.edit("bank", "explained:\n  - {from: 2026-12-02, to: 2026-12-06, why: \"asked the bank\"}\n")
 	w.keep(0, "check", "bank")
 	for d := 7; d <= 10; d++ {

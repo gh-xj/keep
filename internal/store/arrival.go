@@ -123,12 +123,15 @@ type Record struct {
 	Renamed int      `json:"-"` // files among them that were kept before under another name
 	Before  string   `json:"-"` // the first name of the last one of them
 
-	Yaml     string `json:"-"` // the file with the declaration
-	outside  string // where the large files of a project are built
-	large    bool   // there are some
-	moved    string // and where they were put, until the arrival itself is in place
-	killed   bool   // what lies under this very number in the folder for large files was left by a put of this project that was killed
-	Doubtful string `json:"-"` // put: a file of which all that is known is a command that failed: its name, and how
+	Yaml     string            `json:"-"` // the file with the declaration
+	outside  string            // where the large files of a project are built
+	large    bool              // there are some
+	built    map[string]string // each of them, as it is called in that folder, with its hash
+	moved    string            // and where they were put, until the arrival itself is in place
+	killed   bool              // what lies under this very number in the folder for large files was left by a put of this project that was killed
+	asked    bool              // a dry run has heard that the folder for large files is free for it: what was left there is read once
+	Aside    string            `json:"-"` // put: where that was moved to, so that the files of this arrival can stand there
+	Doubtful string            `json:"-"` // put: a file of which all that is known is a command that failed: its name, and how
 
 	Unshown []Unshown   `json:"-"` // files that came with a note latest will not show
 	Filled  *time.Time  `json:"-"` // put: up to when check will count its period, nil if not at all
@@ -137,6 +140,7 @@ type Record struct {
 	Unsaid  []string    `json:"-"` // from, by: what was kept by hand and does not say so
 	Days    []time.Time `json:"-"` // put --taken file: the oldest and the newest time that was taken
 	NoGit   string      `json:"-"` // put: git is not to be used here, and why it was stored all the same
+	OffList string      `json:"-"` // put into a project: it is not on the list of this computer, and what to write there by hand
 	Twice   []string    `json:"-"` // put: names under which the same bytes were handed over more than once
 	Older   []string    `json:"-"` // put: names of which something newer was here already
 	Ahead   time.Time   `json:"-"` // put --taken file: a time of a file that is still to come
